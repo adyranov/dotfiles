@@ -1,0 +1,69 @@
+# Plain Zsh configuration (no framework).
+
+: "${ZDOTDIR:=$HOME/.config/zsh}"
+_xdg_config="${XDG_CONFIG_HOME:-$HOME/.config}"
+_xdg_data="${XDG_DATA_HOME:-$HOME/.local/share}"
+_shell_data="${_xdg_data}/shell"
+[[ -d "$_shell_data" ]] || { mkdir -p "$_shell_data" && chmod 700 "$_shell_data"; } 2>/dev/null || true
+
+# History (stored in a path read-denied inside agent sandboxes).
+export HISTFILE="${_xdg_data}/zsh/history"
+export HISTSIZE=50000
+export SAVEHIST=50000
+[[ -d "${HISTFILE:h}" ]] || mkdir -p "${HISTFILE:h}"
+setopt append_history extended_history hist_expire_dups_first hist_ignore_dups hist_ignore_space share_history
+
+# Shell options and paths.
+# no_bg_nice: sandboxes deny renice, which would print "nice(5) failed" for background jobs.
+setopt glob_dots no_auto_menu complete_aliases no_bg_nice auto_cd auto_pushd pushd_ignore_dups pushdminus
+typeset -U PATH path fpath
+fpath=("$ZDOTDIR/completions" $fpath)
+
+# Directory stack shortcuts (matches OMZ lib/directories.zsh).
+alias -g ...='../..'
+alias -g ....='../../..'
+alias -g .....='../../../..'
+alias -g ......='../../../../..'
+alias -- -='cd -'
+alias 1='cd -1'
+alias 2='cd -2'
+alias 3='cd -3'
+alias 4='cd -4'
+alias 5='cd -5'
+alias 6='cd -6'
+alias 7='cd -7'
+alias 8='cd -8'
+alias 9='cd -9'
+d() {
+  if [[ -n ${1-} ]]; then
+    dirs "$@"
+  else
+    dirs -v | head -n 10
+  fi
+}
+
+# WSL Windows-home named directory (~w).
+if [[ -n "${WSL_DISTRO_NAME-}" ]]; then
+  _win_home=""
+  if [[ -n "${USERPROFILE-}" ]] && (( $+commands[wslpath] )); then
+    _win_home="$(wslpath -u "$USERPROFILE" 2>/dev/null)"
+  elif (( $+commands[cmd.exe] )) && (( $+commands[wslpath] )); then
+    _win_home="$(wslpath -u "$(cmd.exe /c 'echo %USERPROFILE%' 2>/dev/null | tr -d '\r')" 2>/dev/null)"
+  fi
+  [[ -n "$_win_home" && -d "$_win_home" ]] && hash -d w="$_win_home"
+  unset _win_home
+fi
+
+autoload -Uz zmv
+(( $+functions[command_not_found_handler] )) && unfunction command_not_found_handler
+
+# Ordered zsh modules (completion -> shared interactive -> ssh-agent -> keys -> hooks -> abbr -> plugins).
+for _zconf in "$ZDOTDIR"/conf.d/*.zsh(N); do
+  [[ -r "$_zconf" ]] && . "$_zconf"
+done
+unset _zconf _xdg_config _xdg_data _shell_data
+
+if [[ -r "$ZDOTDIR/.zshrc.local" ]]; then
+  . "$ZDOTDIR/.zshrc.local"
+fi
+_starship_saved_prompt="${PROMPT-}"

@@ -73,13 +73,13 @@ repos:
       - id: shfmt
         name: Format Shell Scripts
         args: ["-w", "-s", "-i", "2"]
-        exclude: .*\.tmpl|.*\.bats|\.chezmoitemplates/
+        exclude: .*\.tmpl|.*\.bats|.*\.zsh$|\.chezmoitemplates/
   - repo: https://github.com/shellcheck-py/shellcheck-py
     rev: v0.11.0.1-1
     hooks:
       - id: shellcheck
         name: Lint Shell Scripts
-        exclude: .*\.tmpl|.*\.bats|\.chezmoitemplates/|dot_p10k\.zsh
+        exclude: .*\.tmpl|.*\.bats|.*\.zsh$|\.chezmoitemplates/
   - repo: https://github.com/gitleaks/gitleaks
     rev: v8.30.1
     hooks:
@@ -136,7 +136,7 @@ repos:
         name: Check Zsh Functions Syntax
         entry: sh -c 'rc=0; for f in "$@"; do if ! zsh -n "$f"; then printf "failed zsh syntax %s\n" "$f" >&2; rc=1; fi; done; exit "$rc"' --
         language: system
-        files: ^home/private_dot_config/exact_zsh/exact_functions\.d/
+        files: ^home/private_dot_config/(exact_shell/exact_functions\.d/|exact_zsh/exact_conf\.d/.*\.zsh$)
         stages: [pre-commit]
       # The config template only renders under --init; stdin is not a TTY,
       # so the prompts take their defaults.

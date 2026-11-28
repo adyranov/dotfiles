@@ -1,4 +1,4 @@
-# ~/.config/zsh/functions.d/skyl
+# ~/.config/shell/functions.d/skyl
 # Launch SkyPilot tasks from the YAML library (~/.config/skypilot/).
 # Usage: skyl [--job] <category/task> [sky launch flags]
 #   Default runs `sky launch`; pass --job to run `sky jobs launch` (enables job_recovery FAILOVER).

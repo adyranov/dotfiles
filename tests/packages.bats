@@ -28,12 +28,37 @@ load 'helper'
 {{-   end -}}
 {{- end -}}
 TMPL
+  local -a keys=() cmds=() pids=()
   while IFS=$'\t' read -r key cmd; do
     [ -n "$key" ] || continue
-    if ! bash -c "$cmd" >/dev/null 2>&1 </dev/null; then
-      offenders="$offenders $key"
-    fi
+    keys+=("$key")
+    cmds+=("$cmd")
   done <"$list_file"
+
+  # Run package smoke checks in parallel batches (portable across bash 3.2+; close Bats FD 3)
+  local ncpu fail_dir="$BATS_TEST_TMPDIR/pkg-fails"
+  mkdir -p "$fail_dir"
+  ncpu="$(getconf _NPROCESSORS_ONLN 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)"
+  local idx=0 batch_size=$(( ncpu > 8 ? 8 : (ncpu < 4 ? 4 : ncpu) )) i pid f
+  while [ "$idx" -lt "${#keys[@]}" ]; do
+    pids=()
+    for ((i = 0; i < batch_size && idx < ${#keys[@]}; i++, idx++)); do
+      key="${keys[$idx]}"
+      cmd="${cmds[$idx]}"
+      (
+        bash -c "$cmd" >/dev/null 2>&1 </dev/null || printf '%s\n' "$key" >"$fail_dir/$idx"
+      ) 3>&- &
+      pids+=("$!")
+    done
+    for pid in "${pids[@]}"; do
+      wait "$pid" || true
+    done
+  done
+
+  for f in "$fail_dir"/*; do
+    [ -f "$f" ] || continue
+    offenders="$offenders $(cat "$f")"
+  done
   [ -z "$offenders" ] || fail "packages failed install smoke:$offenders"
 }
 

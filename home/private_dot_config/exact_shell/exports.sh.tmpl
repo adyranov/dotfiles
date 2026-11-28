@@ -63,6 +63,13 @@ export MISE_RUSTUP_HOME="$RUSTUP_HOME"
 export PREK_HOME="$XDG_DATA_HOME/prek"
 export PRE_COMMIT_HOME="$XDG_DATA_HOME/pre-commit"
 export UV_CACHE_DIR="$XDG_DATA_HOME/uv-cache"
+# Silence direnv's per-cd "loading … +VAR" log (it names every variable it sets).
+export DIRENV_LOG_FORMAT=
+# Carapace config must be exported before any cached init runs: both values are
+# part of every init cache key, so setting them only right before the carapace
+# init makes parent and child shells compute different keys and rebuild all caches.
+export CARAPACE_BRIDGES='zsh,fish,bash,inshellisense'
+export CARAPACE_EXCLUDES='terragrunt,tofu'
 
 # Homebrew shell environment (defines HOMEBREW_PREFIX; consumed by PATH below).
 {{- if and (eq .host.distro.family "darwin") (stat .brew.path) }}
@@ -86,10 +93,17 @@ unset EXPORTS_D_DIR
 
 # PATH composition (depends on HOMEBREW_PREFIX, CARGO_HOME, GOBIN).
 add_to_path() {
-  case ":$PATH:" in
-    *:"$1":*) ;;
-    *) export PATH="$1:$PATH" ;;
-  esac
+  _p=":$PATH:"
+  while :; do
+    case "$_p" in
+      *:"$1":*) _p="${_p%%":$1:"*}:${_p#*":$1:"}" ;;
+      *) break ;;
+    esac
+  done
+  _p="${_p#:}"
+  _p="${_p%:}"
+  export PATH="$1${_p:+:$_p}"
+  unset _p
 }
 
 {{- if eq .host.distro.family "darwin" }}
@@ -110,6 +124,7 @@ add_to_path "$HOME/.local/bin"
 unset -f add_to_path
 
 # mise activate (final step; prepends shims to PATH).
+# Not cached: its output embeds a literal PATH/JAVA_HOME/MANPATH snapshot.
 if command -v mise >/dev/null 2>&1; then
   if [ -n "${ZSH_VERSION:-}" ]; then
     eval "$(mise activate zsh)"

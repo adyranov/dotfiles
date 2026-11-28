@@ -29,4 +29,6 @@ fi
 # npm packages
 alias ncu="npx --yes -p npm-check-updates@latest ncu"
 
+alias md='mkdir -p'
+alias rd='rmdir'
 alias sudo='sudo ' # https://wiki.archlinux.org/title/Sudo#Passing_aliases
