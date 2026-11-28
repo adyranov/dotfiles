@@ -73,13 +73,13 @@ repos:
       - id: shfmt
         name: Format Shell Scripts
         args: ["-w", "-s", "-i", "2"]
-        exclude: .*\.tmpl|.*\.bats|\.chezmoitemplates/
+        exclude: .*\.tmpl|.*\.bats|.*\.zsh$|\.chezmoitemplates/
   - repo: https://github.com/shellcheck-py/shellcheck-py
     rev: v0.11.0.1-1
     hooks:
       - id: shellcheck
         name: Lint Shell Scripts
-        exclude: .*\.tmpl|.*\.bats|\.chezmoitemplates/
+        exclude: .*\.tmpl|.*\.bats|.*\.zsh$|\.chezmoitemplates/
   - repo: https://github.com/gitleaks/gitleaks
     rev: v8.30.1
     hooks:

@@ -1,6 +1,6 @@
 # Quiet ssh-agent startup and YubiKey identity loading (gpg-agent starts on demand).
 export GPG_TTY=$TTY
-if (($+commands[ssh - agent])) && [[ -z ${AGENT_SANDBOX-} ]]; then
+if (( $+commands[ssh-agent] )) && [[ -z ${AGENT_SANDBOX-} ]]; then
   _ssh_agent_alive() {
     [[ -n ${SSH_AUTH_SOCK-} ]] || return 1
     ssh-add -l >/dev/null 2>&1
@@ -30,7 +30,7 @@ if (($+commands[ssh - agent])) && [[ -z ${AGENT_SANDBOX-} ]]; then
       _yk_match=""
       if [[ -r "${_yk}.pub" ]]; then
         IFS=' ' read -r _ _yk_match _ <"${_yk}.pub" || true
-      elif (($+commands[ssh - keygen])); then
+      elif (( $+commands[ssh-keygen] )); then
         _yk_match="$(ssh-keygen -y -P '' -f "$_yk" 2>/dev/null | awk '{print $2}')"
       fi
       if [[ -n $_yk_match ]]; then
