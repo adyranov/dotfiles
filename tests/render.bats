@@ -355,7 +355,9 @@ EOF
   done
 
   # Run matrix cells in parallel batches (portable across bash 3.2+; close Bats FD 3)
-  local idx=0 batch_size=4 cell err_f i
+  local ncpu
+  ncpu="$(getconf _NPROCESSORS_ONLN 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)"
+  local idx=0 batch_size=$(( ncpu > 8 ? 8 : (ncpu < 4 ? 4 : ncpu) )) cell err_f i
   while [ "$idx" -lt "${#cells[@]}" ]; do
     pids=()
     labels=()

@@ -6,10 +6,10 @@ Opinionated macOS, Ubuntu, Fedora, Arch Linux, and WSL dotfiles managed by [chez
 
 - **Bootstrap**: `curl -fsLS https://raw.githubusercontent.com/adyranov/dotfiles/main/install.sh | sh`
 - **Existing chezmoi**: `chezmoi init --apply https://github.com/adyranov/dotfiles`
-- **Preview changes**: `mise run apply --dry-run` or `chezmoi diff`
-- **Apply**: `mise run apply` (also prunes retired targets)
-- **Upgrade packages & tools**: `mise run update`
-- **Lint & test**: `mise run lint` and `mise run test`
+- **Preview changes**: `mise apply --dry-run` or `chezmoi diff`
+- **Deploy (human-only)**: `mise deploy` (lint → apply → test; or `mise apply` alone)
+- **Verify (read-only)**: `mise check` (lint → test; or `mise lint` / `mise test` individually)
+- **Upgrade packages & tools**: `mise update`
 
 ### Try in Docker
 
@@ -90,7 +90,7 @@ zsh (plain, no framework) with a starship prompt; bash shares the same exports, 
 ## Development & Architecture
 
 - See [ARCHITECTURE.md](ARCHITECTURE.md) for the repository layout, apply pipeline, and test suite structure.
-- Common tasks (`.mise.toml`): `mise run bootstrap`, `mise run lint`, `mise run test`, `mise run apply`, `mise run update`.
+- Common phases (`.mise.toml`): `mise setup`, `mise check` (read-only), `mise deploy` (human-only: lint → apply → test), `mise update`; primitives: `mise lint`, `mise apply`, `mise test`.
 - Run targeted tests: `mise run test -- tests/render.bats` or `mise run test -- --filter-tags suite:ai`.
 
 ## 🧰 Toolchains & Tools
