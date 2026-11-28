@@ -1,0 +1,10 @@
+# shellcheck shell=bash
+case $- in
+  *i*) ;;
+  *) return ;;
+esac
+
+_bashrc="${XDG_CONFIG_HOME:-$HOME/.config}/bash/bashrc"
+# shellcheck source=/dev/null
+[ -r "$_bashrc" ] && . "$_bashrc"
+unset _bashrc
