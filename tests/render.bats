@@ -91,7 +91,20 @@ PY
     ' "$out/slim.json" >/dev/null
 
     render_with_data "$REPO_ROOT/home/private_dot_config/exact_private_omp/agent/modify_config.yml" "$out/omp.yml" "$data"
-    yq -o=json "$out/omp.yml" | jq -e '.modelRoles.default and .task.maxConcurrency and (.task.agentModelOverrides | keys | sort == ["designer","explorer","fixer","oracle"])' >/dev/null
+    # Per-endpoint in-flight ceilings and subagent breadth come from the personal
+    # profile only; work hosts have no infer01 route.
+    local want_limit=8 want_cap=null
+    if [ "$prof" = personal ]; then
+      want_limit=4
+      want_cap=3
+    fi
+    yq -o=json "$out/omp.yml" | jq -e --argjson lim "$want_limit" --argjson cap "$want_cap" '
+      .modelRoles.default
+      and (.task.agentModelOverrides | keys | sort == ["designer","explorer","fixer","oracle"])
+      and .task.maxConcurrency == $lim
+      and ((.providers | has("maxInFlightRequests")) == ($cap != null))
+      and (.providers.maxInFlightRequests.infer01 // null) == $cap
+    ' >/dev/null
 
     render_with_data "$REPO_ROOT/home/private_dot_config/exact_private_omp/agent/private_models.yml.tmpl" "$out/omp-models.yml" "$data"
     yq -o=json "$out/omp-models.yml" | jq -e '.providers.local.models | length > 0' >/dev/null
@@ -254,9 +267,16 @@ PY
 
   render_modify_with_stdin \
     "$REPO_ROOT/home/private_dot_config/exact_private_omp/agent/modify_config.yml" \
-    $'userKey: keep-me\n' \
+    $'userKey: keep-me\nproviders:\n  userField: keep-me\n  maxInFlightRequests:\n    infer01: 9\n' \
     "$out/omp.yml" '{"host":{"profile":"personal"}}'
-  yq -o=json "$out/omp.yml" | jq -e '.userKey == "keep-me" and (.modelRoles.default | length > 0)' >/dev/null
+  yq -o=json "$out/omp.yml" | jq -e '.userKey == "keep-me" and (.modelRoles.default | length > 0) and .providers.userField == "keep-me" and .providers.maxInFlightRequests.infer01 == 3' >/dev/null
+
+  # A ceiling the active profile does not declare must not survive the merge.
+  render_modify_with_stdin \
+    "$REPO_ROOT/home/private_dot_config/exact_private_omp/agent/modify_config.yml" \
+    $'providers:\n  userField: keep-me\n  maxInFlightRequests:\n    infer01: 9\n' \
+    "$out/omp-work.yml" '{"host":{"profile":"work"}}'
+  yq -o=json "$out/omp-work.yml" | jq -e '.providers.userField == "keep-me" and (.providers | has("maxInFlightRequests") | not)' >/dev/null
 
   render_modify_with_stdin \
     "$REPO_ROOT/home/private_dot_config/exact_pi/exact_agent/modify_private_auth.json" \

@@ -14,7 +14,7 @@
 {{-   $_ := unset (get $current "task") "disabledAgents" -}}
 {{-   $_ := unset (get $current "task") "isolation" -}}
 {{- end -}}
-{{- if kindIs "map" (get $current "providers") -}}{{- $_ := unset (get $current "providers") "disabled" -}}{{- end -}}
+{{- if kindIs "map" (get $current "providers") -}}{{- $_ := unset (get $current "providers") "disabled" -}}{{- $_ := unset (get $current "providers") "maxInFlightRequests" -}}{{- end -}}
 
 {{- $prof := index .ai.profiles .host.profile -}}
 {{- $tiers := (index $prof.presets $prof.default_preset).tiers -}}
@@ -78,6 +78,15 @@
 {{- if not $tinyDevice -}}
 {{-   $tinyDevice = ternary "mlx" "cpu" (and (eq .host.distro.family "darwin") (eq .host.arch "arm64")) -}}
 {{- end -}}
+{{- /* Per-endpoint in-flight ceilings, keyed by serving id, which is OMP's provider id. Counted inside one
+    OMP process unless its provider-slot daemon is reachable, and only requests are counted: pi and
+    OpenCode slim cap subagent count instead, so breadth stays the aggregate guard. */ -}}
+{{- $caps := dict -}}
+{{- range $spId, $sp := (get $prof "serving" | default dict) -}}
+{{-   $cap := get $sp "max_in_flight" | default 0 | int -}}
+{{-   if gt $cap 0 -}}{{-   $_ := set $caps $spId $cap -}}{{- end -}}
+{{- end -}}
+
 {{- $managed := dict
   "bash" (dict "gitGuard" (eq $s.git_guard "on"))
   "compaction" (dict "methodOrder" $s.compaction_method_order "thresholdPercent" ($s.compaction_threshold_percent | int))
@@ -113,4 +122,5 @@
 -}}
 {{- if $s.composer_predictions -}}{{- $_ := set $managed "composer" (dict "predictions" (eq $s.composer_predictions "on")) -}}{{- end -}}
 {{- if $s.fallback_on -}}{{- $_ := set $managed.retry "fallbackOn" $s.fallback_on -}}{{- end -}}
+{{- if $caps -}}{{- $_ := set (get $managed "providers") "maxInFlightRequests" $caps -}}{{- end -}}
 {{- toYaml (mergeOverwrite $current $managed) -}}

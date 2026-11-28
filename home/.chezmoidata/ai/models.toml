@@ -44,13 +44,14 @@ small = ["deepseek/deepseek-flash:off"]
 visual = ["deepseek/deepseek-v4-pro:medium"]
 
 [ai.profiles.personal.presets.qwen]
-subagent_limit = 8
+# Full-context infer01 streams saturate that server well before 8 concurrent runs.
+subagent_limit = 4
 
 [ai.profiles.personal.presets.qwen.tiers]
 big = ["infer01/qwen3.8-flash-next:xhigh"]
 medium = ["infer01/qwen3.8-flash-next:xhigh"]
 oracle = ["infer01/qwen3.8-flash-next:xhigh"]
-small = ["infer01/qwen3.8-flash-next:off"]
+small = ["infer01/qwen3.8-flash-next:low"]
 visual = ["infer01/qwen3.8-flash-next:xhigh"]
 
 [ai.profiles.personal.providers]
@@ -65,7 +66,10 @@ openrouter = ["deepseek/deepseek-v4.1-flash", "z-ai/glm-5.3", "google/gemini-3.8
 [ai.profiles.personal.serving.infer01]
 base_url = "http://infer01:8080/v1"
 kind = "openai-compatible"
-slots = 8
+# In-flight request ceiling OMP enforces for this provider id. OMP counts it per
+# process unless its provider-slot daemon is reachable; other harnesses cap the
+# number of subagents instead.
+max_in_flight = 3
 
 [[ai.profiles.personal.serving.infer01.models]]
 chat_format = "qwen-chat-template"
