@@ -329,7 +329,7 @@ PY
     ln -s "$f" "$ssh_home/.config/$b"
   done
   cat >"$ssh_home/.config/zsh/.zshenv" <<SH
-. "$HOME/.zshenv"
+. "$HOME/.config/zsh/.zshenv"
 export ZDOTDIR="$ssh_home/.config/zsh"
 export FAKE_ZSHENV_SHIM=1
 [ -n "\${FAKE_OSTYPE:-}" ] && OSTYPE="\$FAKE_OSTYPE"
