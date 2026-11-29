@@ -1,10 +1,11 @@
 # Ignore everything by default
 **
 
-# Allow core chezmoi sources, mise config, and Bats tests
+# Allow core chezmoi sources, mise config and tasks, and Bats tests
 !install.sh
 !.chezmoi*
 !.mise.toml
+!.mise/
 !home/
 !tests/
 
