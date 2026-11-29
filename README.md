@@ -90,7 +90,8 @@ zsh (plain, no framework) with a starship prompt; bash shares the same exports, 
 ## Development & Architecture
 
 - See [ARCHITECTURE.md](ARCHITECTURE.md) for the repository layout, apply pipeline, and test suite structure.
-- Common phases (`.mise.toml`): `mise setup`, `mise check` (read-only), `mise deploy` (human-only: lint → apply → test), `mise update`; primitives: `mise lint`, `mise apply`, `mise test`.
+- Common phases (`.mise.toml`, `.mise/tasks/`): `mise setup`, `mise check` (read-only), `mise deploy` (human-only: lint → apply → test), `mise update`, `mise purge` (human-only: deep cache purge, refused under `AGENT_SANDBOX`/CI); primitives: `mise lint`, `mise apply`, `mise test`.
+- `mise update` also runs routine cleanup via `topgrade`; removing undeclared packages is manual (`brew bundle cleanup --file=<Brewfile>` lists them; `port unsetrequested <name>`).
 - Run targeted tests: `mise run test -- tests/render.bats` or `mise run test -- --filter-tags suite:ai`.
 
 ## 🧰 Toolchains & Tools

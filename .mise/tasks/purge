@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+#MISE description="Human-only: deep cache purge; routine cleanup runs in mise update"
+set -euo pipefail
+
+if [ -n "${AGENT_SANDBOX:-}" ] || [ -n "${CI:-}" ]; then
+  echo "mise purge is human-only (refused under AGENT_SANDBOX/CI)" >&2
+  exit 1
+fi
+
+# Each step is best-effort so one failure does not skip the rest.
+if command -v brew >/dev/null 2>&1; then
+  HOMEBREW_NO_ASK=1 brew cleanup --prune=all || echo "purge: brew failed" >&2
+fi
+if command -v mise >/dev/null 2>&1; then
+  mise cache clear || echo "purge: mise failed" >&2
+fi
+if command -v go >/dev/null 2>&1; then
+  go clean -cache || echo "purge: go failed" >&2
+fi
+if command -v npm >/dev/null 2>&1; then
+  npm cache clean --force || echo "purge: npm failed" >&2
+fi
+if command -v bun >/dev/null 2>&1; then
+  bun pm cache rm || echo "purge: bun failed" >&2
+fi
+if command -v prek >/dev/null 2>&1; then
+  prek gc || echo "purge: prek failed" >&2
+fi
+if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
+  { docker image prune -f && docker builder prune -f; } || echo "purge: docker failed" >&2
+fi
+rm -rf "${XDG_DATA_HOME:-$HOME/.local/share}/shell/init" || echo "purge: shell init cache failed" >&2

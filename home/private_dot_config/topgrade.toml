@@ -1,0 +1,14 @@
+# Managed by chezmoi. `mise update` passes this file via --config, which skips
+# ~/.config/topgrade.d/; those includes apply only to a bare `topgrade` run.
+# assume_yes also lets the `system` step install OS updates (macOS: no reboot).
+[brew]
+autoremove = true
+
+[misc]
+ask_retry = false
+assume_yes = true
+cleanup = true
+# chezmoi: `chezmoi update` would pull and apply; apply stays explicit.
+# claude_code: mise manages Claude; `claude update` would install a second copy.
+# macports: topgrade appends -N after the action; the mise task runs port itself.
+disable = ["chezmoi", "claude_code", "macports"]

@@ -468,3 +468,17 @@ for target, entry in data.items():
     assert branch_re.match(entry.get("url", "")), f"{target}: url does not track a default branch: {entry.get('url')}"
 PY
 }
+
+@test "repo mise tasks are not shadowed by mise built-in commands or aliases" {
+  # A built-in (or alias) always wins over a task of the same name in `mise <task>`.
+  local builtins tasks clash
+  builtins="$(mise usage | awk '
+    /^cmd / { print $2; after = 1; next }
+    after && /^    alias / { for (i = 2; i <= NF; i++) if ($i ~ /^[a-z]/) print $i }
+    { after = 0 }' | sort -u)"
+  [ "$(printf '%s\n' "$builtins" | grep -c .)" -gt 40 ] || fail "could not parse mise built-ins"
+  tasks="$(cd "$REPO_ROOT" && mise tasks ls --json | jq -r '.[].name' | sort -u)"
+  [ -n "$tasks" ] || fail "no repo mise tasks found"
+  clash="$(comm -12 <(printf '%s\n' "$builtins") <(printf '%s\n' "$tasks"))"
+  [ -z "$clash" ] || fail "tasks shadowed by mise built-ins: $clash"
+}

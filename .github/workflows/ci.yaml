@@ -78,6 +78,7 @@ jobs:
               - 'home/*dot_*/**'
               - 'tests/**'
               - '.mise.toml'
+              - '.mise/tasks/**'
               - 'install.sh'
               - '.github/workflows/ci.yaml'
             host-ubuntu:
