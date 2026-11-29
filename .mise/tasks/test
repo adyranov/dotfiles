@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+#MISE description="Run repo-only dotfiles Bats validation tests (120s timeout)"
+# Arguments pass through to bats (e.g. --filter, --filter-tags, tests/ai.bats).
+set -euo pipefail
+
+tout="$(command -v gtimeout || command -v timeout || true)"
+args=("$@")
+has_path=0
+for a in ${args[@]+"${args[@]}"}; do
+  if [[ $a == *.bats ]] || [[ $a == tests ]] || [[ $a == tests/* ]]; then
+    has_path=1
+    break
+  fi
+done
+if [ "$has_path" -eq 0 ]; then
+  args+=("tests")
+fi
+if [ -n "$tout" ]; then
+  exec "$tout" -k 10 "${CHECK_DOTFILES_SUITE_TIMEOUT:-120}" bats --timing "${args[@]}"
+else
+  exec bats --timing "${args[@]}"
+fi

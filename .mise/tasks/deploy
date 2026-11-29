@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+#MISE description="Human-only: lint, apply dotfiles, and verify with tests"
+set -euo pipefail
+
+if [ -n "${AGENT_SANDBOX:-}" ] || [ -n "${CI:-}" ]; then
+  echo "mise deploy is human-only (refused under AGENT_SANDBOX/CI)" >&2
+  exit 1
+fi
+
+mise run lint && mise run apply && mise run test

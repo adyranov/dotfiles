@@ -1,85 +1,13 @@
 [settings]
 experimental = true
 
-[tasks.apply]
-description = "Apply dotfiles changes using chezmoi"
-usage = 'arg "[FLAGS]..." var=#true help="Flags to pass to chezmoi apply"'
-run = "chezmoi apply ${usage_flags:-}"
-
 [tasks.check]
 description = "Run lint and test suites (read-only)"
 run = "mise run lint && mise run test"
 
-[tasks.deploy]
-description = "Human-only: lint, apply dotfiles, and verify with tests"
-run = """
-if [ -n "${AGENT_SANDBOX:-}" ] || [ -n "${CI:-}" ]; then
-  echo "mise deploy is human-only (refused under AGENT_SANDBOX/CI)" >&2
-  exit 1
-fi
-mise run lint && mise run apply && mise run test
-"""
-
-[tasks.lint]
-description = "Run pre-commit hooks on all files via prek"
-usage = 'arg "[FLAGS]..." var=#true help="Flags to pass to prek"'
-run = 'PREK_COLOR=never PREK_HOME="${PREK_HOME:-${XDG_DATA_HOME:-$HOME/.local/share}/prek}" prek run --all-files --no-progress --stage pre-commit ${usage_flags:-}'
-
 [tasks.setup]
 description = "Install repo tools and Git hooks (prek)"
 run = "mise install && prek install --prepare-hooks --hook-type pre-commit --hook-type commit-msg"
-
-[tasks.test]
-description = "Run repo-only dotfiles Bats validation tests (120s timeout)"
-usage = 'arg "[ARGS]..." var=#true help="Arguments passed to bats (e.g. --filter, --filter-tags, tests/ai.bats)"'
-run = '''
-#!/usr/bin/env bash
-set -euo pipefail
-tout="$(command -v gtimeout || command -v timeout || true)"
-args=()
-if [ -n "${usage_args:-}" ]; then
-  eval "args=(${usage_args})"
-fi
-has_path=0
-for a in ${args[@]+"${args[@]}"}; do
-  if [[ "$a" == *.bats ]] || [[ "$a" == tests ]] || [[ "$a" == tests/* ]]; then
-    has_path=1
-    break
-  fi
-done
-if [ "$has_path" -eq 0 ]; then
-  args+=("tests")
-fi
-if [ -n "$tout" ]; then
-  exec "$tout" -k 10 "${CHECK_DOTFILES_SUITE_TIMEOUT:-120}" bats --timing "${args[@]}"
-else
-  exec bats --timing "${args[@]}"
-fi
-'''
-
-[tasks.update]
-description = "Human-only: upgrade installed tools, packages, and sandbox packs"
-run = """
-if [ -n "${AGENT_SANDBOX:-}" ]; then
-  echo "mise update is human-only (refused under AGENT_SANDBOX)" >&2
-  exit 1
-fi
-if command -v topgrade >/dev/null 2>&1; then
-  topgrade --yes --disable chezmoi
-else
-  if command -v mise >/dev/null 2>&1; then
-    mise self-update -y && mise upgrade -y && mise prune -q -y
-  fi
-  if command -v brew >/dev/null 2>&1; then
-    HOMEBREW_NO_ASK=1 brew update && HOMEBREW_NO_ASK=1 brew upgrade
-  fi
-fi
-if command -v nono >/dev/null 2>&1; then
-  for pack in nolabs-ai/claude nolabs-ai/omp nolabs-ai/opencode nolabs-ai/pi; do
-    nono pull --silent "$pack" || echo "warning: nono pull $pack failed" >&2
-  done
-fi
-"""
 
 [tools]
 bats = "latest"

@@ -14,7 +14,7 @@ Structural map of this [chezmoi](https://www.chezmoi.io/) repository (`home/` is
 | `home/private_dot_config/` | XDG configs (`shell` — exports orchestrator, `exports.d/`, shared `interactive.sh`, `aliases.sh`, `functions.sh`, `functions.d/`; `bash` — bash config; `zsh` — plain zsh orchestrator, `conf.d/` modules, `abbreviations`, `completions/`; `carapace/exact_specs/` — user completion specs; `tmux`, `git`, `nvim`, `claude`, `opencode`, `omp`, `pi`, `dcg`, `nono`, `local-llm`, `skypilot`, etc.) |
 | `home/dot_bashrc`, `home/dot_bash_profile` | minimal bash stubs; delegate to `~/.config/bash/bashrc` and shared `shell/interactive.sh` |
 | `home/private_dot_local/exact_bin/` | User CLIs: `agent`, `llm-serve`, `llm-pull`, `llm-bench` |
-| `.mise/tasks/` | Repo mise tasks (`build-containers`, `docs-tools`) |
+| `.mise/tasks/` | Repo mise script tasks (`apply`, `build-containers`, `deploy`, `docs-tools`, `lint`, `purge`, `test`, `update`); `check` and `setup` stay in `.mise.toml` |
 | `tests/` | Repo-only Bats suites: `render.bats`, `packages.bats`, `ai.bats`, `config.bats` |
 | `containers/` | Multi-arch Dockerfiles (`archlinux`, `fedora`, `ubuntu`) published by `ci-docker.yaml` |
 

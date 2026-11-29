@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+#MISE description="Apply dotfiles changes using chezmoi (args pass to chezmoi apply)"
+set -euo pipefail
+
+exec chezmoi apply "$@"

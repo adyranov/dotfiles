@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+#MISE description="Run pre-commit hooks on all files via prek (args pass to prek run)"
+set -euo pipefail
+
+export PREK_COLOR=never
+export PREK_HOME="${PREK_HOME:-${XDG_DATA_HOME:-$HOME/.local/share}/prek}"
+exec prek run --all-files --no-progress --stage pre-commit "$@"
