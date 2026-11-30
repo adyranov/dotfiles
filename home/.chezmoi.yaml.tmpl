@@ -7,7 +7,7 @@
 {{- $gpg := dict "sign" "" "encrypt" "" -}}
 {{- $secrets := dict "age" stdinIsATTY -}}
 {{- $toolchains := list "ai" "cloud" "docker" "golang" "iac" "java" "kubernetes" "node" "python" "rust" "extra" -}}
-{{- $agents := list "pi" "opencode" "omp" "claude" -}}
+{{- $agents := list "pi" "claude" -}}
 
 {{- $data := . -}}
 {{- range $k := list "personal" "gpg" "host" "toolchains" -}}
@@ -173,10 +173,8 @@
 
 {{- /* -------------------- AI agent toolchains (nested under ai) -------------------- */ -}}
 {{- $agentIcons := dict
-    "pi"       "🥧"
-    "opencode" "🔗"
-    "omp"      "⚡"
-    "claude"   "🟠"
+    "pi"     "🥧"
+    "claude" "🟠"
 -}}
 {{- $agentsSelected := list -}}
 {{- if stdinIsATTY -}}
@@ -194,13 +192,18 @@
     {{- range $a := $agents -}}
       {{- $_ := set $toolchainsEnabled $a false -}}
     {{- end -}}
+    {{- /* A stored answer is returned verbatim, so a retired agent name can
+           arrive here; only entries still in $agents are enabled and kept. */ -}}
+    {{- $agentsKept := list -}}
     {{- range $s := $agentsSelected -}}
       {{- range $a := $agents -}}
         {{- if eq $s (printf "%s %s" (get $agentIcons $a) $a) -}}
           {{- $_ := set $toolchainsEnabled $a true -}}
+          {{- $agentsKept = append $agentsKept $s -}}
         {{- end -}}
       {{- end -}}
     {{- end -}}
+    {{- $agentsSelected = $agentsKept -}}
   {{- else -}}
     {{- range $a := $agents -}}
       {{- $_ := set $toolchainsEnabled $a false -}}

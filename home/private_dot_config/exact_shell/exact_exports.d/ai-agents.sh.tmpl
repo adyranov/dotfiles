@@ -2,9 +2,8 @@
 {{- $defaultEngine := ternary "omlx" "llamacpp" (and (eq .host.distro.family "darwin") (eq .host.arch "arm64")) -}}
 {{- $engine := get $local "engine" | default $defaultEngine -}}
 # AI coding agents (passive XDG redirections; no-ops when the tool is absent).
-# PI_CODING_AGENT_DIR is intentionally NOT exported globally: it overrides OMP's
-# PI_CONFIG_DIR scheme when running bare `omp`. `~/.pi -> .config/pi` handles
-# bare `pi`, and `agent pi` exports PI_CODING_AGENT_DIR explicitly.
+# PI_CODING_AGENT_DIR is intentionally NOT exported globally: `agent pi` exports
+# it explicitly, and `~/.pi -> .config/pi` handles bare `pi`.
 # Claude Code: plain `claude`, the VS Code/Cursor extension, and Desktop run
 # unsandboxed and share ~/.config/claude with `agent claude` (accepted risk).
 export CLAUDE_CONFIG_DIR="${CLAUDE_CONFIG_DIR:-$XDG_CONFIG_HOME/claude}"
@@ -12,10 +11,6 @@ export ENGRAM_DATA_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/engram"
 export ENGRAM_PORT="${ENGRAM_PORT:-7437}"
 export ENGRAM_URL="http://127.0.0.1:${ENGRAM_PORT}"
 export CODEGRAPH_TELEMETRY="${CODEGRAPH_TELEMETRY:-0}"
-# pi-fff opens its LMDB envs under $PI_CODING_AGENT_DIR/fff/* by default;
-# redirect the dbs to ~/.cache/pi (granted r+w by the agent sandboxes).
-export FFF_FRECENCY_DB="$HOME/.cache/pi/fff/frecency"
-export FFF_HISTORY_DB="$HOME/.cache/pi/fff/history"
 export RTK_TELEMETRY_DISABLED=1
 # Telemetry opt-outs
 export DO_NOT_TRACK=1

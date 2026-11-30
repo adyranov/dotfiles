@@ -1,1 +1,0 @@
-../../dcg/opencode-guard.js
