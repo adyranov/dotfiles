@@ -32,7 +32,7 @@ Prebuilt multi-arch images are published to GHCR and Docker Hub:
 | Toolchain | Scope |
 | --- | --- |
 | `ai` | Shared AI routing, skills, nono/DCG guardrails, local LLM tools, SkyPilot (Lambda, RunPod, Vast) |
-| `claude`, `omp`, `opencode`, `pi` | Individual AI coding harnesses (nested under `ai`) |
+| `claude`, `pi` | Individual AI coding harnesses (nested under `ai`) |
 | `cloud`, `docker`, `iac`, `kubernetes` | Cloud CLIs, Docker/Colima, OpenTofu/Terragrunt/sops, kubectl/helm/k9s (macOS Colima runs built-in k3s with Traefik) |
 | `golang`, `java`, `node`, `python`, `rust` | Language runtimes and tooling via `mise` |
 | `extra` | Optional desktop/media/utility packages |
@@ -49,7 +49,7 @@ Setup notes:
 Declarative data lives in flat TOML files under `home/.chezmoidata/`:
 
 - `ai/models.toml` — providers, serving endpoints (`local`, `infer01`), and ordered `"provider/model:thinking"` presets
-- `ai/roles.toml` — shared orchestrator + worker roster (`explorer`, `oracle`, `fixer`, `designer`)
+- `ai/roles.toml` — shared orchestrator + worker roster (`explorer`, `researcher`, `worker`, `reviewer`)
 - `ai/mcp.toml`, `ai/libraries.toml`, `ai/sandbox.toml`, `ai/agents/*.toml` — MCP servers, skills, nono overlays, per-harness settings
 - `brew.toml`, `editors.toml`, `repositories.toml`, `base/packages/*.toml` — packages, editor extensions, and Linux APT/DNF repos
 
@@ -59,16 +59,16 @@ Launch any enabled harness through the unified sandboxed wrapper:
 
 ```sh
 agent claude   # alias: agent cc  (Claude Code; ~/.config/claude)
-agent oc       # alias: agent opencode (OpenCode + Slim; ~/.config/opencode)
-agent omp      # oh-my-pi; ~/.config/omp/agent
 agent pi       # Pi; ~/.config/pi/agent
 ```
 
 - **Sandboxing**: `agent <harness>` runs interactive sessions under **nono**. On macOS, every Claude Code session not launched via `agent` (including terminal `claude`) uses Claude's built-in sandbox, which still allows unsandboxed commands, so it is weaker containment than nono. Linux containers (`host.type == "ephemeral"`) rely on the container itself.
-- **Launcher limits**: `agent` refuses `$HOME`, `/`, and paths outside a git worktree. `--no-sandbox` keeps DCG but passes real credentials. `agent claude -w [name]` opens a native worktree.
-- **Agent keys**: DeepSeek, OpenRouter, OpenCode (Zen/Go), Brave Search, and GitHub keys are plain env vars inherited by `agent` (the wrapper never loads secrets). Suggested layout: `~/src/.envrc` for LLM/Brave keys (agent-only, spend-capped) and `~/src/<org>/.envrc` with `source_up` plus a fine-grained per-org `GITHUB_TOKEN` (90-day expiry, no admin/secrets/gists); keep secrets out of repo-level `.envrc`. Orca/T3 must pass these vars from their own config or start from a direnv-loaded shell. nono strips them and agents see phantoms.
-- **Destructive-command guard**: **DCG** (`dcg`) guards commands and file writes in all 4 harnesses. Approve exceptions with `dcg allow <rule> --reason …`.
-- **Shared contract**: `~/.config/agents/AGENTS.md`, `~/.config/agents/skills/`, `roles.toml`, and `mcp.toml` stay uniform across all 4 harnesses (see [docs/pi-parity.md](docs/pi-parity.md)). Subscription Opus runs only in Claude Code.
+- **Launcher limits**: `agent` refuses `$HOME`, `/`, and paths outside a git worktree. `--no-sandbox` keeps DCG but passes real credentials. `agent <harness> -w [name]` runs the session in a launcher-managed git worktree at `../<repo>.wt/NAME` on branch `wt/NAME`, so no harness gets a native worktree flag.
+- **Pi hands-on session**: `agent pi` starts manager-mode (no `edit`/`write`); run `pi --tools +edit,+write` when a session must edit files (`+name` adds to the default selection; plain names would replace it).
+- **Pi presets**: `/preset <name>` switches the session's model and thinking level and applies that preset's per-role routes to later subagent launches that name no model.
+- **Agent keys**: DeepSeek, OpenRouter, `opencode-zen`/`opencode-go`, Brave Search, and GitHub keys are plain env vars inherited by `agent` (the wrapper never loads secrets). Suggested layout: `~/src/.envrc` for LLM/Brave keys (agent-only, spend-capped) and `~/src/<org>/.envrc` with `source_up` plus a fine-grained per-org `GITHUB_TOKEN` (90-day expiry, no admin/secrets/gists); keep secrets out of repo-level `.envrc`. Orca/T3 must pass these vars from their own config or start from a direnv-loaded shell. nono strips them and agents see phantoms.
+- **Destructive-command guard**: **DCG** (`dcg`) guards commands and file writes in both harnesses. Approve exceptions with `dcg allow <rule> --reason …`.
+- **Shared contract**: `~/.config/agents/AGENTS.md`, `~/.config/agents/skills/`, `roles.toml`, and `mcp.toml` stay uniform across both harnesses. Subscription Opus runs only in Claude Code.
 - **Claude migration**: with the `claude` toolchain on, apply moves `~/.claude` into `~/.config/claude` (state to `~/.local/state/claude`, plugins to `~/.local/share/claude/plugins`) and leaves `~/.claude` as a symlink. It aborts if `~/.claude/skills` or `~/.claude/CLAUDE.md` (or the `~/.config/claude` equivalents) are real files.
 - **Engram memory daemon**: supervised automatically on agent launches (`ENGRAM_PORT`, default `7437`).
 
@@ -155,6 +155,7 @@ Install Manager Legend:
 | [tmux](https://github.com/tmux/tmux) | Terminal multiplexer | `system` | ✅ | ✅ | ✅ | ✅ |
 | [topgrade](https://github.com/topgrade-rs/topgrade) | System-wide upgrader | `mise ✅` | ✅ | ✅ | ✅ | ✅ |
 | [vivid](https://github.com/sharkdp/vivid) | LS_COLORS theme generator | `mise ✅` (Arch: `pacman`) | ✅ | ✅ | ✅ | ✅ |
+| [worktrunk](https://worktrunk.dev) | Git worktree manager for agent -w lanes | `mise ✅` | ✅ | ✅ | ✅ | ✅ |
 | [xh](https://github.com/ducaale/xh) | Friendly HTTP client | `mise ✅` (Arch: `pacman`) | ✅ | ✅ | ✅ | ✅ |
 | [Yazi](https://github.com/sxyazi/yazi) | Terminal file manager | `mise ✅` (Arch: `pacman`) | ✅ | ✅ | ✅ | ✅ |
 | [zoxide](https://github.com/ajeetdsouza/zoxide) | Smarter cd command | `mise ✅` | ✅ | ✅ | ✅ | ✅ |
@@ -254,18 +255,6 @@ Install Manager Legend:
 | --- | --- | --- | --- | --- | --- | --- |
 | [Bun](https://bun.com) | Fast JS runtime and bundler | `mise ✅` | ✅ | ✅ | ✅ | ✅ |
 | [Node.js](https://nodejs.org) | JS runtime with npm | `mise ✅` | ✅ | ✅ | ✅ | ✅ |
-
-### ⚡ OMP
-
-| Tool | Description | Install | macOS | Ubuntu | Fedora | Arch |
-| --- | --- | --- | --- | --- | --- | --- |
-| [OMP](https://github.com/can1357/oh-my-pi) | oh-my-pi coding agent | `mise ✅` | ✅ | ✅ | ✅ | ✅ |
-
-### 🔗 OpenCode
-
-| Tool | Description | Install | macOS | Ubuntu | Fedora | Arch |
-| --- | --- | --- | --- | --- | --- | --- |
-| [OpenCode](https://opencode.ai) | Open-source terminal coding agent | `mise ✅` | ✅ | ✅ | ✅ | ✅ |
 
 ### 🥧 Pi
 
