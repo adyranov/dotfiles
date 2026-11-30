@@ -1,7 +1,14 @@
 {
+  "fetchRouting": {
+    "allowRemoteHostedProviders": true,
+    "providers": [
+      "http",
+      "exa",
+      "jina"
+    ]
+  },
   "githubClone": {
-    "clonePath": "~/.cache/pi/github-repos",
-    "enabled": true
+    "clonePath": "~/.cache/pi/github-repos"
   },
   "summaryInstructions": [
     "Use web_search only when current/external evidence is needed; prefer official docs, source repos, changelogs, and package registries.",

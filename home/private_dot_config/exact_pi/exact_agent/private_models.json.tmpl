@@ -70,7 +70,7 @@
            openai compat sends a top-level reasoning_effort and the template
            rejects 'high' (Pi clamps undeclared xhigh down to it). Route the
            effort through chatTemplateKwargs with the template's level catalog
-           (mirrors the OMP thinking catalog: low|medium|xhigh). 'off' is null:
+           (the template's own catalog: low|medium|xhigh). 'off' is null:
            this template has no off-switch (none and minimal both 400), and Pi
            reads null as unsupported and clamps upward instead of erroring. */ -}}
 {{-     if and (get $m "reasoning" | default false) (eq (get $m "chat_format" | default "") "qwen-chat-template") -}}
