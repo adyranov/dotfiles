@@ -9,4 +9,3 @@ ehthumbs.db
 
 # In-repo agent worktrees (global so every clone stays clean)
 .claude/worktrees/
-.slim/worktrees/
