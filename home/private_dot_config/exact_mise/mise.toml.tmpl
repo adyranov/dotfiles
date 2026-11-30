@@ -4,5 +4,9 @@
 
 [settings]
 gpg_verify = true
+# Supply-chain cooldown from .chezmoidata/supply-chain.toml: a release published
+# hours ago carries no community notice, so a just-published supply-chain hit
+# reaches no host before the window closes.
+minimum_release_age = "{{ .supply_chain.release_cooldown_days }}d"
 paranoid = true
 trusted_config_paths = ["{{ .host.source | dir }}"]

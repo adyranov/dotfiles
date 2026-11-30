@@ -1,0 +1,9 @@
+fund=false
+audit=false
+init-module=${XDG_CONFIG_HOME}/npm/config/npm-init.js
+logs-dir=${XDG_STATE_HOME}/npm/logs
+# Supply-chain cooldown from .chezmoidata/supply-chain.toml: a release published
+# hours ago has no community notice yet, so nothing newer than the window lands
+# here. This is the npm-wide setting, so it covers every npm/npx invocation and
+# mise's npm backend, not only pi's own npmCommand.
+min-release-age={{ .supply_chain.release_cooldown_days }}
