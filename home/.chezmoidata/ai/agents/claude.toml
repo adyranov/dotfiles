@@ -1,5 +1,5 @@
 # Claude Code config source of truth (~/.config/claude): pure native Anthropic
-# Pareto tiers (Opus big/oracle, Sonnet fixer/designer, Haiku explorer).
+# Pareto tiers (Opus big/oracle, Sonnet fixer, Haiku explorer/verifier).
 [ai.agents.claude]
 # Selected from the shared MCP catalog (ai.mcp.servers).
 mcp_servers = ["codegraph", "engram"]

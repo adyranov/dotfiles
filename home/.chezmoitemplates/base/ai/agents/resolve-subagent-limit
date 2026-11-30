@@ -1,7 +1,24 @@
-{{- /* Resolve concurrent subagent limit for a preset (falls back to top-level ai.presets then ai.subagent_limit). */ -}}
+{{- /* Resolve the child-concurrency number every harness renders.
+    Order: an explicit per-preset override, then the ceiling of the provider the
+    preset actually routes to, then the global fallback for presets with no served
+    provider (cloud-only tiers declare no max_in_flight). The max across a mixed
+    preset's providers is deliberate: one number cannot model per-provider
+    ceilings, and the roomiest provider is the one that can absorb the fan-out. */ -}}
 {{- $root := .root -}}
 {{- $prof := index $root.ai.profiles $root.host.profile -}}
 {{- $presetName := get . "preset" | default $prof.default_preset -}}
 {{- $preset := dig "presets" $presetName dict $prof -}}
 {{- if not $preset -}}{{- $preset = dig "presets" $presetName dict $root.ai -}}{{- end -}}
-{{- index $preset "subagent_limit" | default $root.ai.subagent_limit | int -}}
+{{- $serving := index $prof "serving" | default dict -}}
+{{- $ceiling := 0 -}}
+{{- range $specs := (index $preset "tiers" | default dict) -}}
+{{-   range $spec := $specs -}}
+{{-     $provider := index (splitList "/" $spec) 0 -}}
+{{-     $limit := dig $provider "max_in_flight" 0 $serving | int -}}
+{{-     if gt $limit $ceiling -}}{{- $ceiling = $limit -}}{{- end -}}
+{{-   end -}}
+{{- end -}}
+{{- $resolved := index $preset "subagent_limit" | default 0 | int -}}
+{{- if not $resolved -}}{{- $resolved = $ceiling -}}{{- end -}}
+{{- if not $resolved -}}{{- $resolved = $root.ai.subagent_limit | int -}}{{- end -}}
+{{- $resolved -}}
