@@ -1,0 +1,13 @@
+# worktrunk user config (~/.config/worktrunk/config.toml).
+#
+# Layout is load-bearing, not cosmetic: the `agent` launcher's -w reuse check,
+# its refusal guards and its nono `--allow <parent>/<repo>.wt` grant all assume a
+# lane sits at <parent>/<repo>.wt/<name>, so this template must keep producing
+# exactly that. `../` resolves from the primary checkout; `basename` is what
+# turns the launcher's `wt/<name>` branch into the bare `<name>` directory —
+# `sanitize` alone would yield `wt-<name>` and the launcher would never find the
+# lane it just created. Keep both filters in step with the launcher.
+worktree-path = "../{{ repo }}.wt/{{ branch | basename | sanitize }}"
+
+[list]
+json-schema = 2

@@ -12,16 +12,18 @@ name: orchestrator
 description: {{ $rd.description | toYaml | trim }}
 model: {{ $bigRoute.model }}
 effort: {{ $effort }}
-{{- with $rd.preload }}
-skills: {{ join ", " . }}
-{{- end }}
+{{- /* Manager mode is a denylist here, not an allowlist. This agent IS the main
+    session (`"agent": "orchestrator"` in settings), and a `tools:` allowlist would
+    strip Agent — so the orchestrator could not delegate at all — along with Skill,
+    AskUserQuestion and every MCP tool. Denying the write and web verbs leaves the
+    rest intact and still keeps the session from editing. */}}
+disallowedTools: Edit, Write, NotebookEdit, WebFetch, WebSearch
 ---
 
 {{ includeTemplate "base/ai/roles/orchestrator" . | trim }}
 
-## Worker roster (preset: {{ $presetName }})
+## Roster (preset: {{ $presetName }})
 
-{{- range $role := list "oracle" "explorer" "fixer" "designer" }}
-{{-   $r := index $.ai.roles $role }}
+{{- range $role, $r := $.ai.roles }}{{- if ne $role "orchestrator" }}
 - **{{ $role }}** — native subagent `@{{ $role }}` (Agent tool): {{ $r.description }}
-{{- end }}
+{{- end }}{{- end }}

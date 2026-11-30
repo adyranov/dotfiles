@@ -6,16 +6,15 @@
 claude_only = true
 
 [ai.presets.anthropic.tiers]
-big = ["anthropic/claude-opus-5-5:high"]
+big = ["anthropic/claude-opus-5-5:medium"]
 medium = ["anthropic/claude-sonnet-5-5:medium"]
-oracle = ["anthropic/claude-opus-5-5:xhigh"]
+oracle = ["anthropic/claude-opus-5-5:high"]
 small = ["anthropic/claude-haiku-5-5:off"]
-visual = ["anthropic/claude-sonnet-5-5:medium"]
 
 # ── Personal profile ──────────────────────────────────────────────────────────
 [ai.profiles.personal]
 claude_preset = "anthropic"
-default_preset = "qwen"
+default_preset = "free"
 
 # Paused preset (comments sit on this header so toml-sort keeps them);
 # uncomment together with the openai-codex provider line. Needs ChatGPT.
@@ -24,55 +23,47 @@ default_preset = "qwen"
 # medium = ["openai-codex/gpt-6-luna:medium"]
 # oracle = ["openai-codex/gpt-6.1-sol:high"]
 # small = ["openai-codex/gpt-6-luna:off"]
-# visual = ["openai-codex/gpt-6.1-sol:medium"]
 #
-# Paid presets (pay-per-use APIs): switch in OpenCode (/preset) or make one
-# default_preset when infer01 is down. balanced mixes providers so visual
-# reads images; deepseek keeps everything on one DeepSeek balance (text only).
-[ai.profiles.personal.presets.balanced.tiers]
-big = ["deepseek/deepseek-v4-pro:high"]
-medium = ["opencode-zen/deepseek-v4.1-flash:high"]
-oracle = ["opencode-zen/kimi-k3.1-pro:high"]
-small = ["opencode-zen/deepseek-v4.1-flash:off"]
-visual = ["openrouter/google/gemini-3.8-flash:medium"]
-
-[ai.profiles.personal.presets.deepseek.tiers]
-big = ["deepseek/deepseek-v4-pro:high"]
-medium = ["deepseek/deepseek-flash:high"]
-oracle = ["deepseek/deepseek-v4-pro:max"]
-small = ["deepseek/deepseek-flash:off"]
-visual = ["deepseek/deepseek-v4-pro:medium"]
-
-[ai.profiles.personal.presets.qwen]
-# Full-context infer01 streams saturate that server well before 8 concurrent runs.
-subagent_limit = 4
-
-[ai.profiles.personal.presets.qwen.tiers]
+# One lane: local inference. qwen3.8-flash-next is the strongest zero-cost model
+# available here, so the orchestrator, the workers and the reviewer all run on it;
+# the measured paid alternatives sat at or below Haiku class, which does not buy an
+# upgrade. Judgment that genuinely exceeds local lives in Claude Code on the Pro
+# plan (Opus, fixed $20, zero marginal), not in a paid pi oracle.
+#
+# Tiers differ by effort rather than by model: planning and review get the top
+# effort, implementation the middle, reading the low end. That keeps one model
+# loaded and one cache warm while still spending thinking where it matters.
+[ai.profiles.personal.presets.free.tiers]
 big = ["infer01/qwen3.8-flash-next:xhigh"]
-medium = ["infer01/qwen3.8-flash-next:xhigh"]
+medium = ["infer01/qwen3.8-flash-next:medium"]
 oracle = ["infer01/qwen3.8-flash-next:xhigh"]
 small = ["infer01/qwen3.8-flash-next:low"]
-visual = ["infer01/qwen3.8-flash-next:xhigh"]
 
 [ai.profiles.personal.providers]
 anthropic = ["claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5"]
-deepseek = ["deepseek-flash", "deepseek-v4-pro"]
-# Paused until the subscriptions return (ChatGPT; OpenCode Go returns 403 without one).
+deepseek = ["deepseek-v4-pro", "deepseek-flash"]
+google = ["gemini-4-neon", "gemini-4-argon", "gemini-3.8-flash"]
+openai = ["gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-terra", "gpt-6-luna"]
+# Paused until a ChatGPT subscription is confirmed.
 # openai-codex = ["gpt-6-luna", "gpt-6.1-sol"]
-# opencode-go = ["deepseek-v4.1-flash", "glm-5.3", "kimi-k3.1-pro"]
-opencode-zen = ["deepseek-v4.1-flash", "glm-5.3", "kimi-k3.1-pro"]
-openrouter = ["deepseek/deepseek-v4.1-flash", "z-ai/glm-5.3", "google/gemini-3.8-flash"]
+opencode-go = ["gpt-6-luna", "glm-5.3", "glm-5.3-flash", "kimi-k3.1-pro", "qwen3.8-max", "deepseek-v4.1-flash"]
+opencode-zen = ["claude-opus-5-5", "claude-sonnet-5-5", "kimi-k3.1-pro", "glm-5.3", "deepseek-v4.1-flash"]
+openrouter = ["anthropic/claude-opus-5.5", "openai/gpt-6.2-astra", "openai/gpt-6.2-sol", "z-ai/glm-5.3", "google/gemini-4-neon", "deepseek/deepseek-v4.1-flash", "openai/gpt-6-luna"]
 
 [ai.profiles.personal.serving.infer01]
 base_url = "http://infer01:8080/v1"
 kind = "openai-compatible"
-# In-flight request ceiling OMP enforces for this provider id. OMP counts it per
-# process unless its provider-slot daemon is reachable; other harnesses cap the
-# number of subagents instead.
-max_in_flight = 3
+# The only cap on requests sent to this endpoint: the shared subagent-limit
+# resolver reads it as the ceiling of the provider the preset routes to, and both
+# Claude and pi render that one number as their child concurrency. Presets with no
+# served provider fall back to a per-preset subagent_limit, then ai.subagent_limit.
+max_in_flight = 8
 
 [[ai.profiles.personal.serving.infer01.models]]
 chat_format = "qwen-chat-template"
+# Hand-tuned: the 262k window fits a long working set, so recent turns are kept
+# longer than pi's default. reserve_tokens is derived from max_output instead.
+compaction_keep_recent = 24000
 context_window = 262144
 cost = { input = 0.0, output = 0.0 }
 efforts = ["low", "medium", "xhigh"]
@@ -108,21 +99,53 @@ name = "Qwen3.5 9B"
 reasoning = true
 sampling = { min_p = 0.0, presence_penalty = 1.5, repetition_penalty = 1.0, temperature = 1.0, top_k = 20, top_p = 0.95 }
 
-# ── Work profile ──────────────────────────────────────────────────────────────
+# Work policy: GitHub Copilot is the default lane; Cursor is a second, opt-in
+# preset on this profile only. Opus is disabled on this seat, so the oracle tier
+# is the seat's one frontier model at top effort rather than a second model that
+# cannot be selected.
 [ai.profiles.work]
-claude_preset = "anthropic"
-default_preset = "balanced"
+default_preset = "copilot"
 
-[ai.profiles.work.presets.balanced.tiers]
-big = ["github-copilot/claude-sonnet-5.5:high"]
-medium = ["github-copilot/claude-sonnet-5.5:medium"]
-oracle = ["github-copilot/gpt-6.1-sol:high"]
+[ai.profiles.work.presets.copilot.tiers]
+# Copilot bills per token against 1,900 pooled credits a month (~4.7 sessions at
+# sol rates), so the orchestrator runs on terra: the same seat buys ~15 sessions,
+# and anything that genuinely needs the frontier model asks the oracle.
+big = ["github-copilot/gpt-6.1-terra:high"]
+medium = ["github-copilot/gpt-6.1-terra:medium"]
+oracle = ["github-copilot/gpt-6.2-sol:xhigh"]
 small = ["github-copilot/gpt-6-luna:low"]
-visual = ["github-copilot/gemini-3.8-flash:low"]
 
+# pi_only: only pi has a cursor provider (the route is a pi extension that owns its
+# own auth), so a preset marked pi_only is skipped wherever there is no cursor route.
+[ai.profiles.work.presets.cursor]
+pi_only = true
+
+# Cursor's own catalogue, Pareto by capability. grok-4.5 and grok-4.6 are
+# dominated: same $2/$6 as grok-4.7 but older. Every id here is in Cursor's
+# included seat pool except grok-4.7-500k, the oracle tier's long-context
+# premium at $4/$12. Small reuses composer-2.5 on purpose — Cursor's own
+# cheap workhorse ($0.50/$2.50), exempt from Cursor's third-party token rate.
+[ai.profiles.work.presets.cursor.tiers]
+big = ["cursor/grok-4.7:high"]
+medium = ["cursor/composer-2.5:medium"]
+oracle = ["cursor/grok-4.7-500k:high"]
+small = ["cursor/composer-2.5:off"]
+
+# Two subscription lanes are excluded on purpose, not overlooked:
+# cursor: GO on terms only through `@cursor/sdk` with a member API key. pi has no
+# built-in `cursor` id and models.json only accepts supported wire protocols
+# (openai-completions, openai-responses, anthropic-messages,
+# google-generative-ai), which Cursor's SDK is not, so the id comes from the
+# `pi-cursor-sdk` package's own pi.registerProvider — no [ai.providers] entry,
+# because the extension owns its auth rather than taking an env-ref route.
+# UNVERIFIED: whether the seat's included pool covers SDK calls, so budget every
+# cursor turn as metered spend, tagged SDK in the team dashboard. Work profile
+# only: never add a cursor lane to the personal profile.
+# antigravity: absent on purpose — its terms forbid third-party access and account
+# suspensions for third-party clients are documented. Do not re-propose.
 [ai.profiles.work.providers]
-anthropic = ["claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5"]
-github-copilot = ["claude-sonnet-5.5", "gemini-3.8-flash", "gpt-6.1-sol", "gpt-6-luna"]
+cursor = ["composer-2.5", "grok-4.7", "grok-4.7-500k"]
+github-copilot = ["gpt-6.2-sol", "gpt-6.1-terra", "gemini-3.8-flash", "claude-sonnet-5.5", "gpt-6-luna"]
 
 [ai.profiles.work.serving.local]
 default_model = "qwen3.5-9b"
@@ -151,11 +174,59 @@ reasoning = true
 sampling = { min_p = 0.0, presence_penalty = 0.0, repetition_penalty = 1.0, temperature = 0.6, top_k = 20, top_p = 0.95 }
 
 [ai.providers]
-# claude_only: OAuth lane — third-party clients (pi/opencode) must never replay it.
+# Keys are Pi's own provider ids, not the vendors' (google, not gemini).
+# claude_only: OAuth lane — pi must never replay it.
 anthropic = { claude_only = true }
 deepseek = { api_key_env = "DEEPSEEK_API_KEY", auth_keys = ["deepseek"] }
 github-copilot = {}
-openai-codex = { opencode_alias = "openai" }
+google = { api_key_env = "GEMINI_API_KEY", auth_keys = ["google"] }
+openai = { api_key_env = "OPENAI_API_KEY", auth_keys = ["openai"] }
+openai-codex = {}
 opencode-go = { api_key_env = "OPENCODE_API_KEY", auth_keys = ["opencode-go"] }
-opencode-zen = { api_key_env = "OPENCODE_API_KEY", auth_keys = ["opencode", "opencode-zen"], opencode_alias = "opencode", pi_alias = "opencode" }
+opencode-zen = { api_key_env = "OPENCODE_API_KEY", auth_keys = ["opencode", "opencode-zen"], pi_alias = "opencode" }
 openrouter = { api_key_env = "OPENROUTER_API_KEY", auth_keys = ["openrouter"] }
+
+# Pareto backlog — frontier hosts with no credits today. Uncomment the entry
+# here and add the id to a profile's providers map to make its models selectable.
+# zai = { api_key_env = "ZAI_API_KEY", auth_keys = ["zai"] }
+# moonshotai = { api_key_env = "MOONSHOT_API_KEY", auth_keys = ["moonshotai"] }
+# xai = { api_key_env = "XAI_API_KEY", auth_keys = ["xai"] }
+# groq = { api_key_env = "GROQ_API_KEY", auth_keys = ["groq"] }
+# cerebras = { api_key_env = "CEREBRAS_API_KEY", auth_keys = ["cerebras"] }
+# together = { api_key_env = "TOGETHER_API_KEY", auth_keys = ["together"] }
+# fireworks = { api_key_env = "FIREWORKS_API_KEY", auth_keys = ["fireworks"] }
+# amazon-bedrock: no api_key_env — pi authenticates it through the AWS credential
+# chain, so it needs its own provider wiring, not an env-ref entry like these.
+# cursor: deliberately absent — the `pi-cursor-sdk` package registers that
+# provider itself and owns its own auth (see the work-profile note).
+
+# Pareto backlog — DeepInfra serving block for the personal profile's serving map
+# (not an [ai.providers] entry: pi has no built-in `deepinfra` id, so models.json
+# owns it; needs DEEPINFRA_API_KEY). Costs are DeepInfra's own catalogue
+# (api.deepinfra.com/v1/models, USD per 1M, promo discounts excluded); the artifact
+# lists higher vendor prices for two of three: DeepSeek $0.30/$1.20, GLM-5.3
+# $1.40/$4.40, Kimi K3.1 Pro $2/$10 (cached $0.20).
+# [ai.profiles.personal.serving.deepinfra]
+# base_url = "https://api.deepinfra.com/v1/openai"
+# kind = "openai-compatible"
+#
+# [[ai.profiles.personal.serving.deepinfra.models]]
+# context_window = 1048576
+# cost = { cacheRead = 0.006, input = 0.2, output = 0.6 }
+# id = "deepseek-ai/DeepSeek-V4.1-Flash-1017"
+# inputs = ["text", "image"]
+# reasoning = true
+#
+# [[ai.profiles.personal.serving.deepinfra.models]]
+# context_window = 1048576
+# cost = { cacheRead = 0.2, input = 0.9, output = 4.0 }
+# id = "zai-org/GLM-5.3"
+# inputs = ["text"]
+# reasoning = true
+#
+# [[ai.profiles.personal.serving.deepinfra.models]]
+# context_window = 1048576
+# cost = { cacheRead = 0.2, input = 2.0, output = 10.0 }
+# id = "moonshotai/Kimi-K3.1-Pro"
+# inputs = ["text", "image"]
+# reasoning = true

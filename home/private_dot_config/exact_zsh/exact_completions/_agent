@@ -6,7 +6,7 @@
 # opt-in.
 
 if (( CURRENT == 2 )); then
-  _values 'agent' 'pi' 'oc' 'opencode' 'omp' 'claude' 'cc'
+  _values 'agent' 'pi' 'claude' 'cc'
   return
 fi
 

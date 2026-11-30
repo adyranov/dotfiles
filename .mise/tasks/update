@@ -22,7 +22,7 @@ else
   fi
 fi
 if command -v nono >/dev/null 2>&1; then
-  for pack in nolabs-ai/claude nolabs-ai/omp nolabs-ai/opencode nolabs-ai/pi; do
+  for pack in nolabs-ai/claude nolabs-ai/pi; do
     nono pull --silent "$pack" || echo "warning: nono pull $pack failed" >&2
   done
 fi

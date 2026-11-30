@@ -1,8 +1,8 @@
 #!/usr/bin/env sh
 # Universal launcher for sandboxed AI coding agents: each agent runs under
 # `nono run --profile <agent>`. Usage:
-#   agent <pi|oc|opencode|omp|claude|cc> [flags...]
-#   (claude only: -w [name] opts into a native git worktree)
+#   agent <pi|claude|cc> [flags...]
+#   (-w [NAME] runs the session in a <parent>/<repo>.wt/NAME git worktree)
 # Each agent has exactly one config root; agent words are the only launcher
 # syntax besides the flags below, every other word or flag is forwarded to
 # the agent binary. Where nono is not installed (ephemeral container hosts)
@@ -23,8 +23,8 @@ ENGRAM_URL="${ENGRAM_URL:-http://127.0.0.1:$ENGRAM_PORT}"
 ENGRAM_DATA_DIR="${ENGRAM_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/engram}"
 
 usage_hint() {
-  printf 'usage: agent <pi|oc|opencode|omp|claude|cc> [--no-sandbox] [--print-env] [--help]\n' >&2
-  printf '       (-w is claude only: native --worktree)\n' >&2
+  printf 'usage: agent <pi|claude|cc> [--no-sandbox] [--print-env] [--help]\n' >&2
+  printf '       (-w [NAME] runs the session in a <parent>/<repo>.wt/NAME git worktree)\n' >&2
 }
 
 # Agent identity is the first argument; every per-agent fact is a plain
@@ -38,20 +38,6 @@ pi)
   # pi's default dir: ~/.config/pi/agent (reached via the ~/.pi symlink).
   AGENT_CONFIG_DIR="$CONFIG_HOME/pi/agent"
   AGENT_SCRUB_DESC=''
-  ;;
-opencode | oc)
-  shift
-  AGENT_NAME=opencode BINARY_NAME=opencode NONO_PROFILE=opencode
-  AGENT_CONFIG_DIR="$CONFIG_HOME/opencode"
-  # The OPENCODE_* vars must stay launcher-exported: print_env's
-  # unset loop clears inherited OPENCODE_* values at eval time.
-  AGENT_SCRUB_DESC='OPENCODE_*'
-  ;;
-omp)
-  shift
-  AGENT_NAME=omp BINARY_NAME=omp NONO_PROFILE=omp
-  AGENT_CONFIG_DIR="$CONFIG_HOME/omp/agent"
-  AGENT_SCRUB_DESC='OPENCODE_* PI_*'
   ;;
 claude | cc)
   shift
@@ -91,34 +77,19 @@ print_env() {
   printf '%s\n' '[ -z "${GITHUB_TOKEN:-}" ] || export GITHUB_GIT_CREDENTIAL="x-access-token:$GITHUB_TOKEN"'
   case "$AGENT_NAME" in
   pi)
-    # Sessions live inside the config root: one directory to manage.
+    # Sessions live under the state dir, out of the config root pi loads code
+    # from. $HOME, not XDG_STATE_HOME: the nono profile grants that literal path.
     printf 'export PI_CODING_AGENT_DIR="%s"\n' "$AGENT_CONFIG_DIR"
-    printf 'export PI_CODING_AGENT_SESSION_DIR="%s/sessions"\n' "$AGENT_CONFIG_DIR"
-    ;;
-  opencode)
-    # Unset first: an eval consumer must not have its exports unset after.
-    # Preserve OPENCODE_API_KEY (passthrough credential for opencode-zen/go).
-    printf "for __v in \$(env | awk -F= '/^OPENCODE_/ && \$1 != \"OPENCODE_API_KEY\" { print \$1 }'); do unset \"\$__v\"; done 2>/dev/null || :\n"
-    printf 'export OPENCODE_CONFIG="%s/opencode.jsonc"\n' "$AGENT_CONFIG_DIR"
-    printf 'export OPENCODE_CONFIG_DIR="%s"\n' "$AGENT_CONFIG_DIR"
-    # NO_PROXY is not exported: nono's proxy owns egress routing.
-    ;;
-  omp)
-    # Unset first: PI_CONFIG_DIR below matches the PI_* pattern and must
-    # survive its own unset line; preserve OPENCODE_API_KEY for opencode-zen/go.
-    printf "for __v in \$(env | awk -F= '/^(OPENCODE_|PI_)/ && \$1 != \"OPENCODE_API_KEY\" { print \$1 }'); do unset \"\$__v\"; done 2>/dev/null || :\n"
-    # omp 18.18.x (dirs.ts): PI_CONFIG_DIR is the home-relative config-root
-    # name, the agent root is <root>/agent, and state/data/cache relocate
-    # under the omp XDG roots.
-    # ponytail: leans on this version-pinned dirs.ts behavior; never export
-    # PI_CODING_AGENT_DIR (it disables the scheme). Pin omp if it churns.
-    printf 'export PI_CONFIG_DIR=".config/omp"\n'
-    # shellcheck disable=SC2016  # emitted for eval by the consumer
-    printf 'export XDG_DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"\n'
-    # shellcheck disable=SC2016  # emitted for eval by the consumer
-    printf 'export XDG_STATE_HOME="${XDG_STATE_HOME:-$HOME/.local/state}"\n'
-    # shellcheck disable=SC2016  # emitted for eval by the consumer
-    printf 'export XDG_CACHE_HOME="${XDG_CACHE_HOME:-$HOME/.cache}"\n'
+    printf 'export PI_CODING_AGENT_SESSION_DIR="%s/.local/state/pi/sessions"\n' "$HOME"
+    # pi-lens must not install tools or language servers from inside a sandboxed
+    # session; package managers own installs, outside the sandbox.
+    printf 'export PI_LENS_DISABLE_TOOL_INSTALL="1"\n'
+    printf 'export PI_LENS_DISABLE_LSP_INSTALL="1"\n'
+    # pi's tool toggles cannot disable pi-cursor-sdk's own read/shell/edit tools;
+    # print_env is shared, so --no-sandbox (no nono, no DCG) gets them too.
+    printf 'export PI_CURSOR_NATIVE_TOOLS="0"\n'
+    printf 'export PI_CURSOR_EXPOSE_BUILTIN_TOOLS="1"\n'
+    printf 'export PI_CURSOR_SETTING_SOURCES="none"\n'
     ;;
   claude)
     printf 'export CLAUDE_CONFIG_DIR="%s"\n' "$AGENT_CONFIG_DIR"
@@ -152,8 +123,9 @@ usage() {
   printf '  --print-env         print env vars for the config root (safe to eval)\n'
   printf '  --help              this message\n'
   printf '  --no-sandbox        launch without the nono sandbox (DCG guards stay active)\n'
-  [ "$AGENT_NAME" = claude ] && printf '  -w [NAME]           native git worktree: launches claude --worktree [NAME]\n'
-  [ "$AGENT_NAME" = claude ] && printf '                      (project-local .claude/worktrees/; a bare -w lets claude name it)\n'
+  printf '  -w [NAME]           session git worktree <parent>/<repo>.wt/NAME on wt/NAME\n'
+  printf '                      (reused when present; a bare -w auto-names a codename)\n'
+  printf '  --wip               with -w: carry uncommitted changes in on a wip/NAME branch\n'
   printf '  Args after -- reach %s verbatim.\n' "$BINARY_NAME"
   printf '  --help/-h/--print-env are consumed anywhere before --; every other word\n'
   printf '  or flag is forwarded to %s like any other argument (named profiles were\n' "$BINARY_NAME"
@@ -380,9 +352,9 @@ else
 fi
 
 no_sandbox=false
-claude_wt=false
-claude_wt_name=""
-claude_wt_sep=false
+wt=false
+wt_name=""
+wt_wip=false
 
 # Only launcher flags are consumed here; the first other word starts the
 # forwarded argv and everything from it on reaches the binary untouched.
@@ -397,21 +369,20 @@ while [ $# -gt 0 ]; do
     shift
     ;;
   -w)
-    # claude-only opt-in: maps to the binary's --worktree [name]; a following
-    # flag-shaped arg is not consumed as a name.
-    [ "$AGENT_NAME" = claude ] ||
-      die "-w is a claude-only flag (native git worktree)"
-    claude_wt=true
-    # `-w --` means "no name": forward a `--` so claude cannot bind the first
-    # pass-through argument as the worktree name.
-    [ "${2:-}" = -- ] && claude_wt_sep=true
+    # Every harness gets the same launcher-managed worktree below; a following
+    # flag-shaped arg (including a bare `--`) is not consumed as a name.
+    wt=true
     case "${2:-}" in
     '' | -*) shift ;;
     *)
-      claude_wt_name="$2"
+      wt_name="$2"
       shift 2
       ;;
     esac
+    ;;
+  --wip)
+    wt_wip=true
+    shift
     ;;
   *)
     # Compatibility shim: the shipped greywall-era flag dies with a hint.
@@ -420,6 +391,12 @@ while [ $# -gt 0 ]; do
     ;;
   esac
 done
+
+# --wip only carries a dirty tree into a worktree the launcher is about to
+# create; on its own it would silently do nothing.
+if [ "$wt" != true ] && [ "$wt_wip" = true ]; then
+  die "--wip requires -w"
+fi
 
 pwd_guard
 
@@ -498,40 +475,278 @@ verify_guardrails() {
     [ -r "$__dcg_dir/pi-guard.ts" ] ||
       die "Guardrail missing: $__dcg_dir/pi-guard.ts (run chezmoi apply)"
     ;;
-  omp)
-    [ -r "$__dcg_dir/omp-guard.ts" ] ||
-      die "Guardrail missing: $__dcg_dir/omp-guard.ts (run chezmoi apply)"
-    ;;
-  opencode)
-    __target="$__dcg_dir/opencode-guard.js"
-    __link="$AGENT_CONFIG_DIR/plugins/dcg-guard.js"
-    [ -r "$__target" ] ||
-      die "Guardrail missing: $__target (run chezmoi apply)"
-    __link_real=$(readlink -f "$__link" 2>/dev/null || true)
-    __target_real=$(readlink -f "$__target" 2>/dev/null || true)
-    if [ ! -L "$__link" ] || [ -z "$__link_real" ] || [ "$__link_real" != "$__target_real" ]; then
-      die "Guardrail check failed on $__link (must symlink to $__target). Restore with: chezmoi apply ~/.config/opencode/plugins/dcg-guard.js"
-    fi
-    ;;
   esac
 }
 
 verify_guardrails
 
-# claude -w: the worktree args lead the forwarded argv (args after -- follow),
-# so every exec path below runs claude --worktree [name] …
-if [ "$claude_wt" = true ]; then
-  if [ -n "$claude_wt_name" ]; then
-    set -- --worktree "$claude_wt_name" "$@"
-  elif [ "$claude_wt_sep" = true ]; then
-    # Only a word needs shielding from binding as the name; a flag-shaped
-    # first arg must stay a flag (after `--` claude would read it as text).
-    case "${1:-}" in
-    '' | -*) set -- --worktree "$@" ;;
-    *) set -- --worktree -- "$@" ;;
+# Codenames for a bare -w. The name rules in session_worktree apply: two words,
+# no '/', no '..', no leading '-'.
+WT_CODENAMES='amber-falcon basalt-otter cinder-heron dune-owl ember-lynx
+flint-bison granite-tern haze-wren ivory-fox juniper-moth kelp-tern lunar-asp'
+
+# -w: one git worktree per session, so concurrent sessions in one checkout do
+# not contend on the shared .git/index (pi's footer polls git status every 30s)
+# or clobber each other's tree. The root is the sibling <parent>/<repo>.wt of
+# the PRIMARY checkout: a session tree never lives inside the checkout agents
+# read, diff and commit, nor loose in the parent directory next to other
+# checkouts, and every lane of a repo shares one root whichever lane it was
+# launched from. Creation is delegated to worktrunk (`wt`), whose worktree-path
+# config (chezmoi-managed) decides the lane path; the launcher derives the same
+# path only to run its reuse and refusal guards. The new worktree becomes the
+# launch cwd, so --allow-cwd covers it, and the <repo>.wt root is granted
+# alongside it (see wt_grant below) for the lanes that sit outside the cwd.
+# No worktree flag is ever forwarded to a binary, so claude runs in this
+# worktree rather than choosing its own --worktree path (claude's own worktrees
+# are never swept).
+
+# The first free codename for a bare -w; the clock is the fallback once the
+# pool is exhausted.
+wt_auto_name() {
+  # shellcheck disable=SC2086  # word splitting turns the pool into arguments
+  set -- $WT_CODENAMES
+  while [ $# -gt 0 ]; do
+    if wt_name_free "$1"; then
+      wt_name=$1
+      return 0
+    fi
+    shift
+  done
+  wt_name="wt-$(date +%m%d-%H%M)"
+  wt_name_free "$wt_name" || die "No free worktree name left under $__wt_root: pass a NAME"
+}
+
+# A name is free when neither its worktree path nor its branch is taken.
+wt_name_free() {
+  [ ! -e "$__wt_root/$1" ] && ! git show-ref --verify --quiet "refs/heads/wt/$1"
+}
+
+# The registered worktree that has branch $1 checked out, if any.
+wt_branch_path() {
+  git worktree list --porcelain |
+    awk -v ref="refs/heads/$1" '$1 == "worktree" { p = substr($0, 10) } $1 == "branch" && $2 == ref { print p }'
+}
+
+# The branch a registered worktree path holds (empty when its HEAD is detached):
+# the reverse of wt_branch_path, and what a reuse refusal has to name.
+wt_path_branch() {
+  git worktree list --porcelain | awk -v want="$1" '
+    $1 == "worktree" { p = substr($0, 10) }
+    $1 == "branch" && p == want { print substr($2, 12) }
+  '
+}
+
+# A registered worktree path that nests with $1, by sitting inside it or
+# containing it: git cannot track a worktree inside another one.
+wt_nested_path() {
+  __want=$1
+  git worktree list --porcelain | while IFS= read -r __line; do
+    case "$__line" in
+    'worktree '*)
+      __have=${__line#worktree }
+      case "$__want" in "$__have"/*)
+        printf '%s\n' "$__have"
+        break
+        ;;
+      esac
+      case "$__have" in "$__want"/*)
+        printf '%s\n' "$__have"
+        break
+        ;;
+      esac
+      ;;
     esac
+  done
+}
+
+# The PRIMARY checkout of the repo, found through the shared common .git and
+# not the linked worktree this was launched from: rooting at --show-toplevel
+# would put a lane launched inside a lane at <repo>.wt/<lane>.wt/<name>.
+# Parameter expansion does the parent step so no dirname spawn is needed on PATH.
+# Only a <repo>/.git common dir yields a root that agrees with worktrunk's: a
+# bare or .bare shim reports <repo>.git or <repo>.bare (so the "root" is the .git
+# directory, or a shared parent every bare clone of it would write into), and a
+# submodule reports <super>/.git/modules/<name>. Those return 1, which refuses -w
+# before any branch or lane exists and skips the lane grant below.
+repo_primary_root() {
+  __common=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) ||
+    return 1
+  case "$__common" in
+  */.git) printf '%s\n' "${__common%/.git}" ;;
+  *) return 1 ;;
+  esac
+}
+
+session_worktree() {
+  __repo=$(repo_primary_root) ||
+    die "-w needs a standard \`<repo>/.git\` checkout: bare, .bare and submodule worktrees are unsupported (launched from $(pwd))"
+  __wt_root="${__repo%/*}/${__repo##*/}.wt"
+  [ -n "$wt_name" ] || wt_auto_name
+  __name=$(printf '%s' "$wt_name" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+  case "$__name" in
+  '' | -* | */* | *..*)
+    die "Invalid worktree name \"$wt_name\": must be non-empty and hold no '/', no '..', no leading '-'"
+    ;;
+  # wt/sa is a directory ref, so a lane named sa can never coexist with the
+  # wt/sa/* lanes pi-subagents takes.
+  sa)
+    die 'Reserved worktree name "sa": branch wt/sa would block every wt/sa/* lane'
+    ;;
+  esac
+  __dir="$__wt_root/$__name"
+  __branch="wt/$__name"
+  git check-ref-format --branch "$__branch" >/dev/null ||
+    die "Invalid worktree name \"$wt_name\": not a valid git branch name"
+
+  # Reuse: an existing path must be a registered worktree of this repo holding
+  # this very branch, so a session resumes with the same NAME, no stray
+  # directory is ever entered, removed or overwritten, and a basename that
+  # collapses another namespace (feature/login -> <repo>.wt/login) cannot hand
+  # over someone else's tree. --show-toplevel and `worktree list` both print
+  # resolved paths.
+  if [ -e "$__dir" ]; then
+    git worktree list --porcelain | grep -Fxq "worktree $__dir" ||
+      die "$__dir exists and is not a worktree of $__repo: refusing to overwrite it"
+    if [ "$(wt_branch_path "$__branch")" != "$__dir" ]; then
+      __held=$(wt_path_branch "$__dir")
+      die "$__dir holds ${__held:-a detached HEAD}, not $__branch: pick another name"
+    fi
+    dim "Worktree: reusing $__dir"
+    cd "$__dir" || die "Cannot enter $__dir"
+    return 0
+  fi
+
+  # Both states below would leave a session on a tree git no longer tracks:
+  # a branch is checked out in at most one worktree, and a worktree may not
+  # nest inside another registered one.
+  __other=$(wt_branch_path "$__branch")
+  [ -z "$__other" ] ||
+    die "Branch $__branch is checked out in $__other: refusing to create $__dir on it"
+  __nested=$(wt_nested_path "$__dir")
+  [ -z "$__nested" ] ||
+    die "$__dir nests with the registered worktree $__nested: pick another name"
+
+  # Checked before anything is created, so an absent wt never leaves an orphan
+  # behind, and after the reuse block above, so it never blocks a resume.
+  # There is no git fallback: a raw `git worktree add` would ignore
+  # worktree-path and drop lanes where neither these guards nor the nono grant
+  # line up with them.
+  command -v wt >/dev/null 2>&1 ||
+    die "worktrunk (wt) not found on PATH: install the chezmoi-managed mise package, then run mise install"
+
+  # A lane starts at the launch HEAD: worktrunk's own default is the default
+  # branch, which would silently drop this branch's commits from the session.
+  __base=$(git rev-parse HEAD) || die "Cannot resolve HEAD for -w"
+
+  # Settled before the dirty block below: an existing branch is resumed, and
+  # --wip can only seed a new one, so this decides both the verdict and the call.
+  __exists=false
+  if git show-ref --verify --quiet "refs/heads/$__branch"; then __exists=true; fi
+
+  # A new worktree carries committed state only, so a dirty launch tree would
+  # silently lose the session's uncommitted work: refuse, or snapshot it.
+  __snapshot=''
+  __dirty=$(git status --porcelain) || die "Cannot read git status for -w"
+  if [ -n "$__dirty" ]; then
+    [ "$wt_wip" = true ] ||
+      die "Working tree is dirty; a new worktree would launch without:
+$(printf '%s\n' "$__dirty" | sed 's/^/    /')
+  Commit or stash those paths first, or pass --wip to carry them on wip/$__name."
+    # --wip is no help on an existing branch: the resume below opens that branch,
+    # so the snapshot would be created, never used, and the lane would launch
+    # without the work the operator believed it carried.
+    [ "$__exists" = false ] ||
+      die "Working tree is dirty and $__branch already exists: a resumed lane carries none of it and --wip only seeds a new branch. Commit or stash first, or pick another name."
+    # --wip: commit the whole working tree (index, edits, deletions, untracked;
+    # .gitignore honoured) from a scratch index, so this checkout keeps its
+    # HEAD, its index and its dirty state untouched. `:/` is the repo root: a
+    # relative `.` would miss the dirty paths above a subdirectory launch.
+    __idx=$(mktemp) || die "Cannot create a scratch git index for --wip"
+    if ! GIT_INDEX_FILE="$__idx" git read-tree HEAD ||
+      ! GIT_INDEX_FILE="$__idx" git add -A :/ ||
+      ! __tree=$(GIT_INDEX_FILE="$__idx" git write-tree) ||
+      ! __commit=$(git commit-tree "$__tree" -p HEAD -m "wip: $__name"); then
+      rm -f "$__idx"
+      die "Cannot snapshot the dirty tree to wip/$__name (git commit identity?)"
+    fi
+    rm -f "$__idx"
+    git branch "wip/$__name" "$__commit" ||
+      die "Branch wip/$__name already exists: delete it (git branch -D) or pick another name"
+    __snapshot="$__commit"
+    __base=$__commit
+  fi
+
+  # worktrunk owns the lane path, so the launcher composes none of it and finds
+  # the lane afterwards by the branch it holds. --no-cd keeps its shell hook out
+  # of the launch; the launcher cds below. --no-hooks, with no -y, is what keeps
+  # a repo's own .config/wt.toml hooks off the host: those would run before
+  # nono starts, unsandboxed, with the operator's direnv credentials loaded.
+  # --base carries the launch HEAD (or the --wip snapshot) into the new branch.
+  # A branch that already exists is resumed without --create, which worktrunk
+  # refuses for an existing branch (and --base only applies to a new one), so a
+  # rerun after an interrupted session is idempotent. The verdict comes from the
+  # check above, which is also what keeps a dirty --wip tree out of this path.
+  if [ "$__exists" = true ]; then
+    set -- switch --no-cd --no-hooks "$__branch"
   else
-    set -- --worktree "$@"
+    set -- switch --create --no-cd --no-hooks --base "$__base" "$__branch"
+  fi
+  if ! wt "$@"; then
+    drop_wip_snapshot
+    die "wt $* failed for $__branch in $(pwd)"
+  fi
+  __dir=$(wt_branch_path "$__branch")
+  if [ -z "$__dir" ]; then
+    drop_wip_snapshot
+    die "wt created no worktree on $__branch: check worktree-path in $CONFIG_HOME/worktrunk/config.toml"
+  fi
+
+  # The lane must land exactly at <repo>.wt/<NAME>: the nono grant and every
+  # guard above are keyed to that path, so any other layout would have created
+  # a lane the sandbox cannot write or would reuse a directory no check covers.
+  if [ "$__dir" != "$__wt_root/$__name" ]; then
+    drop_wip_snapshot
+    die "wt placed the lane at $__dir, not at $__wt_root/$__name: worktree-path must keep producing <repo>.wt/<name>"
+  fi
+
+  # --wip content rides into the lane as its base commit (above), so the
+  # launcher owns it and worktrunk only allocates.
+  ok "Worktree: $__dir on branch $__branch"
+  cd "$__dir" || die "Cannot enter $__dir"
+}
+
+# Delete the launcher's own --wip snapshot after a failed allocation, so a
+# failed launch leaves no wip/NAME branch for the operator to wonder about.
+drop_wip_snapshot() {
+  if [ -n "${__snapshot:-}" ]; then
+    git branch -D "wip/$__name" >/dev/null 2>&1 ||
+      info "Left the --wip snapshot branch wip/$__name for $(pwd): delete it with git branch -D"
+    __snapshot=''
+  fi
+}
+
+# -w: create or reuse the session worktree, then launch from inside it. Reached
+# only after the exit-only flags, so --help and --print-env never touch git.
+# The GIT_CONFIG_* layer overrides whatever core.hooksPath or core.fsmonitor the
+# launch checkout carries, so neither the launcher's own git status and worktree
+# calls nor worktrunk's `git worktree add` can run repo hooks or an fsmonitor
+# daemon on the host. Those two only: the rest of a repo's .git/config still
+# reaches git (filter.* clean/smudge/process, commit.gpgSign with gpg.program).
+# The two entries are appended after any the parent exported (a session spawning
+# agent -w keeps its own GIT_CONFIG_*), and only those two are dropped after,
+# so the sandboxed session keeps its own git config, hooks included.
+if [ "$wt" = true ]; then
+  __gc=${GIT_CONFIG_COUNT:-0}
+  export "GIT_CONFIG_KEY_$__gc=core.hooksPath" "GIT_CONFIG_VALUE_$__gc=/dev/null" \
+    "GIT_CONFIG_KEY_$((__gc + 1))=core.fsmonitor" "GIT_CONFIG_VALUE_$((__gc + 1))=false" \
+    "GIT_CONFIG_COUNT=$((__gc + 2))"
+  session_worktree
+  unset "GIT_CONFIG_KEY_$__gc" "GIT_CONFIG_VALUE_$__gc" \
+    "GIT_CONFIG_KEY_$((__gc + 1))" "GIT_CONFIG_VALUE_$((__gc + 1))"
+  if [ "$__gc" -eq 0 ]; then
+    unset GIT_CONFIG_COUNT
+  else
+    export GIT_CONFIG_COUNT="$__gc"
   fi
 fi
 
@@ -551,57 +766,7 @@ pi)
   *) set -- --extension "$CONFIG_HOME/dcg/pi-guard.ts" "$@" ;;
   esac
   ;;
-omp)
-  case "${1:-}" in
-  clip | completions | compress | gallery | grep | grievances | install | plugin | predict | read | update | upgrade | -v | --version) ;;
-  *) set -- "--extension=$CONFIG_HOME/dcg/omp-guard.ts" "$@" ;;
-  esac
-  ;;
 esac
-
-# Leaf commands whose help (opencode v2.3.2) lists no --standalone: they own
-# their server or never talk to one, so the flag is rejected. The flag is
-# per leaf, not per group: `group:leaf` entries match the first two words.
-OPENCODE_NO_STANDALONE='acp pair serve service uninstall update upgrade debug:heap-dump debug:paths mcp:add mcp:debug mcp:get mcp:remove plugin:add plugin:remove'
-
-# Every command that would take --standalone (the TUI, run, models, ...) needs
-# a server: the launcher runs a fixed-port `opencode serve` inside the sandbox
-# (see the exec below), since OpenCode's own random localhost port is not
-# reachable past nono's proxy.
-oc_server=false
-if [ "$AGENT_NAME" = opencode ]; then
-  case "${1:-}" in
-  -v | --version) ;;
-  '' | -*) oc_server=true ;;
-  *)
-    case " $OPENCODE_NO_STANDALONE " in
-    *" $1 "* | *" $1:${2:-} "*) ;;
-    *) oc_server=true ;;
-    esac
-    ;;
-  esac
-fi
-
-# Upstream opencode pack requirement: --standalone keeps OpenCode v2's server
-# inside the sandbox instead of attaching to the shared background service.
-# Injected before nested-launch dispatch so nested sandbox runs also get it.
-if [ "$AGENT_NAME" = opencode ]; then
-  case "${1:-}" in
-  -v | --version) ;;
-  *)
-    standalone=false
-    for __a in "$@"; do
-      [ "$__a" = --standalone ] && standalone=true
-    done
-    if [ "$standalone" = false ]; then
-      case " $OPENCODE_NO_STANDALONE " in
-      *" ${1:-} "* | *" ${1:-}:${2:-} "*) ;;
-      *) set -- --standalone "$@" ;;
-      esac
-    fi
-    ;;
-  esac
-fi
 
 # Nested launch: the outer launcher supervised engram and nono stripped secrets from the env;
 # verify read-only sandbox containment via the canary before trusting AGENT_SANDBOX.
@@ -667,6 +832,25 @@ NONO_PACK_DIR="${NONO_CONFIG:-$CONFIG_HOME/nono}/packages/nolabs-ai/$NONO_PROFIL
 # reach localhost directly, not through the nono proxy.
 ensure_engram
 
+# Name the tmux pane after what actually runs in it. tmux derives the default name
+# from the foreground process, which becomes `nono` once the launcher execs the
+# sandbox, so every agent pane reads "nono" regardless of harness or repo. The
+# rename must happen before TMUX is unset below (the call needs the host socket)
+# and automatic-rename must be turned off, or tmux re-derives "nono" and the
+# rename silently reverts.
+tmux_label() {
+  __label="$AGENT_NAME"
+  if __label_repo=$(repo_primary_root 2>/dev/null); then
+    __label="$__label:${__label_repo##*/}"
+  fi
+  [ -n "$wt_name" ] && __label="$__label@$wt_name"
+  printf '%s' "$__label"
+}
+if [ -n "${TMUX_PANE:-}" ] && command -v tmux >/dev/null 2>&1; then
+  tmux rename-window -t "$TMUX_PANE" "$(tmux_label)" 2>/dev/null || true
+  tmux set-window-option -t "$TMUX_PANE" automatic-rename off 2>/dev/null || true
+fi
+
 # Agents never get a tmux server (no socket dir in the sandbox in any
 # direction); unsetting keeps an inherited host-session marker out of the env.
 unset TMUX
@@ -687,43 +871,56 @@ export NONO_NO_SAVE_PROMPT=1
 NONO_LOG="${XDG_STATE_HOME:-$HOME/.local/state}/nono/$NONO_PROFILE.log"
 mkdir -p "${NONO_LOG%/*}"
 
+# nono silently drops an allow entry whose path does not exist yet, so the pi
+# session root must exist before the sandbox starts (created here, unsandboxed).
+if [ "$AGENT_NAME" = pi ]; then
+  mkdir -p "$HOME/.local/state/pi/sessions"
+fi
+
 # --allow-cwd: pwd_guard already limited launches to a git worktree, and the
 # pack sets the cwd access level; without it nono blocks on a y/N prompt,
 # which hangs unattended (orchestrator-spawned) launches.
-dim "Launch: nono run --profile $NONO_PROFILE --allow-cwd -- $BINARY_NAME ..."
-dim "Log:    $NONO_LOG"
-
-if [ "$oc_server" = true ]; then
-  # nono opens only explicit localhost ports: use the first free one; the
-  # server and TUI share this sandbox and --server replaces --standalone.
-  [ "${1:-}" = --standalone ] && shift
-  oc_port=4096
-  while nc -z 127.0.0.1 "$oc_port" 2>/dev/null; do oc_port=$((oc_port + 1)); done
-  oc_log="${XDG_STATE_HOME:-$HOME/.local/state}/opencode/serve.log"
-  mkdir -p "${oc_log%/*}"
-  # Single quotes are deliberate: the script expands inside the sandbox.
-  # shellcheck disable=SC2016
-  exec nono run --profile "$NONO_PROFILE" --allow-cwd --open-port "$oc_port" --log-file "$NONO_LOG" -- sh -c '
-    port=$1 log=$2
-    shift 2
-    # serve and client share this per-launch password (set after nono strips
-    # *PASSWORD*); serve logs it, so the log keeps only the live session.
-    OPENCODE_PASSWORD=$(od -An -N24 -tx1 /dev/urandom | tr -d " \n")
-    export OPENCODE_PASSWORD
-    opencode serve --hostname 127.0.0.1 --port "$port" >"$log" 2>&1 &
-    pid=$!
-    trap "kill $pid 2>/dev/null" EXIT INT TERM
-    n=0
-    until nc -z 127.0.0.1 "$port" 2>/dev/null; do
-      n=$((n + 1))
-      if [ "$n" -gt 100 ] || ! kill -0 "$pid" 2>/dev/null; then
-        printf "opencode serve did not start on port %s (see %s)\n" "$port" "$log" >&2
-        exit 1
-      fi
-      sleep 0.2
-    done
-    opencode --server "http://127.0.0.1:$port" "$@"
-  ' sh "$oc_port" "$oc_log" "$@"
+#
+# wt_grant: lanes live outside the cwd (<repo>.wt/<name>) and the sandbox is
+# built once here, so the lane root is granted next to --allow-cwd; without it a
+# child lane opened in a sandboxed session is read-only. Empty when no primary
+# checkout resolves (bare, .bare and submodule layouts included), and the root is
+# created only for a -w launch or
+# when it already exists, so a plain launch in a lane-free repo neither grants
+# nor creates anything. A symlinked root is dropped rather than granted through.
+wt_grant=''
+if __grant_root=$(repo_primary_root 2>/dev/null); then
+  wt_grant="${__grant_root%/*}/${__grant_root##*/}.wt"
+  if [ "$wt" != true ] && [ ! -e "$wt_grant" ]; then
+    wt_grant=''
+  # nono silently drops grants on paths that do not exist, so create the root
+  # first; a failed mkdir, a symlink or a root that resolves elsewhere all drop
+  # the grant rather than passing a dead or wider flag.
+  elif ! mkdir -p "$wt_grant" 2>/dev/null ||
+    [ -L "$wt_grant" ] ||
+    [ "$(cd "$wt_grant" && pwd -P)" != "$wt_grant" ]; then
+    wt_grant=''
+  fi
 fi
 
-exec nono run --profile "$NONO_PROFILE" --allow-cwd --log-file "$NONO_LOG" -- "$BINARY_NAME" "$@"
+# git_grant: a lane's objects, refs and index all live in the primary checkout's
+# common .git, which sits outside both the lane (the cwd) and the lane root, so
+# without it git status, diff, commit and the footer's branch lookup all fail
+# inside a -w session. --git-common-dir is the shared dir even from a linked
+# worktree, and it is resolved wherever it sits, so the non-standard layouts
+# B1 refuses -w for still get a working git.
+git_grant=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || git_grant=''
+
+# POSIX sh has no arrays, so the nono exec site builds its argv here: each
+# grant is prepended with its own `set --` to stay quoted against spaces in a
+# repo path, and --allow-cwd stays first.
+sandbox_exec() {
+  [ -z "$wt_grant" ] || set -- --allow "$wt_grant" "$@"
+  [ -z "$git_grant" ] || set -- --allow "$git_grant" "$@"
+  exec nono run --profile "$NONO_PROFILE" --allow-cwd "$@"
+}
+
+dim "Launch: nono run --profile $NONO_PROFILE --allow-cwd${git_grant:+ --allow $git_grant}${wt_grant:+ --allow $wt_grant} -- $BINARY_NAME ..."
+dim "Log:    $NONO_LOG"
+
+sandbox_exec --log-file "$NONO_LOG" -- "$BINARY_NAME" "$@"

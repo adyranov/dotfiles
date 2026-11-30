@@ -7,7 +7,6 @@ install.sh
 !.chezmoiscripts/os/{{ .host.distro.id }}/**
 {{- if .toolchains.ai }}
 !.chezmoiscripts/toolchains/ai/**
-{{ if get .toolchains "claude" | default false }}!.chezmoiscripts/05_migrate-claude-dir.sh{{ end }}
 {{- end }}
 {{- if .toolchains.java }}
 !.chezmoiscripts/toolchains/java/**
@@ -82,23 +81,6 @@ Library
 .pi-lens
 .local/share/pi-lens
 .local/share/pi-lens/**
-{{- end }}
-{{- if not (get .toolchains "opencode" | default false) }}
-.config/opencode
-.config/opencode/**
-.local/share/opencode
-.local/share/opencode/**
-{{- end }}
-{{- if not (get .toolchains "omp" | default false) }}
-.config/omp
-.config/omp/**
-.omp
-.cache/omp
-.cache/omp/**
-.local/share/omp
-.local/share/omp/**
-.local/state/omp
-.local/state/omp/**
 {{- end }}
 {{- if not (get .toolchains "claude" | default false) }}
 .config/claude

@@ -1,4 +1,4 @@
-{{- /* Parse "provider/model:thinking" into JSON {provider, model, thinking, ref, opencode_id}.
+{{- /* Parse "provider/model:thinking" into JSON {provider, model, thinking, ref}.
   Handles model IDs containing "/" (e.g. "openrouter/z-ai/glm-5.3:medium").
   Args (dict): spec — route string; providers — .ai.providers map (optional). */ -}}
 {{- $spec := .spec -}}
@@ -13,7 +13,6 @@
 {{-   $thinking = last $parts -}}
 {{-   $model = join ":" (initial $parts) -}}
 {{- end -}}
-{{- $ocProvider := dig $provider "opencode_alias" $provider $providers -}}
 {{- $piProvider := dig $provider "pi_alias" $provider $providers -}}
 {{- dict
   "provider" $provider
@@ -21,5 +20,4 @@
   "model" $model
   "thinking" $thinking
   "ref" (printf "%s/%s" $provider $model)
-  "opencode_id" (printf "%s/%s" $ocProvider $model)
   | toJson -}}

@@ -1,0 +1,19 @@
+{{- /* pi /preset route table: one "provider/model:thinking" entry per role per
+  switchable preset. Rendered for the pi harness, so routes carry pi's provider
+  alias (opencode-zen reaches pi as pi's own `opencode` provider id). The
+  orchestrator route is the route /preset switches the main session to. The
+  claude_only OAuth lane is skipped:
+  third-party clients must never replay it. */ -}}
+{{- $prof := index .ai.profiles .host.profile -}}
+{{- $providers := .ai.providers -}}
+{{- $routesByPreset := dict -}}
+{{- range $name, $preset := $prof.presets -}}
+{{-   if get $preset "claude_only" | default false -}}{{- continue -}}{{- end -}}
+{{-   $routes := dict -}}
+{{-   range $role, $rd := $.ai.roles -}}
+{{-     $r := includeTemplate "base/ai/parse-route" (dict "spec" (first (index $preset.tiers $rd.tier)) "providers" $providers) | mustFromJson -}}
+{{-     $_ := set $routes $role (printf "%s/%s:%s" $r.pi_provider $r.model $r.thinking) -}}
+{{-   end -}}
+{{-   $_ := set $routesByPreset $name $routes -}}
+{{- end -}}
+{{- $routesByPreset | toPrettyJson -}}

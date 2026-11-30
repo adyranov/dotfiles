@@ -51,6 +51,7 @@ tealdeer = { bin = "tldr", description = "Fast tldr client", manager = "mise", m
 tmux = { description = "Terminal multiplexer", url = "https://github.com/tmux/tmux", version = "tmux -V" }
 topgrade = { description = "System-wide upgrader", manager = "mise", package = "github:topgrade-rs/topgrade", url = "https://github.com/topgrade-rs/topgrade" }
 vivid = { description = "LS_COLORS theme generator", manager = "mise", url = "https://github.com/sharkdp/vivid" }
+worktrunk = { bin = "wt", description = "Git worktree manager for agent -w lanes", manager = "mise", name = "worktrunk", url = "https://worktrunk.dev" }
 xh = { description = "Friendly HTTP client", manager = "mise", package = "github:ducaale/xh", url = "https://github.com/ducaale/xh" }
 yazi = { description = "Terminal file manager", manager = "mise", name = "Yazi", package = "github:sxyazi/yazi", url = "https://github.com/sxyazi/yazi" }
 zoxide = { description = "Smarter cd command", manager = "mise", url = "https://github.com/ajeetdsouza/zoxide" }

@@ -93,15 +93,10 @@ ehthumbs.db
 # Local Pi runtime state
 .atl/
 .pi/
+.scratch/
 
 # Codegraph local artifacts
 .codegraph/
-
-# BEGIN oh-my-opencode-slim worktrees
-.slim/worktrees/
-.slim/worktrees.json
-.slim/deepwork/
-# END oh-my-opencode-slim worktrees
 
 # BEGIN Claude Code native worktrees (agent claude -w)
 .claude/worktrees/

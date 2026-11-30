@@ -2,22 +2,32 @@
 # exact_ deletion law would remove them — data-loss risk.
 *.lock
 # pi-subagents fleet runtime state (created/ejected role files, run trees)
-# lands here. The four roster role files are managed (rendered from
+# lands here. The roster role files are managed (rendered from
 # roles.toml by render-pi-role-agent), so re-include them by name. The
 # agents dir itself must stay unmatched (an ignored dir prunes child
-# re-inclusions), hence content patterns instead of agents/**.
+# re-inclusions), hence content patterns instead of agents/**. Retired role
+# names (designer) stay re-included too: an ignored target is never pruned, so
+# re-inclusion is what lets exact_ remove the stale file.
 agents/*
 agents/**/*
-!agents/designer.md
 !agents/explorer.md
+!agents/researcher.md
+!agents/reviewer.md
+!agents/worker.md
+# Retired names stay re-included so exact_ prunes the files they left behind.
+!agents/designer.md
 !agents/fixer.md
 !agents/oracle.md
+!agents/verifier.md
 chains/
 context-mode/
+# pi-cursor-sdk runtime caches (apply would delete them every run)
+cursor-sdk-context-windows.json
 extensions/*
-fff/
 !extensions/dcg-guard.ts
 !extensions/dcg-robot.ts
+!extensions/lean-footer
+!extensions/lean-usage
 !extensions/powerline-footer
 !extensions/subagent
 gentle-ai/

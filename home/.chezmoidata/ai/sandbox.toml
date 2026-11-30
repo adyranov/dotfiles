@@ -52,6 +52,8 @@ read = ["~/.config/git/hooks-template"]
 # file so ~/.config/git/credentials stays hidden; missing files are harmless.
 # gh refuses to start without config.yml and hosts.yml; neither holds the
 # token (Keychain on the host, the GH_TOKEN phantom in the sandbox).
+# worktrunk's user config: wt refuses to run without it. Read-only on purpose —
+# a writable ~/.config/worktrunk would let an agent plant user-level hooks.
 read_file = [
   "~/.config/certificates/ca-bundle.pem",
   "~/.config/gh/config.yml",
@@ -67,6 +69,7 @@ read_file = [
   "~/.config/git/user",
   "~/.config/git/work",
   "~/.config/git/work-user",
+  "~/.config/worktrunk/config.toml",
   "~/.gitconfig",
   "~/.local/share/java/truststore.jks"
 ]
@@ -95,31 +98,6 @@ allow_file = ["~/.config/claude.lock"]
 pack = "nolabs-ai/claude"
 read = ["~/.config/agents", "~/.config/claude-powerline", "~/.config/dcg", "~/.config/ponytail", "~/.local/share/claude", "~/Library/Application Support/dcg"]
 
-[ai.sandbox.agents.omp]
-allow = [
-  "~/.cache/omp",
-  "~/.codegraph",
-  "~/.local/share/engram",
-  "~/.local/share/omp",
-  "~/.local/state/omp"
-]
-deny = ["~/.claude", "~/.claude.json", "~/.config/claude", "~/.config/claude/.claude.json"]
-pack = "nolabs-ai/omp"
-read = ["~/.config/agents", "~/.config/dcg", "~/Library/Application Support/dcg"]
-
-[ai.sandbox.agents.opencode]
-allow = [
-  "~/.cache/opencode",
-  "~/.codegraph",
-  "~/.config/ponytail/band",
-  "~/.local/share/engram",
-  "~/.local/share/opencode",
-  "~/.local/state/opencode"
-]
-deny = ["~/.claude", "~/.claude.json", "~/.config/claude", "~/.config/claude/.claude.json"]
-pack = "nolabs-ai/opencode"
-read = ["~/.config/agents", "~/.config/dcg", "~/.config/ponytail", "~/Library/Application Support/dcg"]
-
 [ai.sandbox.agents.pi]
 allow = [
   "~/.cache/pi",
@@ -127,222 +105,92 @@ allow = [
   "~/.config/ponytail/band",
   "~/.config/rpiv-todo",
   "~/.local/share/engram",
+  "~/.local/state/pi",
   "~/.pi-lens"
 ]
+# Config write-protection (R12/U5) is UNMET on both OSes, and no per-file entry
+# here can change that: the pack grants $HOME/.pi read+write, nono follows it
+# through the ~/.pi -> .config/pi symlink, and grants are a union, so nothing
+# narrower under ~/.config/pi can take the write back. Checked without the
+# lexical flag, which cannot match an inherited pack grant:
+# `nono why --profile pi --path ~/.config/pi/agent/presets.json --op write`
+# = ALLOWED, source "profile". The per-FILE entries that used to sit here
+# (role files, APPEND_SYSTEM.md, presets/mcp/models.json, both lean-*
+# extensions, subagent/config.json) blocked nothing and are gone; do not re-add
+# them. The only route that would actually work: hash the managed pi files into
+# read-only ~/.config/dcg/ from an after-apply script and have the launcher
+# verify them before launch, the way the guard-tamper check already does.
 deny = ["~/.claude", "~/.claude.json", "~/.config/claude", "~/.config/claude/.claude.json"]
 pack = "nolabs-ai/pi"
 read = ["~/.config/agents", "~/.config/dcg", "~/.config/ponytail", "~/Library/Application Support/dcg"]
 
 # Egress allowlist, grouped for review; the render flattens every group. A
 # non-empty allowlist turns on proxy filtering: unlisted hosts are refused.
+# Emptying this disables filtering entirely — nono allows all egress by default.
+#
+# WILDCARD RULE (see docs/agents/ai-stack.md "Egress allowlist rules"):
+# `*.apex` is allowed only when the operator of `apex` controls every subdomain.
+# Vendor-owned apexes qualify (*.openai.com, *.jina.ai, *.crates.io).
+# Multi-tenant apexes never do (*.blob.core.windows.net, *.amazonaws.com,
+# *.googleapis.com, *.cloudfront.net) — any customer can create a matching
+# hostname, which makes the wildcard an exfiltration destination, not a shortcut.
+# Tenanted wildcards (*.vault.azure.net, *.azurecr.io) sit in between: prefer
+# naming your own instances; a wildcard there is an accepted, commented risk.
 [ai.sandbox.allow_domain]
+# Cloud control planes: only what the installed CLIs contact. Per-tenant wildcards
+# (*.vault.azure.net, *.azurecr.io, regional S3) are accepted for read-mostly
+# traffic; shared namespaces (*.blob.core.windows.net, *.amazonaws.com) never are,
+# because any customer can create a matching hostname.
+cloud_azure = [
+  "graph.microsoft.com",
+  "login.microsoftonline.com",
+  "management.azure.com",
+  "management.core.windows.net",
+  "*.azurecr.io",
+  "*.vault.azure.net"
+]
+cloud_aws = [
+  "sts.amazonaws.com",
+  "sts.us-east-1.amazonaws.com",
+  "sts.eu-west-1.amazonaws.com",
+  "*.awsapps.com",
+  "portal.sso.us-east-1.api.aws",
+  "s3.us-east-1.amazonaws.com",
+  "s3.eu-west-1.amazonaws.com",
+  "*.dkr.ecr.us-east-1.amazonaws.com",
+  "*.dkr.ecr.eu-west-1.amazonaws.com",
+  "*.eks.amazonaws.com"
+]
 agent_search_providers = [
   "*.exa.ai",
+  "*.jina.ai",
   "*.parallel.ai",
   "api.firecrawl.dev",
   "api.linkup.so",
   "api.tavily.com",
   "google.serper.dev",
-  "mcp.context7.com",
-  "mcp.grep.app",
-  "mcp.kagi.com",
   "serpapi.com"
 ]
 ai_providers = [
   "*.aiplatform.googleapis.com",
   "*.githubcopilot.com",
-  "*.maas.aliyuncs.com",
   "*.openai.azure.com",
   "*.openai.com",
   "*.opencode.ai",
-  "*.services.ai.azure.com",
   "aiplatform.googleapis.com",
   "api.anthropic.com",
-  "api.baseten.co",
-  "api.cerebras.ai",
-  "api.cloudflare.com",
-  "api.cohere.com",
-  "api.deepinfra.com",
   "api.deepseek.com",
-  "api.fireworks.ai",
-  "api.groq.com",
-  "api-inference.huggingface.co",
   "api.jina.ai",
-  "api.minimax.io",
-  "api.mistral.ai",
-  "api.moonshot.ai",
-  "api.perplexity.ai",
-  "api.replicate.com",
-  "api.stepfun.ai",
-  "api.together.xyz",
-  "api.voyageai.com",
   "api.x.ai",
-  "api.xiaomimimo.com",
-  "api.z.ai",
-  "chatgpt.com",
   # Claude Code OAuth/setup-token hosts.
-  "claude.ai",
   "cloudcode-pa.googleapis.com",
-  "coding-intl.dashscope.aliyuncs.com",
-  "dashscope-intl.aliyuncs.com",
-  "dashscope-us.aliyuncs.com",
-  "gateway.ai.cloudflare.com",
   "generativelanguage.googleapis.com",
   "integrate.api.nvidia.com",
   "models.github.ai",
   "opencode.ai",
-  "openrouter.ai",
-  "platform.claude.com",
-  "routify-file-proxy-sg.oss-ap-southeast-1.aliyuncs.com"
+  "openrouter.ai"
 ]
 ai_skypilot = ["*.skypilot.co", "skypilot.co"]
-# gh Actions log downloads redirect to GitHub-owned Azure Blob accounts. List
-# them by name: *.blob.core.windows.net would admit anyone's storage account
-# (an upload/exfiltration channel). Source: api.github.com/meta domains.actions;
-# refresh with
-# gh api meta --jq '.domains.actions[] | select(startswith("productionresultssa"))' | LC_ALL=C sort
-ci_logs = [
-  "productionresultssa0.blob.core.windows.net",
-  "productionresultssa1.blob.core.windows.net",
-  "productionresultssa10.blob.core.windows.net",
-  "productionresultssa100.blob.core.windows.net",
-  "productionresultssa101.blob.core.windows.net",
-  "productionresultssa102.blob.core.windows.net",
-  "productionresultssa103.blob.core.windows.net",
-  "productionresultssa104.blob.core.windows.net",
-  "productionresultssa105.blob.core.windows.net",
-  "productionresultssa106.blob.core.windows.net",
-  "productionresultssa107.blob.core.windows.net",
-  "productionresultssa108.blob.core.windows.net",
-  "productionresultssa109.blob.core.windows.net",
-  "productionresultssa11.blob.core.windows.net",
-  "productionresultssa110.blob.core.windows.net",
-  "productionresultssa111.blob.core.windows.net",
-  "productionresultssa112.blob.core.windows.net",
-  "productionresultssa113.blob.core.windows.net",
-  "productionresultssa114.blob.core.windows.net",
-  "productionresultssa115.blob.core.windows.net",
-  "productionresultssa116.blob.core.windows.net",
-  "productionresultssa117.blob.core.windows.net",
-  "productionresultssa118.blob.core.windows.net",
-  "productionresultssa119.blob.core.windows.net",
-  "productionresultssa12.blob.core.windows.net",
-  "productionresultssa120.blob.core.windows.net",
-  "productionresultssa121.blob.core.windows.net",
-  "productionresultssa122.blob.core.windows.net",
-  "productionresultssa123.blob.core.windows.net",
-  "productionresultssa124.blob.core.windows.net",
-  "productionresultssa125.blob.core.windows.net",
-  "productionresultssa126.blob.core.windows.net",
-  "productionresultssa127.blob.core.windows.net",
-  "productionresultssa128.blob.core.windows.net",
-  "productionresultssa129.blob.core.windows.net",
-  "productionresultssa13.blob.core.windows.net",
-  "productionresultssa130.blob.core.windows.net",
-  "productionresultssa131.blob.core.windows.net",
-  "productionresultssa132.blob.core.windows.net",
-  "productionresultssa133.blob.core.windows.net",
-  "productionresultssa134.blob.core.windows.net",
-  "productionresultssa135.blob.core.windows.net",
-  "productionresultssa136.blob.core.windows.net",
-  "productionresultssa137.blob.core.windows.net",
-  "productionresultssa138.blob.core.windows.net",
-  "productionresultssa139.blob.core.windows.net",
-  "productionresultssa14.blob.core.windows.net",
-  "productionresultssa140.blob.core.windows.net",
-  "productionresultssa141.blob.core.windows.net",
-  "productionresultssa142.blob.core.windows.net",
-  "productionresultssa143.blob.core.windows.net",
-  "productionresultssa144.blob.core.windows.net",
-  "productionresultssa145.blob.core.windows.net",
-  "productionresultssa146.blob.core.windows.net",
-  "productionresultssa147.blob.core.windows.net",
-  "productionresultssa148.blob.core.windows.net",
-  "productionresultssa149.blob.core.windows.net",
-  "productionresultssa15.blob.core.windows.net",
-  "productionresultssa150.blob.core.windows.net",
-  "productionresultssa151.blob.core.windows.net",
-  "productionresultssa152.blob.core.windows.net",
-  "productionresultssa153.blob.core.windows.net",
-  "productionresultssa154.blob.core.windows.net",
-  "productionresultssa155.blob.core.windows.net",
-  "productionresultssa156.blob.core.windows.net",
-  "productionresultssa157.blob.core.windows.net",
-  "productionresultssa158.blob.core.windows.net",
-  "productionresultssa159.blob.core.windows.net",
-  "productionresultssa16.blob.core.windows.net",
-  "productionresultssa160.blob.core.windows.net",
-  "productionresultssa161.blob.core.windows.net",
-  "productionresultssa162.blob.core.windows.net",
-  "productionresultssa163.blob.core.windows.net",
-  "productionresultssa164.blob.core.windows.net",
-  "productionresultssa165.blob.core.windows.net",
-  "productionresultssa166.blob.core.windows.net",
-  "productionresultssa167.blob.core.windows.net",
-  "productionresultssa168.blob.core.windows.net",
-  "productionresultssa169.blob.core.windows.net",
-  "productionresultssa17.blob.core.windows.net",
-  "productionresultssa170.blob.core.windows.net",
-  "productionresultssa171.blob.core.windows.net",
-  "productionresultssa172.blob.core.windows.net",
-  "productionresultssa173.blob.core.windows.net",
-  "productionresultssa174.blob.core.windows.net",
-  "productionresultssa175.blob.core.windows.net",
-  "productionresultssa176.blob.core.windows.net",
-  "productionresultssa177.blob.core.windows.net",
-  "productionresultssa178.blob.core.windows.net",
-  "productionresultssa179.blob.core.windows.net",
-  "productionresultssa18.blob.core.windows.net",
-  "productionresultssa180.blob.core.windows.net",
-  "productionresultssa181.blob.core.windows.net",
-  "productionresultssa182.blob.core.windows.net",
-  "productionresultssa183.blob.core.windows.net",
-  "productionresultssa184.blob.core.windows.net",
-  "productionresultssa185.blob.core.windows.net",
-  "productionresultssa186.blob.core.windows.net",
-  "productionresultssa187.blob.core.windows.net",
-  "productionresultssa188.blob.core.windows.net",
-  "productionresultssa189.blob.core.windows.net",
-  "productionresultssa19.blob.core.windows.net",
-  "productionresultssa190.blob.core.windows.net",
-  "productionresultssa191.blob.core.windows.net",
-  "productionresultssa192.blob.core.windows.net",
-  "productionresultssa193.blob.core.windows.net",
-  "productionresultssa194.blob.core.windows.net",
-  "productionresultssa195.blob.core.windows.net",
-  "productionresultssa196.blob.core.windows.net",
-  "productionresultssa197.blob.core.windows.net",
-  "productionresultssa198.blob.core.windows.net",
-  "productionresultssa199.blob.core.windows.net",
-  "productionresultssa2.blob.core.windows.net",
-  "productionresultssa3.blob.core.windows.net",
-  "productionresultssa30.blob.core.windows.net",
-  "productionresultssa31.blob.core.windows.net",
-  "productionresultssa32.blob.core.windows.net",
-  "productionresultssa33.blob.core.windows.net",
-  "productionresultssa34.blob.core.windows.net",
-  "productionresultssa35.blob.core.windows.net",
-  "productionresultssa36.blob.core.windows.net",
-  "productionresultssa37.blob.core.windows.net",
-  "productionresultssa38.blob.core.windows.net",
-  "productionresultssa39.blob.core.windows.net",
-  "productionresultssa4.blob.core.windows.net",
-  "productionresultssa40.blob.core.windows.net",
-  "productionresultssa41.blob.core.windows.net",
-  "productionresultssa42.blob.core.windows.net",
-  "productionresultssa43.blob.core.windows.net",
-  "productionresultssa44.blob.core.windows.net",
-  "productionresultssa45.blob.core.windows.net",
-  "productionresultssa46.blob.core.windows.net",
-  "productionresultssa47.blob.core.windows.net",
-  "productionresultssa48.blob.core.windows.net",
-  "productionresultssa49.blob.core.windows.net",
-  "productionresultssa5.blob.core.windows.net",
-  "productionresultssa6.blob.core.windows.net",
-  "productionresultssa7.blob.core.windows.net",
-  "productionresultssa8.blob.core.windows.net",
-  "productionresultssa9.blob.core.windows.net"
-]
 containers = [
   "*.data.mcr.microsoft.com",
   "*.docker.com",
@@ -382,7 +230,6 @@ iac_tools = [
 infra_schema = [
   "*.schemastore.org",
   "marketplace.visualstudio.com",
-  "mcp.supabase.com",
   "netlify.com",
   "open-vsx.org",
   "pre-commit.com",
@@ -397,7 +244,8 @@ java_maven = [
   "download.jetbrains.com",
   "maven.google.com",
   "repo.maven.apache.org",
-  "repo.spring.io"
+  "repo.spring.io",
+  "services.gradle.org"
 ]
 js_cdns = [
   "cdn.jsdelivr.net",
@@ -409,9 +257,8 @@ js_cdns = [
   "ui.shadcn.com",
   "unpkg.com"
 ]
-kubernetes_release = ["*.k3s.io"]
-# catalog.stencil.so: omp's model catalog (stale bundled copy without it).
-models_catalog = ["catalog.stencil.so", "models.dev", "pi.dev"]
+kubernetes_release = ["*.k3s.io", "dl.k8s.io", "get.helm.sh"]
+models_catalog = ["models.dev", "pi.dev"]
 registries = [
   "*.crates.io",
   "*.golang.org",
@@ -429,6 +276,7 @@ registries = [
   "hex.pm",
   "huggingface.co",
   "jsr.io",
+  "mise.jdx.dev",
   "packagist.org",
   "pub.dev",
   "pypi.org",
@@ -448,7 +296,10 @@ runtime_binaries = [
   "download.pytorch.org",
   "googlechromelabs.github.io",
   "nodejs.org",
+  "objects.githubusercontent.com",
   "playwright.download.prss.microsoft.com",
+  "release-assets.githubusercontent.com",
+  "static.rust-lang.org",
   "www.python.org"
 ]
 search = [
@@ -456,7 +307,11 @@ search = [
   "api.stackexchange.com",
   "hacker-news.firebaseio.com"
 ]
-vuln_advisories = ["api.osv.dev", "vuln.go.dev"]
+vuln_advisories = [
+  "api.osv.dev",
+  "ghcr.io",
+  "vuln.go.dev"
+]
 
 [ai.sandbox.claude_builtin]
 # Read-deny paths for Claude Code's built-in sandbox on macOS (Desktop/IDE).
@@ -510,8 +365,8 @@ deny_read = [
 # openai-codex via the agent's ChatGPT OAuth file, so neither has one
 # (ANTHROPIC_API_KEY, CLAUDE_CODE_OAUTH_TOKEN, OPENAI_API_KEY stay denied).
 [ai.sandbox.credentials.brave]
-# pi-web-access and omp read BRAVE_API_KEY, so the phantom lands there.
-agents = ["omp", "opencode", "pi"]
+# pi-web-access reads BRAVE_API_KEY, so the phantom lands there.
+agents = ["pi"]
 credential_format = "{}"
 credential_key = "env://BRAVE_SEARCH_API_KEY"
 env_var = "BRAVE_API_KEY"
@@ -519,16 +374,26 @@ inject_header = "X-Subscription-Token"
 upstream = "https://api.search.brave.com"
 
 [ai.sandbox.credentials.deepseek]
-agents = ["omp", "opencode", "pi"]
+agents = ["pi"]
 credential_format = "Bearer {}"
 credential_key = "env://DEEPSEEK_API_KEY"
 env_var = "DEEPSEEK_API_KEY"
 inject_header = "authorization"
 upstream = "https://api.deepseek.com"
 
+[ai.sandbox.credentials.exa]
+# pi-web-access reads EXA_API_KEY; Exa authenticates with x-api-key, so the proxy
+# injects it and the agent only ever sees the phantom.
+agents = ["pi"]
+credential_format = "{}"
+credential_key = "env://EXA_API_KEY"
+env_var = "EXA_API_KEY"
+inject_header = "x-api-key"
+upstream = "https://api.exa.ai"
+
 [ai.sandbox.credentials.github]
 # gh reads GH_TOKEN before GITHUB_TOKEN, so the phantom lands in GH_TOKEN.
-agents = ["claude", "omp", "opencode", "pi"]
+agents = ["claude", "pi"]
 credential_format = "Bearer {}"
 credential_key = "env://GITHUB_TOKEN"
 env_var = "GH_TOKEN"
@@ -540,7 +405,7 @@ upstream = "https://api.github.com"
 # git wants x-access-token:<token>, so the launcher derives GITHUB_GIT_CREDENTIAL.
 # In the sandbox git gets the phantom GH_TOKEN via the `!gh auth git-credential`
 # helper. Branch protection comes from GitHub rulesets, not this proxy.
-agents = ["claude", "omp", "opencode", "pi"]
+agents = ["claude", "pi"]
 credential_key = "env://GITHUB_GIT_CREDENTIAL"
 inject_mode = "basic_auth"
 upstream = "https://github.com"
@@ -559,7 +424,8 @@ path = "/*/*/git-receive-pack"
 
 [ai.sandbox.credentials.opencode]
 # Zen and Go serve these models OpenAI-style: clients send Authorization: Bearer.
-agents = ["omp", "opencode", "pi"]
+# The agents are the pi opencode-zen/opencode-go model providers, not an OpenCode agent.
+agents = ["pi"]
 credential_format = "Bearer {}"
 credential_key = "env://OPENCODE_API_KEY"
 env_var = "OPENCODE_API_KEY"
@@ -567,7 +433,7 @@ inject_header = "authorization"
 upstream = "https://opencode.ai"
 
 [ai.sandbox.credentials.openrouter]
-agents = ["omp", "opencode", "pi"]
+agents = ["pi"]
 credential_format = "Bearer {}"
 credential_key = "env://OPENROUTER_API_KEY"
 env_var = "OPENROUTER_API_KEY"

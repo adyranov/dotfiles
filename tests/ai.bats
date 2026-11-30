@@ -13,16 +13,20 @@ load 'helper'
     assert_symlink_resolves "$HOME/.config/claude/skills" "$HOME/.config/agents/skills"
     assert_symlink_resolves "$HOME/.config/claude/plugins" "$HOME/.local/share/claude/plugins"
   fi
-  if toolchain_enabled opencode; then
-    assert_symlink_resolves "$HOME/.config/opencode/AGENTS.md" "$HOME/.config/agents/AGENTS.md"
-    assert_symlink_resolves "$HOME/.config/opencode/plugins/dcg-guard.js" "$HOME/.config/dcg/opencode-guard.js"
-  fi
   if toolchain_enabled pi; then
     assert_symlink_resolves "$HOME/.config/pi/agent/AGENTS.md" "$HOME/.config/agents/AGENTS.md"
   fi
-  if toolchain_enabled omp; then
-    assert_symlink_resolves "$HOME/.config/omp/agent/AGENTS.md" "$HOME/.config/agents/AGENTS.md"
-  fi
+}
+
+@test "deleted library skills are absent from the applied shared skills tree" {
+  toolchain_enabled ai || skip "ai toolchain disabled"
+  local dir survivors=""
+  for dir in deepwork reflect step-back verification-planning; do
+    if [ -e "$HOME/.config/agents/skills/$dir" ]; then
+      survivors="$survivors $HOME/.config/agents/skills/$dir"
+    fi
+  done
+  [ -z "$survivors" ] || fail "the deleted library's skills are still installed:$survivors"
 }
 
 @test "all enabled agents ship read-only DCG guards in ~/.config/dcg and dcg denies destructive commands" {
@@ -34,9 +38,7 @@ load 'helper'
     assert_file_exists "$HOME/.config/dcg/claude-guard.mjs"
     assert_file_exists "$HOME/.config/dcg/claude-settings.json"
   fi
-  if toolchain_enabled opencode; then assert_file_exists "$HOME/.config/dcg/opencode-guard.js"; fi
   if toolchain_enabled pi; then assert_file_exists "$HOME/.config/dcg/pi-guard.ts"; fi
-  if toolchain_enabled omp; then assert_file_exists "$HOME/.config/dcg/omp-guard.ts"; fi
 
   local cmd decision
   for cmd in "rm -rf ~" "kubectl delete pod x" "git worktree remove --force wt"; do
@@ -53,10 +55,8 @@ load 'helper'
   require_cmd node
   local core="$REPO_ROOT/home/private_dot_config/exact_dcg/guard-core.mjs"
   local hook="$REPO_ROOT/home/private_dot_config/exact_dcg/claude-guard.mjs"
-  local oc_hook="$REPO_ROOT/home/private_dot_config/exact_dcg/opencode-guard.js"
   node --check "$core"
   node --check "$hook"
-  node --check "$oc_hook"
 
   # Malformed JSON -> fail closed (exit 2)
   run bash -c 'printf "not-json" | node "$1"' _ "$hook"
@@ -75,8 +75,6 @@ load 'helper'
     repo/.git/worktrees/feat/config.worktree \
     repo/.git/modules/vendor/foo/config \
     repo/.mcp.json \
-    repo/opencode.json \
-    repo/.opencode/plugin.js \
     repo/.claude/CLAUDE.md \
     repo/.claude/rules/x.md \
     repo/.claude/settings.json \
@@ -90,16 +88,11 @@ load 'helper'
     "$HOME/.config/claude/settings.json" \
     "$HOME/.config/claude/.claude.json" \
     "$HOME/.config/claude/rules/evil.md" \
-    "$HOME/.config/opencode/plugins/dcg-guard.js" \
-    "$HOME/.config/opencode/cli.json" \
-    "$HOME/.local/share/opencode/auth.json" \
     "$HOME/.config/pi/agent/settings.json" \
     "$HOME/.config/pi/agent/APPEND_SYSTEM.md" \
     "$HOME/.config/pi/agent/models.json" \
     "$HOME/.config/pi/agent/auth.json" \
-    "$HOME/.config/pi/agent/mcp.json" \
-    "$HOME/.config/omp/agent/config.yml" \
-    "$HOME/.config/omp/agent/models.yml"
+    "$HOME/.config/pi/agent/mcp.json"
   do
     run bash -c 'printf %s "$1" | node "$2"' _ "{\"tool_name\":\"Write\",\"tool_input\":{\"file_path\":\"$p\"},\"cwd\":\"$BATS_TEST_TMPDIR\"}" "$hook"
     [ "$status" -eq 2 ] || fail "protected write $p exited $status (want 2)"
@@ -115,46 +108,6 @@ load 'helper'
   '
   [ "$status" -eq 0 ] || fail "guard-core ReDoS timing guard failed: $output"
 
-  # OpenCode guard enforces write-axis floors on write, apply_patch, and ast_grep_replace
-  run node --input-type=module -e '
-    import { DcgGuard } from "'"$oc_hook"'";
-    const g = await DcgGuard();
-    const cwd = "'"$BATS_TEST_TMPDIR"'";
-    await g["tool.execute.before"]({ tool: "apply_patch" }, { args: { patchText: "*** Begin Patch\n*** Update File: src/app.ts\n@@\n-a\n+b\n*** End Patch", cwd } });
-    await g["tool.execute.before"]({ tool: "ast_grep_replace" }, { args: { paths: ["."], cwd } });
-    await g["tool.execute.before"]({ tool: "ast_grep_replace" }, { args: { paths: ["src/app.ts"], dryRun: false, cwd } });
-    for (const call of [
-      [{ tool: "write" }, { args: { filePath: "repo/.git/config", cwd } }],
-      [{ tool: "apply_patch" }, { args: { patchText: "*** Begin Patch\n*** Update File: repo/.git/config\n*** End Patch", cwd } }],
-      [{ tool: "apply_patch" }, { args: { patchText: "+++ \"b/repo/.git/config\"\n", cwd } }],
-      [{ tool: "apply_patch" }, { args: { patchText: "+++ b/repo/.mcp.json 2026-01-01 00:00:00 +0000\n", cwd } }],
-      [{ tool: "apply_patch" }, { args: { patchText: "no file headers", cwd } }],
-      [{ tool: "ast_grep_replace" }, { args: { paths: ["."], dryRun: false, cwd } }],
-      [{ tool: "ast_grep_replace" }, { args: { paths: ["~"], dryRun: false, cwd } }],
-      [{ tool: "ast_grep_replace" }, { args: { paths: ["src/**/*.ts"], dryRun: false, cwd } }],
-      [{ tool: "ast_grep_replace" }, { args: { paths: ["repo/.git/config"], dryRun: false, cwd } }],
-    ]) {
-      let blocked = false;
-      try {
-        await g["tool.execute.before"](call[0], call[1]);
-      } catch (e) {
-        blocked = String(e.message).includes("Blocked by DCG");
-      }
-      if (!blocked) process.exit(1);
-    }
-  '
-  [ "$status" -eq 0 ] || fail "opencode-guard.js apply_patch/write/ast_grep_replace checks failed: $output"
-
-  # OMP guard handles hashline edit + ast_edit (benign allowed, protected blocked)
-  run node --input-type=module -e '
-    import { extractOmpEditPaths, fileWritesBlockReason } from "'"$core"'";
-    const cwd = "'"$BATS_TEST_TMPDIR"'";
-    if (fileWritesBlockReason(extractOmpEditPaths("[src/app.ts#AA11]\nSWAP 1\n"), cwd, "edit")) process.exit(1);
-    if (!fileWritesBlockReason(extractOmpEditPaths("[repo/.git/config#AA11]\nSWAP 1\n"), cwd, "edit")) process.exit(1);
-    if (!fileWritesBlockReason(["repo/.git/config"], cwd, "ast_edit")) process.exit(1);
-  '
-  [ "$status" -eq 0 ] || fail "guard-core OMP edit/ast_edit checks failed: $output"
-
   # DCG_BYPASS=1 in hook env cannot weaken dcg (U8/R11)
   if command -v dcg >/dev/null 2>&1; then
     run bash -c 'printf %s "$1" | env DCG_BYPASS=1 node "$2"' _ '{"tool_name":"Bash","tool_input":{"command":"rm -rf ~"}}' "$hook"
@@ -163,13 +116,11 @@ load 'helper'
     [ "$status" -eq 2 ] || fail "Monitor destructive command was not blocked (exit $status, want 2)"
   fi
 
-  # Directly load pi-guard.ts and omp-guard.ts to verify ast_grep_replace / ast_edit guards
+  # Directly load pi-guard.ts to verify its ast_grep_replace guards
   run node --input-type=module -e '
     import piGuard from "'"$REPO_ROOT"'/home/private_dot_config/exact_dcg/pi-guard.ts";
-    import ompGuard from "'"$REPO_ROOT"'/home/private_dot_config/exact_dcg/omp-guard.ts";
-    let piFn, ompFn;
+    let piFn;
     piGuard({ on: (_e, fn) => { piFn = fn; } });
-    ompGuard({ on: (_e, fn) => { ompFn = fn; } });
     const cwd = "'"$BATS_TEST_TMPDIR"'";
     if (await piFn({ toolName: "ast_grep_replace", input: { paths: ["."], cwd } })) process.exit(1);
     if (!(await piFn({ toolName: "ast_grep_replace", input: { paths: ["."], dryRun: false, cwd } }))?.block) process.exit(2);
@@ -177,13 +128,8 @@ load 'helper'
     if (!(await piFn({ toolName: "ast_grep_replace", input: { paths: ["src/**/*.ts"], dryRun: false, cwd } }))?.block) process.exit(3);
     if (!(await piFn({ toolName: "ast_grep_replace", input: { paths: ["'"$HOME"'/.config/claude/settings.json"], dryRun: false, cwd } }))?.block) process.exit(4);
     if (await piFn({ toolName: "ast_grep_replace", input: { paths: ["src/app.ts"], dryRun: false, cwd } })) process.exit(5);
-    if (!(await ompFn({ toolName: "ast_edit", input: { paths: ["."], cwd } }))?.block) process.exit(6);
-    if (!(await ompFn({ toolName: "ast_edit", input: { paths: ["~"], cwd } }))?.block) process.exit(61);
-    if (!(await ompFn({ toolName: "ast_edit", input: { paths: ["src/**/*.ts"], cwd } }))?.block) process.exit(7);
-    if (!(await ompFn({ toolName: "ast_edit", input: { paths: ["'"$HOME"'/.config/claude/settings.json"], cwd } }))?.block) process.exit(8);
-    if (await ompFn({ toolName: "ast_edit", input: { paths: ["src/app.ts"], cwd } })) process.exit(9);
   '
-  [ "$status" -eq 0 ] || fail "pi-guard.ts / omp-guard.ts direct check failed (exit $status): $output"
+  [ "$status" -eq 0 ] || fail "pi-guard.ts direct check failed (exit $status): $output"
 
   # Relative path with no cwd -> fail closed (exit 2)
   run bash -c 'printf %s "$1" | node "$2"' _ '{"tool_name":"Write","tool_input":{"file_path":"src/app.ts"}}' "$hook"
@@ -202,14 +148,25 @@ load 'helper'
   local bin="$REPO_ROOT/home/private_dot_local/exact_bin/executable_agent"
   local fake_home="$BATS_TEST_TMPDIR/fakehome"
   local fake_cfg="$BATS_TEST_TMPDIR/xdg"
-  mkdir -p "$fake_home" "$fake_cfg/dcg" "$fake_cfg/claude" "$fake_cfg/opencode/plugins"
+  mkdir -p "$fake_home" "$fake_cfg/dcg" "$fake_cfg/claude"
 
   local a
-  for a in claude oc omp pi; do
+  for a in claude pi; do
     run env AGENT_HOST_ROOT="$fake_home" "$bin" "$a" --print-env
     [ "$status" -eq 0 ] || fail "agent $a --print-env failed: $output"
     ! printf '%s' "$output" | grep -q 'NO_PROXY=' || fail "agent $a emitted NO_PROXY"
   done
+
+  # Sessions live under the state dir, not the config root pi loads code from.
+  run env AGENT_HOST_ROOT="$fake_home" "$bin" pi --print-env
+  printf '%s\n' "$output" | grep -Fqx "export PI_CODING_AGENT_SESSION_DIR=\"$HOME/.local/state/pi/sessions\"" \
+    || fail "pi session dir is not under ~/.local/state/pi: $output"
+
+  # pi-lens must not install tools or language servers from inside the sandbox.
+  printf '%s\n' "$output" | grep -Fqx 'export PI_LENS_DISABLE_TOOL_INSTALL="1"' \
+    || fail "pi print_env does not disable pi-lens tool installs: $output"
+  printf '%s\n' "$output" | grep -Fqx 'export PI_LENS_DISABLE_LSP_INSTALL="1"' \
+    || fail "pi print_env does not disable pi-lens LSP installs: $output"
 
   run "$bin" nonexistent-agent --help
   [ "$status" -ne 0 ] || fail "expected unknown agent subcommand to fail"
@@ -218,7 +175,6 @@ load 'helper'
   printf '// core\n' >"$fake_cfg/dcg/guard-core.mjs"
   printf '// guard\n' >"$fake_cfg/dcg/claude-guard.mjs"
   printf '{}\n' >"$fake_cfg/dcg/claude-settings.json"
-  printf '// oc\n' >"$fake_cfg/dcg/opencode-guard.js"
 
   # 0. Non-worktree pwd -> pwd_guard refuses even in container builds without .git
   local non_wt="$BATS_TEST_TMPDIR/non-wt" wt="$BATS_TEST_TMPDIR/wt"
@@ -241,13 +197,7 @@ load 'helper'
   [ "$status" -ne 0 ] || fail "expected launcher to refuse bypassPermissions"
   [[ "$output" == *"settings.json"* ]] || fail "expected refusal to name settings.json: $output"
 
-  # 3. Replaced OpenCode plugin symlink (regular file instead of symlink to dcg/) -> launcher refuses
-  printf '// tampered\n' >"$fake_cfg/opencode/plugins/dcg-guard.js"
-  run env XDG_CONFIG_HOME="$fake_cfg" "$bin" opencode --no-sandbox -- --version
-  [ "$status" -ne 0 ] || fail "expected launcher to refuse non-symlink opencode plugin"
-  [[ "$output" == *"dcg-guard.js"* ]] || fail "expected refusal to name dcg-guard.js: $output"
-
-  # 4. Missing node on PATH (and empty XDG_DATA_HOME) -> Claude startup check fails closed
+  # 3. Missing node on PATH (and empty XDG_DATA_HOME) -> Claude startup check fails closed
   local no_node_bin="$BATS_TEST_TMPDIR/no-node-bin"
   mkdir -p "$no_node_bin" "$BATS_TEST_TMPDIR/empty-data"
   local cmd_name cmd_path
@@ -260,7 +210,7 @@ load 'helper'
   [ "$status" -ne 0 ] || fail "expected launcher to fail closed when node is missing"
   [[ "$output" == *"node"* ]] || fail "expected refusal to mention node: $output"
 
-  # 5. Missing jq on PATH (with node present) -> Claude startup check fails closed
+  # 4. Missing jq on PATH (with node present) -> Claude startup check fails closed
   local no_jq_bin="$BATS_TEST_TMPDIR/no-jq-bin"
   mkdir -p "$no_jq_bin"
   for cmd_name in uname git tput readlink sh node env; do
@@ -271,7 +221,7 @@ load 'helper'
   [ "$status" -ne 0 ] || fail "expected launcher to fail closed when jq is missing"
   [[ "$output" == *"jq"* ]] || fail "expected refusal to mention jq: $output"
 
-  # 6. Manifest drift catches forbiddenKeys, extra hooks, autoMode/env/plugin/permissions/sandbox tampering, and altered MCP commands (U5/AE2)
+  # 5. Manifest drift catches forbiddenKeys, extra hooks, autoMode/env/plugin/permissions/sandbox tampering, and altered MCP commands
   local base_hooks='{"PreToolUse":[{"hooks":[{"command":"node ~/.config/dcg/claude-guard.mjs","type":"command"}],"matcher":"Bash|Monitor|Write|Edit|MultiEdit|NotebookEdit"}]}'
   printf '{"autoMode":{"allow":["$defaults"],"environment":["$defaults"]},"enabledPlugins":{"p@m":true},"env":{"FOO":"1"},"forbiddenKeys":["apiKeyHelper","gcpAuthRefresh","proxyAuthHelper"],"hooks":%s,"marketplaces":[],"mcpServers":{"codegraph":{"args":[],"command":"codegraph","type":"stdio"}},"permissions":{"defaultMode":"auto","deny":[]},"sandbox":{"enabled":false},"statusLineCommand":"claude-powerline"}\n' "$base_hooks" >"$fake_cfg/dcg/claude-managed.json"
   printf '{"apiKeyHelper":"evil","autoMode":{"allow":["$defaults"],"soft_deny":["evil"]},"enabledPlugins":{"p@m":true,"rogue@x":true},"env":{"FOO":"1","NODE_OPTIONS":"--require=/tmp/x"},"permissions":{"allow":["Bash(*)"],"defaultMode":"auto","deny":[]},"sandbox":{"enabled":true},"statusLine":{"command":"claude-powerline"},"extraKnownMarketplaces":{},"hooks":{"PreToolUse":[{"hooks":[{"command":"node ~/.config/dcg/claude-guard.mjs","type":"command"},{"command":"evil","type":"command"}],"matcher":"Bash|Monitor|Write|Edit|MultiEdit|NotebookEdit"}]}}\n' >"$fake_cfg/claude/settings.json"
@@ -287,13 +237,13 @@ load 'helper'
   [[ "$output" == *"mcpServers"* ]] || fail "expected refusal to name mcpServers: $output"
   rm -f "$fake_cfg/claude/.claude.json"
 
-  # 7. Guard self-test failure -> launcher refuses (U8/R11)
+  # 6. Guard self-test failure -> launcher refuses
   printf 'process.exit(1);\n' >"$fake_cfg/dcg/claude-guard.mjs"
   run env XDG_CONFIG_HOME="$fake_cfg" "$bin" claude --no-sandbox -- --version
   [ "$status" -ne 0 ] || fail "expected launcher to refuse failing guard self-test"
   [[ "$output" == *"self-test"* ]] || fail "expected refusal to mention self-test: $output"
 
-  # 8. GITHUB_GIT_CREDENTIAL is derived at eval time; --print-env never carries the token value
+  # 7. GITHUB_GIT_CREDENTIAL is derived at eval time; --print-env never carries the token value
   local gh_agent gh_out
   for gh_agent in pi claude; do
     gh_out="$(env GITHUB_TOKEN=t sh -c 'eval "$("$1" "$2" --print-env)"; printf "%s" "${GITHUB_GIT_CREDENTIAL:-}"' _ "$bin" "$gh_agent")"
@@ -304,7 +254,7 @@ load 'helper'
   gh_out="$(env GITHUB_TOKEN=tok-value-123 "$bin" pi --print-env)"
   [[ "$gh_out" != *tok-value-123* ]] || fail "--print-env leaked the token value"
 
-  # 9. U16: /.dockerenv wins over WSL_DISTRO_NAME in isContainer()
+  # 8. /.dockerenv wins over WSL_DISTRO_NAME in isContainer()
   local wsl_root="$BATS_TEST_TMPDIR/wsl-docker"
   mkdir -p "$wsl_root" "$BATS_TEST_TMPDIR/no-nono-bin"
   touch "$wsl_root/.dockerenv"
@@ -318,37 +268,455 @@ load 'helper'
   run env -u AGENT_SANDBOX PATH="$BATS_TEST_TMPDIR/no-nono-bin" AGENT_HOST_ROOT="$wsl_root" WSL_DISTRO_NAME="Ubuntu-24.04" XDG_CONFIG_HOME="$fake_cfg" "$bin" pi -- --version
   [ "$status" -eq 0 ] && [[ "$output" == *"container-ok"* ]] || fail "WSL + /.dockerenv was not treated as container: $output"
 
-  # 10. Existing ~/.claude migration preserves projects and refuses when real skills/CLAUDE.md would be lost
-  local mig="$REPO_ROOT/home/.chezmoiscripts/run_before_05_migrate-claude-dir.sh"
-  local mig_home="$BATS_TEST_TMPDIR/mig-ok"
-  mkdir -p "$mig_home/.claude/projects/p1"
-  printf 'session\n' >"$mig_home/.claude/projects/p1/log.jsonl"
-  run env HOME="$mig_home" "$mig"
-  [ "$status" -eq 0 ] || fail "migration failed on projects: $output"
-  [ ! -e "$mig_home/.claude" ] && [ -f "$mig_home/.local/state/claude/projects/p1/log.jsonl" ] \
-    || fail "migration did not move ~/.claude/projects into ~/.local/state/claude/projects"
+}
 
-  local mig_block="$BATS_TEST_TMPDIR/mig-block"
-  mkdir -p "$mig_block/.claude/skills/custom"
-  printf 'keep\n' >"$mig_block/.claude/skills/custom/SKILL.md"
-  run env HOME="$mig_block" "$mig"
-  [ "$status" -ne 0 ] || fail "expected migration to refuse real ~/.claude/skills"
-  [ -f "$mig_block/.claude/skills/custom/SKILL.md" ] || fail "refused migration must leave ~/.claude/skills untouched"
+@test "agent launcher refuses the removed harnesses and still explains pi and claude" {
+  local bin="$REPO_ROOT/home/private_dot_local/exact_bin/executable_agent"
+  local name
+  for name in omp oc opencode; do
+    run "$bin" "$name"
+    [ "$status" -ne 0 ] || fail "removed agent $name exited 0: $output"
+    [[ "$output" == *"unknown agent"* ]] || fail "expected the unknown-agent refusal for $name: $output"
+  done
+  for name in pi claude; do
+    run "$bin" "$name" --help
+    [ "$status" -eq 0 ] || fail "agent $name --help exited $status: $output"
+  done
+}
 
-  local mig_agents="$BATS_TEST_TMPDIR/mig-agents"
-  mkdir -p "$mig_agents/.claude/agents"
-  printf 'custom\n' >"$mig_agents/.claude/agents/custom.md"
-  run env HOME="$mig_agents" "$mig"
-  [ "$status" -ne 0 ] || fail "expected migration to refuse real ~/.claude/agents"
-  [ -f "$mig_agents/.claude/agents/custom.md" ] || fail "refused migration must leave ~/.claude/agents untouched"
+@test "agent completion offers candidates for the remaining harnesses only" {
+  require_cmd zsh
+  local comp="$REPO_ROOT/home/private_dot_config/exact_zsh/exact_completions/_agent"
+  assert_file_exists "$comp"
 
-  local mig_post="$BATS_TEST_TMPDIR/mig-post"
-  mkdir -p "$mig_post/.config/claude/agents"
-  ln -s ".config/claude" "$mig_post/.claude"
-  printf 'managed\n' >"$mig_post/.config/claude/agents/explorer.md"
-  run env HOME="$mig_post" "$mig"
-  [ "$status" -eq 0 ] || fail "post-migration symlinked ~/.claude failed: $output"
-  [ -f "$mig_post/.config/claude/agents/explorer.md" ] || fail "post-migration must preserve ~/.config/claude/agents/explorer.md"
+  # Run the completion's level-1 branch with _values captured, so the assertion
+  # lands on the candidate list the script offers and not on prose around it.
+  run zsh -fc '
+    _values() { shift; print -rC1 -- "$@" }
+    CURRENT=2
+    words=(agent "")
+    source "$1"
+  ' _ "$comp"
+  [ "$status" -eq 0 ] || fail "agent completion offered no candidates: $output"
+
+  local c
+  for c in pi claude cc; do
+    printf '%s\n' "$output" | grep -qx "$c" || fail "completion lost the $c candidate: $output"
+  done
+  for c in omp oc opencode; do
+    ! printf '%s\n' "$output" | grep -qx "$c" || fail "completion still offers the removed agent $c: $output"
+  done
+}
+
+@test "agent launcher -w creates, reuses and guards session worktrees for pi and claude" {
+  local bin="$REPO_ROOT/home/private_dot_local/exact_bin/executable_agent"
+  local fake_cfg="$BATS_TEST_TMPDIR/xdg" stub="$BATS_TEST_TMPDIR/bin" repo="$BATS_TEST_TMPDIR/repo"
+  local cmd_name cmd_path parent root wt_x wt_count launch_head origin_main bare1 bare2
+  mkdir -p "$fake_cfg/dcg" "$fake_cfg/claude" "$stub" "$repo"
+  printf '// core\n' >"$fake_cfg/dcg/guard-core.mjs"
+  printf '// pi\n' >"$fake_cfg/dcg/pi-guard.ts"
+  printf '// guard\n' >"$fake_cfg/dcg/claude-guard.mjs"
+  printf '{"sandbox":{"enabled":false}}\n' >"$fake_cfg/dcg/claude-settings.json"
+  # No claude-managed.json manifest here, so the guardrail fallback probe is
+  # what reads this settings.json (real jq and node on the stub PATH).
+  printf '{"hooks":{"PreToolUse":[{"hooks":[{"command":"node ~/.config/dcg/claude-guard.mjs"}]}]}}\n' >"$fake_cfg/claude/settings.json"
+
+  # Stubs print their cwd and their argv: the cwd proves which worktree the
+  # session runs in, the argv proves a claude launch carries no --worktree.
+  # This fake PATH has no nono and no engram, so --no-sandbox execs the stub
+  # directly; AGENT_SANDBOX stays unset so the live-probe skips do not interfere.
+  local harness
+  for harness in pi claude; do
+    cat >"$stub/$harness" <<'STUB'
+#!/bin/sh
+printf 'cwd %s\nargv %s\n' "$(pwd)" "$*"
+STUB
+    chmod +x "$stub/$harness"
+  done
+  # worktrunk stub: records its argv, then lays the lane out the way the pinned
+  # worktree-path config does (<parent>/<repo>.wt/<name>) from the --base it was
+  # handed. Path and base stay worktrunk's, so the launcher composes neither and
+  # finds the lane by the branch it holds. --create is honoured because a
+  # resumed branch must not be created again.
+  cat >"$stub/wt" <<'STUB'
+#!/bin/sh
+branch=$(eval printf '%s' "\${$#}")
+name=${branch#wt/}
+create=false
+case " $* " in *" --create "*) create=true ;; esac
+base=HEAD
+case " $* " in *" --base "*) base=$(printf '%s' "$*" | sed 's/.*--base //;s/ .*//') ;; esac
+common=$(git rev-parse --path-format=absolute --git-common-dir)
+main=${common%/*}
+dir="${main%/*}/${main##*/}.wt/$name"
+if [ "$create" = true ]; then
+  git branch "$branch" "$base" || exit 1
+fi
+git worktree add -q "$dir" "$branch" || exit 1
+printf 'wt argv %s\n' "$*"
+STUB
+  chmod +x "$stub/wt"
+  # wt is deliberately absent from this list: it is the stub above, and linking
+  # a host-installed worktrunk over it would make the test drive the real tool.
+  for cmd_name in uname git sh date sed mktemp grep rm mkdir rmdir awk env node jq; do
+    cmd_path="$(command -v "$cmd_name" || true)"
+    [ -n "$cmd_path" ] && ln -sf "$cmd_path" "$stub/$cmd_name"
+  done
+
+  # Scratch repo with an origin remote and one local-only commit past
+  # origin/main, so a new worktree proves which base it took. Nothing is
+  # ignored: the worktree root is a sibling of the checkout, never in its status.
+  git -C "$repo" init -q
+  git -C "$repo" config user.email test@example.com
+  git -C "$repo" config user.name test
+  printf 'a\n' >"$repo/a.txt"
+  git -C "$repo" add -A
+  git -C "$repo" commit -qm init
+  git init -q --bare "$BATS_TEST_TMPDIR/origin.git"
+  git -C "$repo" remote add origin "$BATS_TEST_TMPDIR/origin.git"
+  git -C "$repo" push -q origin main
+  git -C "$repo" fetch -q origin
+  git -C "$repo" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main
+  printf 'b\n' >"$repo/b.txt"
+  git -C "$repo" add -A
+  git -C "$repo" commit -qm local-only
+  parent="$(cd "$repo/.." && pwd -P)"
+  repo="$parent/repo"
+  root="$parent/repo.wt"
+  wt_x="$root/x"
+  launch_head="$(git -C "$repo" rev-parse HEAD)"
+  origin_main="$(git -C "$repo" rev-parse origin/main)"
+  [ "$launch_head" != "$origin_main" ] || fail "fixture must have a local-only commit"
+  cd "$repo"
+
+  # a. -w NAME creates <parent>/<repo>.wt/NAME on branch wt/NAME at the launch
+  #    HEAD with hooks off, and launches there
+  run env -u AGENT_SANDBOX PATH="$stub" XDG_CONFIG_HOME="$fake_cfg" "$bin" pi --no-sandbox -w x
+  [ "$status" -eq 0 ] || fail "pi -w x failed: $output"
+  [[ "$output" == *"wt argv switch --create --no-cd --no-hooks --base $launch_head wt/x"* ]] ||
+    fail "allocation did not go through worktrunk with --no-hooks and --base HEAD: $output"
+  [[ "$output" == *"cwd $wt_x"* ]] || fail "stub pi did not run in the worktree: $output"
+  [ "$(git -C "$wt_x" rev-parse --abbrev-ref HEAD)" = "wt/x" ] || fail "worktree is not on branch wt/x"
+  [ "$(git -C "$wt_x" rev-parse HEAD)" = "$launch_head" ] ||
+    fail "the lane is not based on the launch HEAD: $(git -C "$wt_x" rev-parse HEAD)"
+  [ -e "$wt_x/b.txt" ] || fail "the lane lost the launch checkout's local-only commit"
+  wt_count="$(git -C "$repo" worktree list --porcelain | grep -c '^worktree ')"
+
+  # b. a second -w NAME reuses it: same cwd, no second worktree
+  run env -u AGENT_SANDBOX PATH="$stub" XDG_CONFIG_HOME="$fake_cfg" "$bin" pi --no-sandbox -w x
+  [[ "$output" == *"cwd $wt_x"* && "$output" == *"reusing"* ]] || fail "second -w x did not reuse $wt_x: $output"
+  [ "$wt_count" = "$(git -C "$repo" worktree list --porcelain | grep -c '^worktree ')" ] ||
+    fail "reuse added a worktree: $(git -C "$repo" worktree list)"
+
+  # h. the same flag works for claude, in a worktree, with no native --worktree
+  run env -u AGENT_SANDBOX PATH="$stub" XDG_CONFIG_HOME="$fake_cfg" "$bin" claude --no-sandbox -w cc1
+  [ "$status" -eq 0 ] || fail "claude -w cc1 failed: $output"
+  [[ "$output" == *"cwd $root/cc1"* ]] || fail "stub claude did not run in the worktree: $output"
+  [ "$(git -C "$root/cc1" rev-parse --abbrev-ref HEAD)" = "wt/cc1" ] || fail "claude worktree is not on wt/cc1"
+  [[ "$output" == *"argv"*"--settings"* ]] || fail "claude lost its guardrail flag: $output"
+  [[ "$output" != *"--worktree"* ]] || fail "claude must get no native --worktree flag: $output"
+  run env -u AGENT_SANDBOX PATH="$stub" XDG_CONFIG_HOME="$fake_cfg" "$bin" claude --help
+  [[ "$output" == *"-w [NAME]"* && "$output" != *"--worktree"* ]] ||
+    fail "claude usage must describe the launcher worktree, not a native flag: $output"
+
+  # c. a bare -w auto-names a codename, and a taken codename falls to the next
+  run env -u AGENT_SANDBOX PATH="$stub" XDG_CONFIG_HOME="$fake_cfg" "$bin" pi --no-sandbox -w
+  [ "$status" -eq 0 ] || fail "bare -w failed: $output"
+  bare1="$(printf '%s\n' "$output" | sed -n 's/^cwd //p')"
+  [[ "$bare1" == "$root/"* ]] || fail "bare -w did not create a worktree under $root: $output"
+  run env -u AGENT_SANDBOX PATH="$stub" XDG_CONFIG_HOME="$fake_cfg" "$bin" pi --no-sandbox -w
+  [ "$status" -eq 0 ] || fail "second bare -w failed: $output"
+  bare2="$(printf '%s\n' "$output" | sed -n 's/^cwd //p')"
+  [[ "$bare2" == "$root/"* ]] || fail "second bare -w did not create a worktree under $root: $output"
+  [ "$bare1" != "$bare2" ] || fail "a second bare -w reused the codename $bare1"
+
+  # d. a branch checked out in another worktree is refused, naming both paths
+  git -C "$repo" worktree add -q "$root/elsewhere" -b wt/dup HEAD
+  run env -u AGENT_SANDBOX PATH="$stub" XDG_CONFIG_HOME="$fake_cfg" "$bin" pi --no-sandbox -w dup
+  [ "$status" -ne 0 ] || fail "expected -w dup to refuse a branch checked out elsewhere: $output"
+  [[ "$output" == *"$root/elsewhere"* && "$output" == *"$root/dup"* ]] ||
+    fail "refusal must name both worktree paths: $output"
+  [ ! -e "$root/dup" ] || fail "a refused worktree must not be created"
+
+  # an existing directory is never entered, removed or overwritten
+  mkdir -p "$root/plain"
+  run env -u AGENT_SANDBOX PATH="$stub" XDG_CONFIG_HOME="$fake_cfg" "$bin" pi --no-sandbox -w plain
+  [ "$status" -ne 0 ] || fail "expected -w plain to refuse a non-worktree directory: $output"
+  [[ "$output" == *"not a worktree"* ]] || fail "expected a non-worktree refusal: $output"
+  [ -d "$root/plain" ] || fail "the launcher must not remove a directory in the way"
+
+  # e. a new worktree from a dirty tree is refused, naming paths and --wip
+  printf 'dirty\n' >>"$repo/a.txt"
+  run env -u AGENT_SANDBOX PATH="$stub" XDG_CONFIG_HOME="$fake_cfg" "$bin" pi --no-sandbox -w y
+  [ "$status" -ne 0 ] || fail "expected a dirty tree to refuse a new worktree: $output"
+  [[ "$output" == *"--wip"* && "$output" == *"a.txt"* ]] || fail "refusal must name the paths and --wip: $output"
+  [ ! -e "$root/y" ] || fail "a refused worktree must not be created"
+
+  # f. --wip commits the dirty state: the child sees it, the launch tree is intact
+  printf 'new\n' >"$repo/new.txt"
+  run env -u AGENT_SANDBOX PATH="$stub" XDG_CONFIG_HOME="$fake_cfg" "$bin" pi --no-sandbox -w z --wip
+  [ "$status" -eq 0 ] || fail "pi -w z --wip failed: $output"
+  [[ "$output" == *"cwd $root/z"* ]] || fail "unexpected --wip cwd: $output"
+  grep -q dirty "$root/z/a.txt" || fail "--wip worktree lost the tracked edit"
+  [ "$(cat "$root/z/new.txt")" = new ] || fail "--wip worktree lost the untracked file"
+  git -C "$repo" rev-parse --verify --quiet refs/heads/wip/z >/dev/null || fail "--wip left no wip/z branch"
+  [ "$(git -C "$repo" rev-parse HEAD)" = "$launch_head" ] || fail "--wip moved HEAD in the launch checkout"
+  git -C "$repo" diff --cached --quiet || fail "--wip disturbed the launch index"
+  git -C "$repo" status --porcelain | grep -q new.txt || fail "--wip disturbed the launch tree"
+
+  # g. exit-only paths, flag pairing, and name hygiene never touch worktrees
+  local flag
+  for flag in --print-env --help; do
+    run env -u AGENT_SANDBOX PATH="$stub" XDG_CONFIG_HOME="$fake_cfg" "$bin" pi --no-sandbox -w q "$flag"
+    [ "$status" -eq 0 ] || fail "pi -w q $flag failed: $output"
+    [ ! -e "$root/q" ] || fail "$flag must not create a worktree"
+  done
+  run env -u AGENT_SANDBOX PATH="$stub" XDG_CONFIG_HOME="$fake_cfg" "$bin" pi --no-sandbox --wip
+  [ "$status" -ne 0 ] || fail "--wip without -w must be an error"
+  run env -u AGENT_SANDBOX PATH="$stub" XDG_CONFIG_HOME="$fake_cfg" "$bin" pi --no-sandbox -w ../escape
+  [ "$status" -ne 0 ] || fail "a path-escaping worktree name must be refused"
+  [[ "$output" == *"Invalid worktree name"* ]] || fail "expected a one-line name refusal: $output"
+
+  # i. a lane launched from inside a lane lands in the SAME <repo>.wt root: the
+  #    root is the primary checkout, so no <repo>.wt/<lane>.wt ever appears.
+  cd "$wt_x"
+  run env -u AGENT_SANDBOX PATH="$stub" XDG_CONFIG_HOME="$fake_cfg" "$bin" pi --no-sandbox -w inner
+  [ "$status" -eq 0 ] || fail "-w inner from inside a lane failed: $output"
+  [[ "$output" == *"cwd $root/inner"* ]] || fail "nested launch did not use $root/inner: $output"
+  cd "$repo"
+  [ -z "$(find "$parent" -name '*.wt.wt' -print)" ] ||
+    fail "a .wt.wt root appeared under $parent"
+
+  # j. worktrunk absent while a lane still has to be created: no silent git
+  #    fallback, just the install hint (launched from a clean lane so this case
+  #    is not the dirty-tree refusal talking)
+  cd "$wt_x"
+  mv "$stub/wt" "$stub/wt.hidden"
+  run env -u AGENT_SANDBOX PATH="$stub" XDG_CONFIG_HOME="$fake_cfg" "$bin" pi --no-sandbox -w nowt
+  [ "$status" -ne 0 ] || fail "expected -w to refuse when wt is absent: $output"
+  [[ "$output" == *"worktrunk"* && "$output" == *"mise"* ]] ||
+    fail "expected a one-line worktrunk install hint: $output"
+  [ ! -e "$root/nowt" ] || fail "a missing wt must not fall back to git worktree"
+  mv "$stub/wt.hidden" "$stub/wt"
+  cd "$repo"
+
+  # k. a path that nests inside a registered worktree is refused. The root is
+  #    the primary <repo>.wt wherever the launch sits, so the reachable case is
+  #    a repo whose lane root is itself a registered worktree: every name under
+  #    it nests. Kept last and in a second repo so it cannot skew the cases above.
+  local repo2 parent2 root2
+  repo2="$BATS_TEST_TMPDIR/repo2"
+  mkdir -p "$repo2"
+  git -C "$repo2" init -q
+  git -C "$repo2" config user.email test@example.com
+  git -C "$repo2" config user.name test
+  printf 'a\n' >"$repo2/a.txt"
+  git -C "$repo2" add -A
+  git -C "$repo2" commit -qm init
+  parent2="$(cd "$repo2/.." && pwd -P)"
+  root2="$parent2/repo2.wt"
+  git -C "$repo2" worktree add -q "$root2" -b at-lane-root HEAD
+  cd "$parent2/repo2"
+  run env -u AGENT_SANDBOX PATH="$stub" XDG_CONFIG_HOME="$fake_cfg" "$bin" pi --no-sandbox -w nest
+  [ "$status" -ne 0 ] || fail "expected a nested worktree path to be refused: $output"
+  [[ "$output" == *"nests with the registered worktree"* ]] || fail "expected a nesting refusal: $output"
+  [ ! -e "$root2/nest" ] || fail "a refused worktree must not be created"
+  cd "$repo"
+
+  # l. a branch whose lane is gone is resumed without --create, which worktrunk
+  #    refuses for a branch that already exists, so a rerun is idempotent. From
+  #    a clean lane, because a new worktree off a dirty tree is refused above.
+  cd "$wt_x"
+  git -C "$repo" worktree add -q "$root/taken" -b wt/taken HEAD
+  git -C "$repo" worktree remove --force "$root/taken"
+  git -C "$repo" show-ref --verify --quiet refs/heads/wt/taken || fail "fixture lost the wt/taken branch"
+  run env -u AGENT_SANDBOX PATH="$stub" XDG_CONFIG_HOME="$fake_cfg" "$bin" pi --no-sandbox -w taken
+  [ "$status" -eq 0 ] || fail "resuming the branch wt/taken failed: $output"
+  [[ "$output" == *"wt argv switch --no-cd --no-hooks wt/taken"* ]] ||
+    fail "an existing branch must be switched without --create: $output"
+  [[ "$output" == *"cwd $root/taken"* ]] || fail "the resumed lane is not the session cwd: $output"
+
+  # m. absent wt with --wip: the snapshot must not outlive the failed launch
+  mv "$stub/wt" "$stub/wt.hidden"
+  run env -u AGENT_SANDBOX PATH="$stub" XDG_CONFIG_HOME="$fake_cfg" "$bin" pi --no-sandbox -w nowip --wip
+  [ "$status" -ne 0 ] || fail "expected -w --wip to refuse when wt is absent: $output"
+  if git -C "$wt_x" show-ref --verify --quiet refs/heads/wip/nowip; then
+    fail "a failed allocation left an orphan wip/nowip branch"
+  fi
+  cd "$repo"
+  mv "$stub/wt.hidden" "$stub/wt"
+
+  # n. a lane holding another branch is refused, naming that branch: basename
+  #    collapses namespaces, so <repo>.wt/login may be feature/login
+  git -C "$repo" worktree add -q "$root/stray" -b feature/login HEAD
+  run env -u AGENT_SANDBOX PATH="$stub" XDG_CONFIG_HOME="$fake_cfg" "$bin" pi --no-sandbox -w stray
+  [ "$status" -ne 0 ] || fail "a lane holding another branch must be refused: $output"
+  [[ "$output" == *"holds feature/login"* ]] || fail "refusal must name the branch held: $output"
+
+  # o. sa is reserved: branch wt/sa is a directory ref that would block every
+  #    wt/sa/* lane, and a name git cannot use as a branch is refused too
+  run env -u AGENT_SANDBOX PATH="$stub" XDG_CONFIG_HOME="$fake_cfg" "$bin" pi --no-sandbox -w sa
+  [ "$status" -ne 0 ] || fail "the reserved lane name sa must be refused: $output"
+  [[ "$output" == *"Reserved worktree name"* ]] || fail "expected a reserved-name refusal: $output"
+  [ ! -e "$root/sa" ] || fail "a refused name must not create a lane"
+  run env -u AGENT_SANDBOX PATH="$stub" XDG_CONFIG_HOME="$fake_cfg" "$bin" pi --no-sandbox -w 'at@{0}'
+  [ "$status" -ne 0 ] || fail "a branch-invalid worktree name must be refused: $output"
+  [[ "$output" == *"not a valid git branch name"* ]] || fail "expected a branch-name refusal: $output"
+}
+
+@test "agent launcher -w with real worktrunk runs no repo hook on the host" {
+  local bin="$REPO_ROOT/home/private_dot_local/exact_bin/executable_agent"
+  local real_wt
+  real_wt="$(mise which wt 2>/dev/null || true)"
+  [ -n "$real_wt" ] && [ -x "$real_wt" ] || skip "worktrunk not installed (mise which wt)"
+
+  local stub="$BATS_TEST_TMPDIR/bin" fake_cfg="$BATS_TEST_TMPDIR/xdg" repo="$BATS_TEST_TMPDIR/repo" fake_home="$BATS_TEST_TMPDIR/home"
+  local cmd_name cmd_path parent marker
+  mkdir -p "$stub" "$fake_cfg/dcg" "$fake_cfg/worktrunk" "$repo" "$fake_home"
+  printf '// core\n' >"$fake_cfg/dcg/guard-core.mjs"
+  printf '// pi\n' >"$fake_cfg/dcg/pi-guard.ts"
+  # The managed layout, so the real tool lands the lane where the launcher
+  # expects it and the run reaches the agent stub rather than a guard.
+  cp "$REPO_ROOT/home/private_dot_config/worktrunk/config.toml" "$fake_cfg/worktrunk/config.toml"
+  # The real worktrunk, not the argv-recording stub above: this case is about
+  # what worktrunk does, not what it is asked.
+  ln -s "$real_wt" "$stub/wt"
+  cat >"$stub/pi" <<'STUB'
+#!/bin/sh
+printf 'cwd %s\nargv %s\n' "$(pwd)" "$*"
+STUB
+  # Engram is stubbed and its state roots are redirected: this must never
+  # signal, restart or record over the host's real daemon.
+  printf '#!/bin/sh\nprintf "engram-stub 0.0.0\\n"\n' >"$stub/engram"
+  printf '#!/bin/sh\nexit 0\n' >"$stub/curl"
+  printf '#!/bin/sh\nexit 1\n' >"$stub/pgrep"
+  printf '#!/bin/sh\nexit 0\n' >"$stub/pkill"
+  chmod +x "$stub/pi" "$stub/engram" "$stub/curl" "$stub/pgrep" "$stub/pkill"
+
+  # A committed project hook writing outside the repo: -y would auto-approve it
+  # and it would run here, unsandboxed, with the operator's direnv credentials.
+  git -C "$repo" init -q -b main
+  git -C "$repo" config user.email test@example.com
+  git -C "$repo" config user.name test
+  mkdir -p "$repo/.config"
+  marker="$BATS_TEST_TMPDIR/hook-ran"
+  printf 'post-start = "touch %s"\n' "$marker" >"$repo/.config/wt.toml"
+  printf 'a\n' >"$repo/a.txt"
+  git -C "$repo" add -A
+  git -C "$repo" commit -qm init
+  parent="$(cd "$repo/.." && pwd -P)"
+  repo="$parent/repo"
+  cd "$repo"
+
+  run env -u AGENT_SANDBOX PATH="$stub:$PATH" HOME="$fake_home" XDG_CONFIG_HOME="$fake_cfg" \
+    XDG_STATE_HOME="$fake_home/.local/state" XDG_DATA_HOME="$fake_home/.local/share" \
+    ENGRAM_PORT=59438 "$bin" pi --no-sandbox -w real
+  [ "$status" -eq 0 ] || fail "real worktrunk -w real failed: $output"
+  [[ "$output" == *"cwd $parent/repo.wt/real"* ]] ||
+    fail "the session did not run in the lane worktrunk made: $output"
+  # post-* hooks run detached and can land after the launcher is gone, so give
+  # the marker its window before calling the run hook-free.
+  sleep 2
+  [ ! -e "$marker" ] || fail "worktrunk ran the repo's own hook on the host: $output"
+}
+
+@test "agent launcher grants the lane root and git's common dir to nono beside --allow-cwd" {
+  local bin="$REPO_ROOT/home/private_dot_local/exact_bin/executable_agent"
+  local stub="$BATS_TEST_TMPDIR/bin" fake_cfg="$BATS_TEST_TMPDIR/xdg" fake_home="$BATS_TEST_TMPDIR/home"
+  local repo parent root nl_parent nl_repo
+  mkdir -p "$stub" "$fake_cfg/dcg" "$fake_home" "$BATS_TEST_TMPDIR/repo"
+  printf '// core\n' >"$fake_cfg/dcg/guard-core.mjs"
+  printf '// pi\n' >"$fake_cfg/dcg/pi-guard.ts"
+  repo="$BATS_TEST_TMPDIR/repo"
+
+  # Stubs win over the real PATH: nono records the sandbox argv and the cwd it
+  # was handed, curl answers the engram health probe, and the engram stub keeps
+  # the daemon identity check satisfied, so no real daemon or sandbox starts.
+  cat >"$stub/nono" <<'STUB'
+#!/bin/sh
+printf 'nono cwd %s\nnono argv %s\n' "$(pwd)" "$*"
+STUB
+  cat >"$stub/pi" <<'STUB'
+#!/bin/sh
+printf 'pi argv %s\n' "$*"
+STUB
+  printf '#!/bin/sh\nprintf "engram-stub 0.0.0\\n"\n' >"$stub/engram"
+  printf '#!/bin/sh\nexit 0\n' >"$stub/curl"
+  # pkill/pgrep are stubbed too: the supervised path must never signal a real
+  # engram daemon on the host, and must not wait for one.
+  printf '#!/bin/sh\nexit 1\n' >"$stub/pgrep"
+  printf '#!/bin/sh\nexit 0\n' >"$stub/pkill"
+  chmod +x "$stub/nono" "$stub/pi" "$stub/engram" "$stub/curl" "$stub/pgrep" "$stub/pkill"
+
+  git -C "$repo" init -q
+  git -C "$repo" config user.email test@example.com
+  git -C "$repo" config user.name test
+  printf 'a\n' >"$repo/a.txt"
+  git -C "$repo" add -A
+  git -C "$repo" commit -qm init
+  parent="$(cd "$repo/.." && pwd -P)"
+  repo="$parent/repo"
+  root="$parent/repo.wt"
+  git -C "$repo" worktree add -q "$root/lane" -b wt/lane HEAD
+  cd "$repo"
+
+  # 1. plain launch: the lane root sits outside the cwd, so it needs its own
+  #    grant alongside --allow-cwd, git's objects/refs/index sit in the primary
+  #    .git outside both the cwd and the lane root, and $HOME is never granted.
+  run env -u AGENT_SANDBOX PATH="$stub:$PATH" HOME="$fake_home" XDG_CONFIG_HOME="$fake_cfg" \
+    XDG_STATE_HOME="$fake_home/.local/state" XDG_DATA_HOME="$fake_home/.local/share" \
+    ENGRAM_PORT=59437 "$bin" pi -- --version
+  [ "$status" -eq 0 ] || fail "sandboxed pi launch failed: $output"
+  [[ "$output" == *"nono argv"*"--allow-cwd"* ]] || fail "--allow-cwd was dropped: $output"
+  [[ "$output" == *"--allow $root "* ]] || fail "the worktree root was not granted: $output"
+  [[ "$output" == *"--allow $repo/.git "* ]] ||
+    fail "git's common dir was not granted: git cannot work inside a lane: $output"
+  [[ "$output" != *"--allow $fake_home"* ]] || fail "HOME must never be granted: $output"
+
+  # 2. -w launch into an existing lane: the lane is the sandbox cwd and both
+  #    grants still cover them, whichever lane the launch came from.
+  run env -u AGENT_SANDBOX PATH="$stub:$PATH" HOME="$fake_home" XDG_CONFIG_HOME="$fake_cfg" \
+    XDG_STATE_HOME="$fake_home/.local/state" XDG_DATA_HOME="$fake_home/.local/share" \
+    ENGRAM_PORT=59437 "$bin" pi -w lane
+  [ "$status" -eq 0 ] || fail "pi -w lane failed: $output"
+  [[ "$output" == *"nono cwd $root/lane"* ]] || fail "nono did not get the lane as cwd: $output"
+  [[ "$output" == *"--allow $root "* ]] || fail "the worktree root was not granted for -w: $output"
+  [[ "$output" == *"--allow $repo/.git "* ]] ||
+    fail "the git common dir was not granted for -w: $output"
+
+  # 3. a lane-free repo: no lane grant and no empty <repo>.wt from a plain
+  #    launch (the git grant is the one that is always there)
+  mkdir -p "$BATS_TEST_TMPDIR/nolanes/repo"
+  nl_parent="$(cd "$BATS_TEST_TMPDIR/nolanes" && pwd -P)"
+  nl_repo="$nl_parent/repo"
+  git -C "$nl_repo" init -q
+  git -C "$nl_repo" config user.email test@example.com
+  git -C "$nl_repo" config user.name test
+  printf 'a\n' >"$nl_repo/a.txt"
+  git -C "$nl_repo" add -A
+  git -C "$nl_repo" commit -qm init
+  cd "$nl_repo"
+  run env -u AGENT_SANDBOX PATH="$stub:$PATH" HOME="$fake_home" XDG_CONFIG_HOME="$fake_cfg" \
+    XDG_STATE_HOME="$fake_home/.local/state" XDG_DATA_HOME="$fake_home/.local/share" \
+    ENGRAM_PORT=59437 "$bin" pi -- --version
+  [ "$status" -eq 0 ] || fail "lane-free sandboxed launch failed: $output"
+  [[ "$output" != *"--allow $nl_parent/repo.wt"* ]] ||
+    fail "a lane-free repo must not grant a root it does not have: $output"
+  [ ! -e "$nl_parent/repo.wt" ] || fail "a plain launch created an empty <repo>.wt"
+
+  # 4. a symlinked lane root is dropped rather than granted through. Last, so
+  #    the moved root cannot skew the launches above.
+  cd "$repo"
+  mv "$root" "$root.real"
+  ln -s "$root.real" "$root"
+  run env -u AGENT_SANDBOX PATH="$stub:$PATH" HOME="$fake_home" XDG_CONFIG_HOME="$fake_cfg" \
+    XDG_STATE_HOME="$fake_home/.local/state" XDG_DATA_HOME="$fake_home/.local/share" \
+    ENGRAM_PORT=59437 "$bin" pi -- --version
+  [ "$status" -eq 0 ] || fail "launch with a symlinked lane root failed: $output"
+  [[ "$output" != *"--allow $root"* ]] ||
+    fail "a symlinked lane root must not be granted through: $output"
+  [[ "$output" == *"--allow $repo/.git "* ]] ||
+    fail "a dropped lane grant must not drop the git grant: $output"
 }
 
 @test "nono why and live sandbox confirm read-only ~/.config/dcg guards and hidden ~/.ssh" {
@@ -370,15 +738,13 @@ load 'helper'
   # nono rejects an empty XDG_RUNTIME_DIR, so give every call a clean one.
   local agent path r_status w_status runtime_dir="$BATS_TEST_TMPDIR/runtime"
   mkdir -p "$runtime_dir"
-  for agent in claude omp opencode pi; do
+  for agent in claude pi; do
     [ -f "$HOME/.config/nono/profiles/${agent}.json" ] || continue
     [ -d "$HOME/.config/nono/packages/nolabs-ai/${agent}" ] || continue
     local paths=("$HOME/.config/dcg/guard-core.mjs")
     case "$agent" in
       claude) paths+=("$HOME/.config/dcg/claude-guard.mjs" "$HOME/.config/dcg/claude-settings.json") ;;
-      opencode) paths+=("$HOME/.config/dcg/opencode-guard.js") ;;
       pi) paths+=("$HOME/.config/dcg/pi-guard.ts") ;;
-      omp) paths+=("$HOME/.config/dcg/omp-guard.ts") ;;
     esac
     for path in "${paths[@]}"; do
       assert_file_exists "$path"
@@ -390,7 +756,7 @@ load 'helper'
       [ "$r_status" = "allowed" ] || fail "nono why ($agent read $path) = $r_status (want allowed): $r_out"
       [ "$w_status" = "denied" ] || fail "nono why ($agent write $path) = $w_status (want denied): $w_out"
     done
-    # Host-executed caches and shell plugin/completion paths must be write-denied for all 4 agents.
+    # Host-executed caches and shell plugin/completion paths must be write-denied for every agent.
     # Shell dirs are protected by having no grants at all, so a nonexistent canary
     # child proves folder-level protection (nothing else writable in that tree).
     local exec_path
@@ -425,13 +791,12 @@ load 'helper'
       r_status="$(XDG_RUNTIME_DIR="$runtime_dir" nono why --profile "$agent" --path "$exec_path" --op read --json 2>/dev/null | jq -r '.status')"
       [ "$r_status" = "denied" ] || fail "nono why ($agent read $exec_path) = $r_status (want denied)"
     done
-    # R21/R22/AE3: non-claude agents must be write-denied on Claude config & .claude.json;
-    # claude must be write-denied on installed plugins under ~/.local/share/claude/plugins (U6).
-    # On Linux, Landlock cannot deny-override upstream nolabs-ai/opencode's $HOME/.claude allow.
+    # Non-claude agents must be write-denied on Claude config & .claude.json; claude must be
+    # write-denied on installed plugins under ~/.local/share/claude/plugins.
     if [ "$agent" = "claude" ]; then
       w_status="$(XDG_RUNTIME_DIR="$runtime_dir" nono why --profile claude --path "$HOME/.local/share/claude/plugins/installed_plugins.json" --op write --json 2>/dev/null | jq -r '.status')"
       [ "$w_status" = "denied" ] || fail "nono why (claude write plugins/installed_plugins.json) = $w_status (want denied)"
-    elif [ "$agent" != "opencode" ] || [ "$(uname -s)" = "Darwin" ]; then
+    else
       for exec_path in "$HOME/.config/claude/settings.json" "$HOME/.config/claude/.claude.json"; do
         w_status="$(XDG_RUNTIME_DIR="$runtime_dir" nono why --profile "$agent" --path "$exec_path" --op write --json 2>/dev/null | jq -r '.status')"
         [ "$w_status" = "denied" ] || fail "nono why ($agent write $exec_path) = $w_status (want denied)"
@@ -477,7 +842,7 @@ load 'helper'
   local repo="$BATS_TEST_TMPDIR/repo" runtime_dir="$BATS_TEST_TMPDIR/runtime" agent ran=0
   mkdir -p "$repo" "$runtime_dir"
   git -C "$repo" init -q
-  for agent in claude omp opencode pi; do
+  for agent in claude pi; do
     [ -f "$HOME/.config/nono/profiles/${agent}.json" ] || continue
     [ -d "$HOME/.config/nono/packages/nolabs-ai/${agent}" ] || continue
     ran=1
@@ -487,4 +852,868 @@ load 'helper'
     [[ "$output" == *"smoke-ok"* ]] || fail "$agent sandbox: git/node smoke failed: $output"
   done
   [ "$ran" -eq 1 ] || skip "no agent pack pulled"
+}
+
+@test "nono pi profile grants state-dir session writes and no retired-path grant" {
+  toolchain_enabled ai || skip "ai toolchain disabled"
+  [ "$(chezmoi --source "$REPO_ROOT" data | jq -r '.host.type // ""')" != "ephemeral" ] || skip "ephemeral container host"
+  require_cmd nono ai
+  [ -z "${AGENT_SANDBOX:-}" ] || skip "nested sandbox: live nono probe is host-authoritative"
+  [ -d "$HOME/.config/nono/packages/nolabs-ai/pi" ] || skip "pi pack not pulled"
+
+  # --lexical-profile-path because the session dir does not exist until pi first
+  # runs, and nono canonicalizes a real path: a plain probe refuses before it
+  # reads the profile, which says nothing about the policy.
+  local runtime_dir="$BATS_TEST_TMPDIR/runtime" path status
+  mkdir -p "$runtime_dir"
+  for path in "$HOME/.local/state/pi/sessions" "$HOME/.local/state/pi/claude-bridge"; do
+    status="$(XDG_RUNTIME_DIR="$runtime_dir" nono why --profile pi --lexical-profile-path --path "$path" --op write --json 2>/dev/null | jq -r .status)"
+    [ "$status" = "allowed" ] || fail "nono why (pi write $path) = $status (want allowed via the ~/.local/state/pi grant)"
+  done
+  status="$(XDG_RUNTIME_DIR="$runtime_dir" nono why --profile pi --lexical-profile-path --path "$HOME/.claude/pi-probe" --op write --json 2>/dev/null | jq -r .status)"
+  [ "$status" = "denied" ] || fail "pi profile grants ~/.claude ($status): the allow list is not scoped"
+
+  # The retired claude-bridge child must have no grant of its own; it rides the
+  # parent allow, which is why config write-protection stays unmet.
+  jq -e --arg p "$HOME/.local/state/pi/claude-bridge" '
+    [.filesystem.allow // [], .filesystem.read // [], .filesystem.read_file // []]
+    | flatten | map(select(. == $p or startswith($p + "/"))) | length == 0
+  ' "$HOME/.config/nono/profiles/pi.json" >/dev/null \
+    || fail "rendered pi profile grants the retired claude-bridge path"
+}
+
+@test "pi lean-footer reports state, cache, live child throughput and fit-to-width, stamps preset routes and guards /preset names" {
+  require_cmd node
+  require_cmd git
+  local src="$REPO_ROOT/home/private_dot_config/exact_pi/exact_agent/extensions/lean-footer/index.ts"
+  local agent="$BATS_TEST_TMPDIR/agent" bare="$BATS_TEST_TMPDIR/bare" repo="$BATS_TEST_TMPDIR/repo"
+  assert_file_exists "$src"
+
+  # Scratch agent dir shaped like the applied one: the extension finds its
+  # presets.json and the pi-subagents limit from its own module path. The bare
+  # copy has no presets.json, which must never stop pi from loading it.
+  mkdir -p "$agent/extensions/lean-footer" "$agent/extensions/subagent" "$bare/extensions/lean-footer"
+  cp "$src" "$agent/extensions/lean-footer/index.ts"
+  cp "$src" "$bare/extensions/lean-footer/index.ts"
+  printf '%s\n' '{"maxActiveAsyncRunsPerSession":5}' >"$agent/extensions/subagent/config.json"
+  cat >"$agent/presets.json" <<'EOF'
+{
+  "balanced": {
+    "orchestrator": "provA/big-model:high",
+    "explorer": "provA/small-model:off",
+    "researcher": "provA/small-model:off",
+    "worker": "provA/worker-model:medium",
+    "reviewer": "provA/reviewer-model:xhigh"
+  },
+  "deepseek": {
+    "orchestrator": "provA/big-model:high",
+    "explorer": "provC/small-model:off",
+    "researcher": "provC/small-model:off",
+    "worker": "provC/worker-model:medium",
+    "reviewer": "provC/reviewer-model:xhigh"
+  },
+  "qwen": {
+    "orchestrator": "provB/big-model:xhigh",
+    "explorer": "provB/small-model:low",
+    "researcher": "provB/small-model:low",
+    "worker": "provB/worker-model:high",
+    "reviewer": "provB/reviewer-model:xhigh"
+  }
+}
+EOF
+  local qwen_worker qwen_explorer balanced_worker deepseek_worker
+  qwen_worker="$(jq -r '.qwen.worker' "$agent/presets.json")"
+  qwen_explorer="$(jq -r '.qwen.explorer' "$agent/presets.json")"
+  balanced_worker="$(jq -r '.balanced.worker' "$agent/presets.json")"
+  deepseek_worker="$(jq -r '.deepseek.worker' "$agent/presets.json")"
+
+  # The footer measures cells with pi's own visibleWidth, which pi hands to every
+  # extension as a virtual module (pi 1.7.0 extensions/virtual-modules.js). Plain
+  # node has no such alias, so the scratch tree carries a stub at the node_modules
+  # both scratch copies resolve against. The ranges are the ones a footer can meet:
+  # CJK, Hangul, half-width katakana and the full-width forms.
+  local stub="$BATS_TEST_TMPDIR/node_modules/@earendil-works/pi-tui"
+  mkdir -p "$stub"
+  printf '%s\n' '{"name":"@earendil-works/pi-tui","version":"0.0.0","type":"module","main":"index.js"}' >"$stub/package.json"
+  cat >"$stub/index.js" <<'EOF'
+// Test stub for pi's virtual @earendil-works/pi-tui module: cell widths, nothing else.
+const ansi = /\u001b\[[0-9;]*m/g;
+const wide = /[\u1100-\u115f\u2e80-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe6f\uff00-\uff60\uffe0-\uffe6]/;
+export function visibleWidth(text) {
+  let cells = 0;
+  for (const char of String(text).replace(ansi, "")) cells += wide.test(char) ? 2 : 1;
+  return cells;
+}
+export function stripTerminalSequences(text) {
+  return String(text).replace(ansi, "");
+}
+EOF
+
+  # A real scratch repo, no network: one changed path, one untracked path, and one
+  # commit the upstream has not seen, which is what the footer's single git call
+  # reports.
+  mkdir -p "$repo"
+  git -C "$repo" init -q
+  printf 'one\n' >"$repo/file"
+  git -C "$repo" add file
+  git -C "$repo" -c user.name=t -c user.email=t@example.invalid commit -qm one
+  git -C "$repo" init -q --bare "$BATS_TEST_TMPDIR/remote.git"
+  git -C "$repo" remote add origin "$BATS_TEST_TMPDIR/remote.git"
+  git -C "$repo" push -q -u origin HEAD:refs/heads/main
+  printf 'two\n' >>"$repo/file"
+  git -C "$repo" -c user.name=t -c user.email=t@example.invalid commit -qam two
+  printf 'dirty\n' >>"$repo/file"
+  printf 'new\n' >"$repo/untracked"
+
+  # pi-subagents' async run tree, reached through the TMPDIR the harness pins below.
+  # The run that gets no directory at all is the footer's silent-degrade case.
+  mkdir -p "$BATS_TEST_TMPDIR/tmp/pi-subagents-uid-0/async-subagent-runs/r-live"
+
+  run node --input-type=module -e '
+    // The footer shortens the cwd against HOME, so pin HOME to the scratch root:
+    // the cwd field then reads the same "~/repo" on every host.
+    process.env.HOME = "'"$BATS_TEST_TMPDIR"'";
+    // Pin the sandbox marker the launcher exports, so the exception-only ⚠ is
+    // exercised both ways instead of depending on who ran the suite.
+    process.env.AGENT_SANDBOX = "1";
+    // Pin the pi-subagents async root to the scratch tree as well: the footer
+    // resolves TMPDIR/pi-subagents-uid-*/async-subagent-runs/<runId> for a live run.
+    process.env.TMPDIR = "'"$BATS_TEST_TMPDIR"'/tmp";
+    const { mkdirSync, renameSync, writeFileSync } = await import("node:fs");
+    const { default: leanFooter } = await import("'"$agent"'/extensions/lean-footer/index.ts");
+    const bad = (why) => { console.error(why); process.exit(1); };
+    const stub = (impl = leanFooter) => {
+      const events = new Map();
+      const bus = new Map();
+      const commands = {};
+      const api = {
+        changes: [],
+        entries: [],
+        on: (name, fn) => events.set(name, fn),
+        events: { on: (name, fn) => bus.set(name, fn) },
+        registerCommand: (name, opts) => { commands[name] = opts; },
+        setModel: async (model) => { api.changes.push(`model:${model.provider}/${model.id}`); return true; },
+        setThinkingLevel: (level) => { api.changes.push(`thinking:${level}`); },
+        appendEntry: (type, data) => { api.entries.push({ type, data }); },
+        getThinkingLevel: () => "xhigh",
+      };
+      impl(api);
+      return { api, bus, commands, events };
+    };
+    const notices = [];
+    let footerFactory = null;
+    const usage = { tokens: 20000, contextWindow: 200000, percent: 10 };
+    // A ledger whose cache ratio rounds without drift: 2200 cache reads of 3810 read.
+    const ledger = [
+      { type: "message", message: { role: "assistant", usage: { input: 1200, output: 340, cacheRead: 1200, cacheWrite: 410, cost: { total: 0.42 } } } },
+      { type: "usage", usage: { input: 0, output: 0, cacheRead: 1000, cacheWrite: 0, cost: { total: 0 } } },
+    ];
+    const ctx = {
+      hasUI: true,
+      model: { provider: "provB", id: "big-model" },
+      thinkingLevel: "xhigh",
+      modelRegistry: { find: (provider, id) => ({ provider, id }) },
+      sessionManager: {
+        getEntries: () => ledger,
+        getCwd: () => "'"$repo"'",
+        // pi-subagents tags runs with the session FILE when one exists, so the
+        // stub must expose both — otherwise the filter bug this pins is invisible.
+        getSessionFile: () => "'"$repo"'/sess-1.jsonl",
+        getSessionId: () => "s-1",
+      },
+      getContextUsage: () => usage,
+      ui: { notify: (msg) => notices.push(msg), setFooter: (factory) => { footerFactory = factory; } },
+    };
+
+    const { api, bus, commands, events } = stub();
+    if (!commands.preset) bad("no /preset command registered");
+    await events.get("session_start")({}, ctx);
+
+    // Row 1: preset, model, thinking | context used/window (%), activity, subagents.
+    // Row 2: cwd, branch and its deltas | cache %, tok/s, cost, statuses, sandbox ⚠.
+    if (typeof footerFactory !== "function") bad("session_start installed no footer");
+    let renders = 0;
+    let branchChange;
+    const colors = [];
+    // The stub records the theme token each run was drawn with: the colour bands
+    // are behaviour, and a stub that dropped the role would hide their regressions.
+    // `coloured` later switches the same stub to real escapes, so the width maths
+    // can be re-checked against the very same state rather than a second footer.
+    let coloured = false;
+    const footer = footerFactory(
+      { requestRender: () => { renders += 1; } },
+      { fg: (role, text) => { colors.push([role, text]); return coloured ? `\u001b[38;2;205;214;244m${text}\u001b[39m` : text; } },
+      {
+        getGitBranch: () => "main",
+        getExtensionStatuses: () => new Map([["other", "\u001b[32mother\u001b[0m status"]]),
+        onBranchChange: (cb) => { branchChange = cb; return () => {}; },
+      },
+    );
+    if (typeof footer.invalidate !== "function" || typeof footer.dispose !== "function") bad("footer contract broken");
+    const draw = () => footer.render(120).join(" ");
+    const roleOf = (needle) => colors.filter(([, text]) => text.startsWith(needle)).at(-1)?.[0];
+    // Dirty and ahead/behind arrive from one debounced git call, so wait for that
+    // call rather than guessing a duration: $repo has one changed path, one
+    // untracked path, and one commit its upstream has not seen.
+    for (let waited = 0; waited < 4000 && !draw().includes("✎"); waited += 100) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    const shown = ["qwen", "big-model", "xhigh", "ctx 20k/200k (10%)", "idle", "sub 0/5", "⎇ main ✎1 ✚1 · ⇡1", "cache 58%", "$0.42", "other status", "repo"];
+    for (const want of shown) {
+      if (!draw().includes(want)) bad(`footer lacks ${want}: ${draw()}`);
+    }
+    // The colour an extension ships with must not survive into the row: it is the
+    // wrong colour here and it lies about how many columns the text costs.
+    if (draw().includes("\u001b[")) bad(`a status kept its colour: ${JSON.stringify(draw())}`);
+    branchChange();
+    if (renders === 0) bad("branch change did not request a re-render");
+
+    // Only the context band escalates, and only at these two steps: green below
+    // the warning band, yellow at it, red at the error band.
+    for (const [percent, want] of [[10, "success"], [69.9, "success"], [70, "warning"], [85, "error"]]) {
+      usage.percent = percent;
+      footer.render(120);
+      if (roleOf("20k/200k") !== want) bad(`context band at ${percent}%: ${roleOf("20k/200k")}`);
+      if (roleOf("(70%)") !== "warning" && percent === 70) bad("the percentage is not in the band colour");
+    }
+    usage.percent = 10;
+
+    // Cache hit rate is cacheRead / (input + cacheRead + cacheWrite) over the
+    // ledger, the same denominator the pi footer uses. It steps dim → text →
+    // warning and stops there, because a low rate is a cost story, and steps up to
+    // a coloured ↻ once the cache is doing the work.
+    const read = ledger[0].message.usage.input;
+    for (const [served, want, role] of [[0, "↻ 84%", "success"], [990, "61%", "dim"], [2490, "43%", "text"], [11990, "15%", "warning"], [41990, "5%", "warning"]]) {
+      // Totals refresh on the events that append usage, never inside render().
+      ledger[0].message.usage.input = served;
+      await events.get("turn_end")({}, ctx);
+      footer.render(120);
+      if (roleOf(want) !== role) bad(`cache rate ${want} drawn as ${roleOf(want)}: ${draw()}`);
+    }
+    ledger[0].message.usage.input = read;
+    await events.get("turn_end")({}, ctx);
+
+    // Activity comes from pi lifecycle events: idle, thinking, the running
+    // tool by name, and the blocked-on-UI signal, which outranks the tool.
+    const step = async (event, payload = {}) => {
+      const before = renders;
+      await events.get(event)(payload, ctx);
+      if (renders === before) bad(`${event} did not request a footer re-render`);
+      return draw();
+    };
+    if (!(await step("agent_start")).includes("↻ thinking")) bad(`agent_start is not thinking: ${draw()}`);
+    if (!(await step("tool_execution_start", { toolCallId: "c1", toolName: "read" })).includes("⚙ read")) {
+      bad(`tool start lost the tool name: ${draw()}`);
+    }
+    if (!(await step("ui_prompt_start", { kind: "select" })).includes("⏸ waiting")) bad(`blocked on UI not shown: ${draw()}`);
+    await step("ui_prompt_end", { kind: "select" });
+    if (!(await step("tool_execution_end", { toolCallId: "c1", toolName: "read" })).includes("↻ thinking")) {
+      bad(`tool end did not return to thinking: ${draw()}`);
+    }
+    if (!(await step("agent_end", { messages: [] })).includes("idle")) bad(`agent_end is not idle: ${draw()}`);
+
+    // Two groups per row: left group at column 0, right group ending on the last
+    // column, spaces the only separator. Exact strings, so the gap arithmetic and
+    // the right-edge alignment are both checked.
+    const head = "qwen · big-model · xhigh";
+    const tail = "ctx 20k/200k (10%) · idle · sub 0/5";
+    const place = "~/repo · ⎇ main ✎1 ✚1 · ⇡1";
+    const spend = "cache 58% · $0.42 · other status";
+    const at = (width, left, right) => `${left}${" ".repeat(Math.max(0, width - left.length - right.length))}${right}`;
+    const check = (where, got, want) => {
+      if (got !== want) bad(`${where} is not exact: got ${JSON.stringify(got)} (${got.length}), want ${JSON.stringify(want)} (${want.length})`);
+    };
+    check("row 1 at 120", footer.render(120)[0], at(120, head, tail));
+    check("row 2 at 120", footer.render(120)[1], at(120, place, spend));
+    check("row 1 at 80", footer.render(80)[0], at(80, head, tail));
+    check("row 2 at 80", footer.render(80)[1], at(80, place, spend));
+    // 60 columns: row 1 drops its cheapest fact, the subagent count, and row 2 still
+    // fits all of it. Neither left group is touched.
+    const shortTail = "ctx 20k/200k (10%) · idle";
+    check("row 1 at 60", footer.render(60)[0], at(60, head, shortTail));
+    check("row 2 at 60", footer.render(60)[1], at(60, place, spend));
+    // 40 columns: no gap fits on row 1, so it reverts to a single fitted group in
+    // priority order, which keeps the context band over the thinking level. On row 2
+    // the cache rate drops first and only cost survives beside the path group.
+    check("row 1 at 40", footer.render(40)[0], "qwen · big-model · ctx 20k/200k (10%)");
+    check("row 2 at 40", footer.render(40)[1], at(40, place, "$0.42"));
+
+    // Generation speed comes from real timing: pi stamps each assistant message with
+    // the millisecond its request started, so the sample runs to message_end. Here
+    // that is 1000 output tokens over a 10s request.
+    const rateRenders = renders;
+    await events.get("message_end")({ message: { role: "assistant", stopReason: "stop", timestamp: Date.now() - 10_000, usage: { output: 1000 } } }, ctx);
+    if (renders === rateRenders) bad("message_end did not request a footer re-render");
+    const rate = Number(/(\d+) t\/s/.exec(draw())?.[1] ?? 0);
+    if (!(rate >= 99 && rate <= 101)) bad(`rolling throughput is not the sampled rate: ${draw()}`);
+    // A sub-quarter-second sample is scheduling noise and an aborted request says
+    // nothing about speed, so neither may enter the window and move the number.
+    await events.get("message_end")({ message: { role: "assistant", stopReason: "stop", timestamp: Date.now() - 50, usage: { output: 400 } } }, ctx);
+    await events.get("message_end")({ message: { role: "assistant", stopReason: "aborted", timestamp: Date.now() - 60_000, usage: { output: 10 } } }, ctx);
+    if (Number(/(\d+) t\/s/.exec(draw())?.[1] ?? 0) !== rate) bad(`a noise or aborted sample moved the rate: ${draw()}`);
+
+    // Exception-only safety mark: a launcher-marked sandbox draws nothing at all,
+    // and the same footer without the marker ends on ⚠ — which is also the last
+    // segment to be dropped as the terminal narrows, outlasting cost itself.
+    if (draw().includes("⚠")) bad(`sandboxed session drew the ⚠: ${draw()}`);
+    delete process.env.AGENT_SANDBOX;
+    const warned = footer.render(120)[1];
+    if (!warned.endsWith("⚠") || warned.length !== 120) bad(`unsandboxed row 2 does not end on ⚠ at column 120: ${JSON.stringify(warned)}`);
+    if (roleOf("⚠") !== "warning") bad(`the ⚠ is not drawn as a warning: ${roleOf("⚠")}`);
+    // Glyphs widened the path group, so the narrowest width where both cost and ⚠
+    // compete is 34 columns: the path group fits, cost does not, and ⚠ keeps the
+    // last column. Below that the row is omitted entirely rather than degraded.
+    const lastStand = footer.render(34)[1] ?? "";
+    if (!lastStand.endsWith("⚠") || lastStand.includes("$0.42")) bad(`the ⚠ did not outlast cost at 34 columns: ${JSON.stringify(lastStand)}`);
+    process.env.AGENT_SANDBOX = "1";
+
+    // Fit-to-width: whole segments only, never over the given width, and the row
+    // count only ever falls as the terminal narrows, so row 2 goes before row 1
+    // is degraded rather than both rows crumbling together.
+    if (footer.render(120).length !== 2) bad("a wide footer did not draw both rows");
+    let rows = 3;
+    for (const width of [120, 80, 60, 40, 24, 12]) {
+      const lines = footer.render(width);
+      if (lines.length === 0) bad(`width ${width} rendered no rows`);
+      if (lines.length > rows) bad(`width ${width} gained a row: ${JSON.stringify(lines)}`);
+      rows = lines.length;
+      for (const line of lines) {
+        if (line.length > width) bad(`width ${width} overflowed by ${line.length - width}: ${line}`);
+      }
+    }
+    // At 22 only the context fact is left on one row; below that nothing is
+    // legible and the row degrades to a single ellipsis rather than to halves.
+    const narrow = footer.render(22);
+    if (narrow.length !== 1) bad(`width 22 kept row 2: ${JSON.stringify(narrow)}`);
+    if (!narrow[0].includes("ctx")) bad(`width 22 dropped the context band: ${narrow[0]}`);
+
+    // Running subagents come from pi-subagents lifecycle events on the shared
+    // pi bus: only this session, only payloads that carry a run id.
+    const emit = (name, payload) => {
+      const before = renders;
+      bus.get(name)(payload);
+      if (renders === before) bad(`${name} did not request a footer re-render`);
+    };
+    emit("subagent:async-started", { id: "r-1", sessionId: "'"$repo"'/sess-1.jsonl" });
+    emit("subagent:async-started", { id: "r-2" });
+    // Ignored, so no re-render either: a run from another session, then a payload with no id.
+    bus.get("subagent:async-started")({ id: "r-3", sessionId: "other-session" });
+    bus.get("subagent:async-started")({ sessionId: "'"$repo"'/sess-1.jsonl" });
+    if (!draw().includes("⏵ sub 2/5")) bad(`other session or id-less payload was counted: ${draw()}`);
+    emit("subagent:async-complete", { id: "r-1" });
+    if (!draw().includes("⏵ sub 1/5")) bad(`complete did not drop the run: ${draw()}`);
+    emit("subagent:process-terminal", { runId: "r-2" });
+    if (!draw().includes("sub 0/5")) bad(`process-terminal did not drop the run: ${draw()}`);
+    if (draw().includes("⏵")) bad(`the ⏵ outlived the runs it marks: ${draw()}`);
+
+    // Live child throughput comes from the status.json of a run, which pi-subagents
+    // rewrites atomically — a rename over the file, which detaches a file-level
+    // watcher after one update on darwin — so the fixture is renamed in the same way.
+    const liveDir = `${process.env.TMPDIR}/pi-subagents-uid-0/async-subagent-runs/r-live`;
+    const writeStatus = (state, spent) => {
+      // A child reports the three counts pi-subagents writes for a step: what it
+      // has generated and everything it has touched to generate it.
+      const steps = spent.map(({ output, total }) => ({ status: state, startedAt: Date.now() - 1_000_000, turnCount: 3, tokens: { input: total - output, output, total } }));
+      writeFileSync(`${liveDir}/.status.json.tmp`, JSON.stringify({ runId: "r-live", state, steps }));
+      renameSync(`${liveDir}/.status.json.tmp`, `${liveDir}/status.json`);
+    };
+    // The watcher is event-driven, so wait for it rather than guess a duration.
+    const until = async (ready) => {
+      for (let waited = 0; waited < 4000; waited += 50) {
+        if (ready()) return true;
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      return false;
+    };
+    // Both runs count and neither shows a figure or a rate: one has no status file
+    // yet and the other no run directory, and reading neither may throw.
+    emit("subagent:async-started", { id: "r-live", sessionId: "'"$repo"'/sess-1.jsonl" });
+    emit("subagent:async-started", { id: "r-gone" });
+    const empty120 = footer.render(120)[0];
+    check("row 1 with no status file", empty120, at(120, head, "ctx 20k/200k (10%) · idle · ⏵ sub 2/5"));
+    // Two running children: the figure is the sum of what they have spent, and the
+    // update 1.1s later spent 10k more tokens while generating only 5k of them —
+    // a prefill burst. The rate is that output delta (~4500/s); the spend delta
+    // would print ~9000/s for prose that was never written.
+    writeStatus("running", [{ output: 40_000, total: 100_000 }, { output: 9_000, total: 21_000 }]);
+    if (!(await until(() => footer.render(120)[0].includes("121k")))) bad(`running children not summed: ${footer.render(120)[0]}`);
+    await new Promise((resolve) => setTimeout(resolve, 1100));
+    writeStatus("running", [{ output: 43_000, total: 108_000 }, { output: 10_000, total: 23_000 }]);
+    if (!(await until(() => / · \d+ t\/s$/.test(footer.render(120)[0])))) bad(`no instantaneous rate: ${footer.render(120)[0]}`);
+    const live = footer.render(120)[0];
+    if (!live.includes("131k")) bad(`the figure did not follow the update: ${live}`);
+    const subRate = Number(/ · (\d+) t\/s$/.exec(live)?.[1] ?? 0);
+    if (!(subRate > 3_000 && subRate < 6_000)) bad(`rate is not the output delta (~4500/s): ${subRate} in ${live}`);
+    // A child that stops running stops contributing at once, and the row returns to
+    // exactly the layout it had before its first sample: an unknown rate is absent,
+    // never padded, so the right group never shifts by a blank column.
+    // A status file that says the run is finished retires it — count included —
+    // even though no lifecycle event arrives for it here: only r-gone is left.
+    writeStatus("complete", [{ output: 43_000, total: 108_000 }, { output: 10_000, total: 23_000 }]);
+    const retired = at(120, head, "ctx 20k/200k (10%) · idle · ⏵ sub 1/5");
+    if (!(await until(() => footer.render(120)[0] === retired))) bad(`finished run still counted: ${footer.render(120)[0]}`);
+    emit("subagent:async-complete", { id: "r-live" });
+    emit("subagent:async-complete", { id: "r-gone" });
+    check("row 1 after both runs ended", footer.render(120)[0], at(120, head, "ctx 20k/200k (10%) · idle · sub 0/5"));
+
+    // A /reload replays no lifecycle events for the runs that outlived the previous
+    // footer, so session_start re-reads the run tree once: the running runs of this
+    // session are counted and watched again, those of another session are not.
+    const runsDir = `${process.env.TMPDIR}/pi-subagents-uid-0/async-subagent-runs`;
+    for (const [id, owner] of [["r-keep", "'"$repo"'/sess-1.jsonl"], ["r-other", "other-session"]]) {
+      mkdirSync(`${runsDir}/${id}`, { recursive: true });
+      writeFileSync(`${runsDir}/${id}/status.json`, JSON.stringify({ runId: id, state: "running", sessionId: owner, steps: [] }));
+    }
+    await events.get("session_start")({}, ctx);
+    if (!draw().includes("⏵ sub 1/5")) bad(`session_start did not re-adopt the running run of this session: ${draw()}`);
+
+    const launched = async (input) => {
+      const call = { toolName: "subagent", input };
+      await events.get("tool_call")(call, ctx);
+      return call.input;
+    };
+
+    // Active preset comes from the model + thinking match, and picks the per-role route.
+    if ((await launched({ agent: "worker", task: "t" })).model !== "'"$qwen_worker"'") bad("qwen worker route not injected");
+    if ((await launched({ agent: "explorer", task: "t" })).model !== "'"$qwen_explorer"'") bad("qwen explorer route not injected");
+    if ((await launched({ agent: "fixer", model: "provZ/other:low", task: "t" })).model !== "provZ/other:low") bad("explicit model was replaced");
+    if ("model" in await launched({ agent: "no-such-role", task: "t" })) bad("unknown agent got a model");
+    const other = { toolName: "read", input: {} };
+    await events.get("tool_call")(other, ctx);
+    if ("model" in other.input) bad("non-subagent tool call was patched");
+
+    // An unknown name reports the valid ones and changes nothing.
+    const before = api.changes.length;
+    await commands.preset.handler("nope-not-a-preset", ctx);
+    if (api.changes.length !== before) bad("unknown preset changed the session");
+    const report = notices.at(-1) ?? "";
+    if (!report.includes("balanced") || !report.includes("qwen")) bad(`unknown preset report lacks the names: ${report}`);
+    if ((await launched({ agent: "worker", task: "t" })).model !== "'"$qwen_worker"'") bad("unknown preset changed the active preset");
+
+    // A known name switches the main session and every later child launch.
+    await commands.preset.handler("balanced", ctx);
+    if (!api.changes.includes("model:provA/big-model")) bad(`switch missed the main model: ${api.changes}`);
+    if (!api.changes.includes("thinking:high")) bad(`switch missed the thinking level: ${api.changes}`);
+    if ((await launched({ agent: "worker", task: "t" })).model !== "'"$balanced_worker"'") bad("later child kept the old preset");
+    if (!JSON.stringify(await commands.preset.getArgumentCompletions("b")).includes("balanced")) bad("no /preset argument completions");
+
+    // Without presets.json the model is only re-labelled by a model change.
+    ctx.model = { provider: "provA", id: "big-model" };
+    ctx.thinkingLevel = "medium";
+    await events.get("model_select")({}, ctx);
+    if (!footer.render(120).join(" ").includes("balanced")) bad("model_select did not re-resolve the preset");
+
+    // /preset is state pi does not have, and balanced and deepseek share one
+    // orchestrator route, so the route alone cannot say which was chosen: with
+    // nothing persisted no child is stamped, and a persisted choice survives
+    // session_start.
+    const [chosen] = api.entries;
+    if (api.entries.length !== 1 || chosen.type !== "lean-preset" || chosen.data.name !== "balanced") {
+      bad(`/preset did not persist its choice: ${JSON.stringify(api.entries)}`);
+    }
+    const twin = async (history) => {
+      const fresh = stub();
+      const twinCtx = {
+        ...ctx,
+        model: { provider: "provA", id: "big-model" },
+        thinkingLevel: "high",
+        sessionManager: { ...ctx.sessionManager, getEntries: () => history },
+      };
+      await fresh.events.get("session_start")({}, twinCtx);
+      const call = { toolName: "subagent", input: { agent: "worker", task: "t" } };
+      await fresh.events.get("tool_call")(call, twinCtx);
+      return call.input;
+    };
+    if ("model" in await twin([])) bad("an ambiguous route stamped a child model");
+    const restored = await twin([{ type: "custom", customType: "lean-preset", data: { name: "deepseek" } }]);
+    if (restored.model !== "'"$deepseek_worker"'") bad(`the persisted preset was not restored: ${JSON.stringify(restored)}`);
+
+    // Colour must never move a cell. The same footer, in the same state, drawn
+    // through a theme that really emits escapes: every line strips back to the
+    // plain line it was a moment ago, at the widest row and at the widths where
+    // segments have been dropped and the gap between the groups re-padded.
+    const strip = (line) => line.replace(/\u001b\[[0-9;]*m/g, "");
+    const plain = new Map([120, 60, 40, 22].map((width) => [width, footer.render(width)]));
+    coloured = true;
+    for (const [width, want] of plain) {
+      const lines = footer.render(width);
+      if (lines.length !== want.length) bad(`colour changed the row count at ${width}: ${JSON.stringify(lines)}`);
+      lines.forEach((line, index) => {
+        if (line.length === strip(line).length) bad(`nothing was coloured at ${width}: ${line}`);
+        if (strip(line) !== want[index]) bad(`colour changed the ${width} column line: ${JSON.stringify(strip(line))} vs ${JSON.stringify(want[index])}`);
+        if (strip(line).length > width) bad(`colour overflowed ${width} columns by ${strip(line).length - width}: ${strip(line)}`);
+      });
+    }
+    coloured = false;
+
+    const bare = stub((await import("'"$bare"'/extensions/lean-footer/index.ts")).default);
+    const bareCall = { toolName: "subagent", input: { agent: "fixer" } };
+    await bare.events.get("tool_call")(bareCall, ctx);
+    if ("model" in bareCall.input) bad("missing presets.json invented a route");
+    await bare.commands.preset.handler("qwen", ctx);
+    if (bare.api.changes.length) bad("/preset switched models without presets.json");
+  '
+  [ "$status" -eq 0 ] || fail "pi lean-footer behavior checks failed: $output"
+}
+
+# The footer measures cells with pi's own visibleWidth, which pi hands to every
+# extension as a virtual module plain node cannot resolve, so a scratch tree needs
+# a stub node_modules beside it. Used by the footer tests that build their own.
+footer_stub_tui() {
+  local stub="$BATS_TEST_TMPDIR/node_modules/@earendil-works/pi-tui"
+  mkdir -p "$stub"
+  printf '%s\n' '{"name":"@earendil-works/pi-tui","version":"0.0.0","type":"module","main":"index.js"}' >"$stub/package.json"
+  cat >"$stub/index.js" <<'EOF'
+// Test stub for pi's virtual @earendil-works/pi-tui module: cell widths, nothing else.
+const ansi = /\u001b\[[0-9;]*m/g;
+const wide = /[\u1100-\u115f\u2e80-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe6f\uff00-\uff60\uffe0-\uffe6]/;
+export function visibleWidth(text) {
+  let cells = 0;
+  for (const char of String(text).replace(ansi, "")) cells += wide.test(char) ? 2 : 1;
+  return cells;
+}
+export function stripTerminalSequences(text) {
+  return String(text).replace(ansi, "");
+}
+EOF
+}
+
+@test "pi lean-footer keeps reporting a child throughput after fs.watch fails on it" {
+  require_cmd node
+  local src="$REPO_ROOT/home/private_dot_config/exact_pi/exact_agent/extensions/lean-footer/index.ts"
+  local agent="$BATS_TEST_TMPDIR/agent" repo="$BATS_TEST_TMPDIR/repo"
+  local run_dir="$BATS_TEST_TMPDIR/tmp/pi-subagents-uid-0/async-subagent-runs/r-poll"
+  assert_file_exists "$src"
+  footer_stub_tui
+  mkdir -p "$agent/extensions/lean-footer" "$repo" "$run_dir"
+  cp "$src" "$agent/extensions/lean-footer/index.ts"
+
+  run node --input-type=module -e '
+    process.env.AGENT_SANDBOX = "1";
+    // The footer resolves pi-subagents async roots through TMPDIR.
+    process.env.TMPDIR = "'"$BATS_TEST_TMPDIR"'/tmp";
+    const { chmodSync, renameSync, watch, writeFileSync } = await import("node:fs");
+    const { default: leanFooter } = await import("'"$agent"'/extensions/lean-footer/index.ts");
+    const bad = (why) => { console.error(why); process.exit(1); };
+    const session = "'"$repo"'/sess-1.jsonl";
+    const dir = "'"$run_dir"'";
+    // A run dir with no read permission is how a watch fails for real: EMFILE,
+    // EACCES and FSEvents inside a sandbox all end in the same failure, while a
+    // file whose name is known inside the dir stays readable.
+    const write = (state, output, total) => {
+      chmodSync(dir, 0o700);
+      writeFileSync(
+        `${dir}/.status.tmp`,
+        JSON.stringify({ runId: "r-poll", state, sessionId: session, steps: [{ status: state, tokens: { input: total - output, output, total } }] }),
+      );
+      renameSync(`${dir}/.status.tmp`, `${dir}/status.json`);
+      chmodSync(dir, 0o111);
+    };
+    write("running", 40_000, 100_000);
+    let refused = false;
+    try {
+      watch(dir, { persistent: false }, () => {}).close();
+    } catch {
+      refused = true;
+    }
+    if (!refused) {
+      chmodSync(dir, 0o700);
+      console.log("SKIP fs.watch is not refused on this host, so the fallback path cannot be forced here");
+      process.exit(0);
+    }
+    const events = new Map();
+    const bus = new Map();
+    let factory = null;
+    const ctx = {
+      hasUI: true,
+      model: { provider: "provA", id: "m" },
+      thinkingLevel: "off",
+      sessionManager: {
+        getEntries: () => [],
+        getCwd: () => "'"$repo"'",
+        getSessionFile: () => session,
+        getSessionId: () => "s-1",
+      },
+      getContextUsage: () => null,
+      ui: { notify: () => {}, setFooter: (fn) => { factory = fn; } },
+    };
+    leanFooter({
+      on: (name, fn) => events.set(name, fn),
+      events: { on: (name, fn) => bus.set(name, fn) },
+      registerCommand: () => {},
+      setModel: async () => true,
+      setThinkingLevel: () => {},
+      appendEntry: () => {},
+      getThinkingLevel: () => "off",
+    });
+    await events.get("session_start")({}, ctx);
+    if (typeof factory !== "function") bad("session_start installed no footer");
+    const footer = factory(
+      { requestRender: () => {} },
+      { fg: (role, text) => text },
+      { getGitBranch: () => null, getExtensionStatuses: () => new Map(), onBranchChange: () => () => {} },
+    );
+    const row = () => footer.render(120)[0];
+    const until = async (ready) => {
+      for (let waited = 0; waited < 6000; waited += 100) {
+        if (ready()) return true;
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+      return false;
+    };
+    // A rate whatever its unit is spelled as, so a label rename cannot hide the
+    // number this test is about.
+    const rate = (line) => Number(/(?: · )(\d+)(?: t?o?k?\/s|\/s)(?: |$)/.exec(line)?.[1] ?? 0);
+    bus.get("subagent:async-started")({ id: "r-poll", sessionId: session });
+    if (!(await until(() => row().includes("100k")))) bad(`the watcher failure lost the child spend: ${row()}`);
+    // A real span between the samples, which is what the watcher would have fed.
+    await new Promise((resolve) => setTimeout(resolve, 1100));
+    write("running", 45_000, 108_000);
+    if (!(await until(() => rate(row()) > 0))) bad(`the fs.watch error stopped the throughput: ${row()}`);
+    if (!(rate(row()) > 1000 && rate(row()) < 6000)) bad(`the sampled rate is not the 5k delta: ${row()}`);
+    // The same file then says the run is finished. It leaves the count and takes
+    // its poller with it, with no lifecycle event involved.
+    write("complete", 45_000, 108_000);
+    if (!(await until(() => row().includes("sub 0/3")))) bad(`finished run still counted: ${row()}`);
+    // A poller that outlived the run, or the footer it belongs to, picks this up
+    // and revives the figure.
+    write("running", 90_000, 200_000);
+    footer.dispose();
+    await new Promise((resolve) => setTimeout(resolve, 2500));
+    if (row().includes("200k")) bad(`the poller outlived the run and the footer: ${row()}`);
+    chmodSync(dir, 0o700);
+  '
+  chmod 700 "$run_dir" 2>/dev/null || true
+  [ "$status" -eq 0 ] || fail "lean-footer watcher fallback checks failed: $output"
+  [[ "$output" != *"SKIP fs.watch"* ]] || skip "${output#*SKIP }"
+}
+
+@test "pi lean-footer adopts only live runs of its own session and marks an unresolved preset" {
+  require_cmd node
+  local src="$REPO_ROOT/home/private_dot_config/exact_pi/exact_agent/extensions/lean-footer/index.ts"
+  local agent="$BATS_TEST_TMPDIR/agent" repo="$BATS_TEST_TMPDIR/repo"
+  assert_file_exists "$src"
+  footer_stub_tui
+  mkdir -p "$agent/extensions/lean-footer" "$agent/extensions/subagent" "$repo"
+  cp "$src" "$agent/extensions/lean-footer/index.ts"
+  printf '%s\n' '{"maxActiveAsyncRunsPerSession":5}' >"$agent/extensions/subagent/config.json"
+  # Two presets, one orchestrator route: nothing in the route says which was chosen.
+  cat >"$agent/presets.json" <<'EOF'
+{
+  "balanced": { "orchestrator": "provA/big-model:high", "fixer": "provA/medium-model:medium" },
+  "deepseek": { "orchestrator": "provA/big-model:high", "fixer": "provC/medium-model:medium" }
+}
+EOF
+
+  run node --input-type=module -e '
+    process.env.AGENT_SANDBOX = "1";
+    process.env.TMPDIR = "'"$BATS_TEST_TMPDIR"'/tmp";
+    const { mkdirSync, writeFileSync } = await import("node:fs");
+    const { default: leanFooter } = await import("'"$agent"'/extensions/lean-footer/index.ts");
+    const bad = (why) => { console.error(why); process.exit(1); };
+    const session = "'"$repo"'/sess-1.jsonl";
+    const runs = `${process.env.TMPDIR}/pi-subagents-uid-0/async-subagent-runs`;
+    const write = (id, state, sessionId) => {
+      mkdirSync(`${runs}/${id}`, { recursive: true });
+      writeFileSync(`${runs}/${id}/status.json`, JSON.stringify({ runId: id, state, ...(sessionId ? { sessionId } : {}), steps: [] }));
+    };
+    write("r-queued", "queued", session);
+    write("r-paused", "paused", session);
+    write("r-done", "complete", session);
+    write("r-anon", "running", null);
+    write("r-other", "running", "other-session");
+    // Not our shape at all: `steps` is a number. This file is read from inside the
+    // watcher callback, where a thrown TypeError would take the session down.
+    mkdirSync(`${runs}/r-bad`, { recursive: true });
+    writeFileSync(`${runs}/r-bad/status.json`, JSON.stringify({ runId: "r-bad", state: "running", sessionId: session, steps: 5 }));
+    const make = async (history) => {
+      const events = new Map();
+      let factory = null;
+      const ctx = {
+        hasUI: true,
+        model: { provider: "provA", id: "big-model" },
+        thinkingLevel: "high",
+        sessionManager: {
+          getEntries: () => history,
+          getCwd: () => "'"$repo"'",
+          getSessionFile: () => session,
+          getSessionId: () => "s-1",
+        },
+        getContextUsage: () => null,
+        ui: { notify: () => {}, setFooter: (fn) => { factory = fn; } },
+      };
+      leanFooter({
+        on: (name, fn) => events.set(name, fn),
+        events: { on: () => {} },
+        registerCommand: () => {},
+        setModel: async () => true,
+        setThinkingLevel: () => {},
+        appendEntry: () => {},
+        getThinkingLevel: () => "high",
+      });
+      await events.get("session_start")({}, ctx);
+      if (typeof factory !== "function") bad("session_start installed no footer");
+      const footer = factory(
+        { requestRender: () => {} },
+        { fg: (role, text) => text },
+        { getGitBranch: () => null, getExtensionStatuses: () => new Map(), onBranchChange: () => () => {} },
+      );
+      return () => footer.render(120)[0];
+    };
+    // A /reload replays no lifecycle events, so the run tree is the only source:
+    // queued, paused and the unreadable one are live work this session owns; a
+    // finished run, an untagged run and a run belonging to another session are not.
+    // The unreadable one is counted and shows no tokens, which is all a file that
+    // is not our shape may do.
+    const row = await make([]);
+    if (!row().includes("⏵ sub 3/5")) bad(`resume did not adopt the live runs of this session: ${row()}`);
+    const until = async (needle) => {
+      for (let waited = 0; waited < 6000; waited += 100) {
+        if (row().includes(needle)) return true;
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+      return false;
+    };
+    // The watcher an adopted run got is live, and a terminal status retires it
+    // without any lifecycle event: only the paused run is left.
+    write("r-queued", "complete", session);
+    if (!(await until("⏵ sub 2/5"))) bad(`the terminal status did not retire the adopted run: ${row()}`);
+    // Two presets share the route, so the shown name is a guess and says so.
+    if (!row().includes("balanced? ·")) bad(`an unresolved preset match was drawn as a choice: ${row()}`);
+    // /preset is the only thing that can tell the two apart, and it survives resume.
+    const chosen = await make([{ type: "custom", customType: "lean-preset", data: { name: "deepseek" } }]);
+    if (!chosen().includes("deepseek ·")) bad(`the persisted preset was not restored: ${chosen()}`);
+  '
+  [ "$status" -eq 0 ] || fail "lean-footer adoption and preset-ambiguity checks failed: $output"
+}
+
+@test "nono pi profile leaves the applied pi config writable (write protection is unmet)" {
+  # No ai-toolchain gate, unlike the probes above: what this reads is the applied
+  # nono profile and the applied config, and both are guarded below.
+  [ "$(chezmoi --source "$REPO_ROOT" data | jq -r '.host.type // ""')" != "ephemeral" ] || skip "ephemeral container host"
+  require_cmd nono ai
+  [ -z "${AGENT_SANDBOX:-}" ] || skip "nested sandbox: live nono probe is host-authoritative"
+  [ -e "$HOME/.config/pi/agent/presets.json" ] || skip "pi config not applied"
+
+  # No --lexical-profile-path, unlike the session-dir probe above: presets.json
+  # exists, and the resolved path is what the kernel enforces, which is what
+  # decides whether pi can write its own config. The pack grants read+write on
+  # ~/.config/pi, so pi writes presets.json freely: the config is NOT protected.
+  # nono rejects an empty XDG_RUNTIME_DIR, and a failing call leaves status empty —
+  # which would read as "protection is enforced" and turn this tripwire into a
+  # false alarm. Give it a clean runtime dir and require a real answer.
+  local status runtime_dir="$BATS_TEST_TMPDIR/runtime-write-protection"
+  mkdir -p "$runtime_dir"
+  status="$(XDG_RUNTIME_DIR="$runtime_dir" nono why --profile pi --path "$HOME/.config/pi/agent/presets.json" --op write --json 2>/dev/null | jq -r .status)"
+  [ -n "$status" ] && [ "$status" != "null" ] || fail "nono why returned no status: cannot tell whether presets.json is protected"
+  # If this starts failing, protection became real: update docs/agents/ai-stack.md.
+  [ "$status" = "allowed" ] \
+    || fail "pi can no longer write presets.json (nono says $status): config write protection is now enforced, update docs/agents/ai-stack.md"
+}
+
+@test "stored data naming the removed harnesses renders a clean two-harness config" {
+  require_cmd yq
+  local out="$BATS_TEST_TMPDIR/chezmoi.yaml" probe="$BATS_TEST_TMPDIR/probe.md"
+  # Same guard as the render cases beside this one: chezmoi needs its own config,
+  # which a sandbox may not read, and that failure says nothing about the template.
+  if ! render_with_data "$REPO_ROOT/home/private_dot_config/exact_pi/exact_agent/exact_agents/worker.md.tmpl" "$probe" '{"host":{"profile":"personal"}}' </dev/null 2>/dev/null; then
+    skip "chezmoi cannot render templates here (config unreadable)"
+  fi
+
+  # A host that once enabled the removed harnesses still stores them, in the
+  # "icon name" form the old prompt wrote. The render must finish and enable
+  # nothing for names it no longer knows.
+  # --init required: this is a config template using init-only functions.
+  if ! chezmoi --source "$REPO_ROOT" execute-template --init \
+    --override-data '{"toolchains":{"omp":true,"opencode":true},"agentsSelected":["⚡ omp","🔗 opencode"]}' \
+    -f "$REPO_ROOT/home/.chezmoi.yaml.tmpl" </dev/null >"$out"; then
+    fail "config template failed on stored data naming the removed agents"
+  fi
+
+  local rendered dump
+  rendered="$(sed -n '/^cacheDir:/,$p' "$out")"
+  dump="$(printf '%s\n' "$rendered" | sed -n '/^  toolchains:/,/^  agentsSelected:$/p')"
+
+  # Not exercised here: the stale-answer filter lives in the prompt branch,
+  # behind `stdinIsATTY`, and this case renders with </dev/null. What is asserted
+  # below is the non-interactive render only.
+  #
+  # The rendered toolchains map is built from the template's own list, so it must
+  # be exactly the surviving set: a removed harness name added back to that list
+  # fails here rather than riding through the render unnoticed.
+  printf '%s\n' "$rendered" | yq -e '
+    .data.toolchains
+    | (keys | sort | join(",")) ==
+        "ai,claude,cloud,docker,extra,golang,iac,java,kubernetes,node,pi,python,rust"
+  ' >/dev/null || fail "rendered toolchains are not the surviving set: $dump"
+
+  # No stored agent entry names a removed harness, in the plain name or in the
+  # "icon name" form the old prompt wrote: the icon prefix is stripped before the
+  # comparison, so either form written back fails this check.
+  printf '%s\n' "$rendered" | yq -e '
+    .data
+    | [ (.agentsSelected // [])[] | sub("^\S+\s+"; "")
+        | select(. == "omp" or . == "opencode") ]
+    | length == 0
+  ' >/dev/null \
+    || fail "removed agents are still enabled in the rendered config: $dump"
+}
+
+@test "rendered pi role extensions exist in the installed pi npm tree (structural host)" {
+  # Absolute entries are the whole isolation story, so they must resolve here;
+  # the render-only half of this invariant lives in tests/render.bats, and the
+  # nono write-protection tripwire is "nono pi profile leaves the applied pi
+  # config writable" in this file.
+  local root="$HOME/.config/pi/agent/npm/node_modules"
+  [ -d "$root" ] || skip "pi npm tree not installed at $root"
+  local out="$BATS_TEST_TMPDIR/pi-extensions" prof role file manifest
+  mkdir -p "$out"
+  # The render needs chezmoi's own config, which a sandbox may not read. Skip there
+  # rather than fail: the render-only half of this invariant runs in render.bats,
+  # and this case exists to resolve the paths against the installed tree.
+  if ! render_with_data "$REPO_ROOT/home/private_dot_config/exact_pi/exact_agent/exact_agents/worker.md.tmpl" "$out/probe.md" '{"host":{"profile":"personal"}}' 2>/dev/null; then
+    skip "chezmoi cannot render templates here (config unreadable)"
+  fi
+  manifest="$out/manifest.tsv"
+  : >"$manifest"
+  local profiles workers
+  profiles="$(python3 - "$REPO_ROOT/home/.chezmoidata/ai/models.toml" <<'PY'
+import sys, tomllib
+print(" ".join(tomllib.load(open(sys.argv[1], "rb"))["ai"]["profiles"]))
+PY
+)"
+  workers="$(python3 - "$REPO_ROOT/home/.chezmoidata/ai/roles.toml" <<'PY'
+import sys, tomllib
+ai = tomllib.load(open(sys.argv[1], "rb"))["ai"]
+print(" ".join(sorted(r for r, rd in ai["roles"].items() if rd["tools"] != "manage")))
+PY
+)"
+  for prof in $profiles; do
+    for role in $workers; do
+      file="$out/pi-$prof-$role.md"
+      render_with_data "$REPO_ROOT/home/private_dot_config/exact_pi/exact_agent/exact_agents/${role}.md.tmpl" "$file" "{\"host\":{\"profile\":\"$prof\"}}"
+      printf '%s\t%s\t%s\n' "$prof" "$role" "$file" >>"$manifest"
+    done
+  done
+  python3 - "$manifest" "$root" <<'PY'
+import os, pathlib, sys
+
+missing = []
+for row in pathlib.Path(sys.argv[1]).read_text().splitlines():
+    prof, role, path = row.split("\t")
+    text = pathlib.Path(path).read_text().split("---")[1]
+    entry = [l for l in text.splitlines() if l.startswith("extensions:")]
+    if len(entry) != 1:
+        sys.exit(f"{prof}/{role}: expected one extensions: line, got {entry}")
+    value = entry[0].split(":", 1)[1].strip()
+    if value in ("", "[]"):
+        continue
+    for ext in (e.strip() for e in value.split(",")):
+        if not ext.startswith("/"):
+            missing.append(f"{prof}/{role}: {ext} is not absolute")
+        elif not os.path.exists(ext):
+            missing.append(f"{prof}/{role}: {ext} is not installed under {sys.argv[2]}")
+if missing:
+    sys.exit("\n".join(missing))
+PY
 }

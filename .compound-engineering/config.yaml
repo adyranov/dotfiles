@@ -1,3 +1,13 @@
 docs_root: .compound-engineering/artifacts # repo-relative dir (default: docs)
 plan_skip_scoping_confirm: true # true | false (default: false)
+# Off: the reviewing peer would send the diff to a second provider.
 cross_model_review_mode: "off" # auto | off (default: auto); quoted: YAML 1.1 coerces bare off to false
+# Bounded babysit still runs via lfg; unattended PR watching does not.
+auto_babysit: false # true | false (default: true)
+# Pinning the harness entry applies to every review subagent the skill spawns.
+# Harness keys read here: codex, claude, grok, cursor, opencode, antigravity. pi is
+# not one of them, so its reviewers take the session model.
+review_subagents:
+  claude:
+    model: sonnet
+    effort: medium

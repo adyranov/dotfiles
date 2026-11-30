@@ -45,7 +45,7 @@ load 'helper'
   zsh_data="$(chezmoi --source "$REPO_ROOT" data)"
   ai_enabled="$(printf '%s' "$zsh_data" | jq -r '.toolchains.ai // false')"
   kubernetes_enabled="$(printf '%s' "$zsh_data" | jq -r '.toolchains.kubernetes // false')"
-  any_agent="$(printf '%s' "$zsh_data" | jq -r '[.toolchains.pi, .toolchains.opencode, .toolchains.omp, .toolchains.claude] | any')"
+  any_agent="$(printf '%s' "$zsh_data" | jq -r '[.toolchains.pi, .toolchains.claude] | any')"
   if [ "$any_agent" = "true" ]; then
     assert_file_exists "$HOME/.config/zsh/completions/_agent"
     zsh -fn "$HOME/.config/zsh/completions/_agent"
@@ -195,9 +195,6 @@ load 'helper'
     assert_file_exists "$HOME/.config/zsh/completions/_${tool}"
     zsh -fn "$HOME/.config/zsh/completions/_${tool}"
   done
-  # omp: oh-my-pi's completion generator is broken upstream (bun stack trace),
-  # so completion is intentionally absent rather than shimmed.
-  [ ! -e "$HOME/.config/zsh/completions/_omp" ] || fail "unexpected omp completion wrapper"
   if [ -r "$HOME/.config/zsh/.zshrc" ]; then
     local comp_out tg_comp tofu_comp
     comp_out="$(zsh -ic 'printf "%s\t%s" "${_comps[terragrunt]:-}" "${_comps[tofu]:-}"' 2>/dev/null || true)"

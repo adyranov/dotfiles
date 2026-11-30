@@ -1,0 +1,41 @@
+#!/usr/bin/env sh
+# Print one-time hints for legacy dotdirs whose XDG target is absent; never moves
+# anything. The state lines gate the run, so it fires only when a watched path
+# appears, vanishes, or becomes a symlink. lstat, never stat: stat follows a migrated
+# symlink and reports a legacy dir forever. The XDG side renders default paths, so
+# hint_if_legacy stays authoritative at runtime.
+{{- $home := .chezmoi.homeDir }}
+{{- $watch := dict
+  ".cargo" ".local/share/cargo"
+  ".docker" ".config/docker"
+  ".gnupg" ".local/share/gnupg"
+  ".lima" ".local/share/lima"
+  ".m2" ".local/share/maven"
+  ".rustup" ".local/share/rustup"
+}}
+{{- range $legacy, $target := $watch }}
+{{ $legacy_state := lstat (printf "%s/%s" $home $legacy) -}}
+{{ $target_state := lstat (printf "%s/%s" $home $target) -}}
+# state {{ $legacy }}={{ with $legacy_state }}{{ if eq .type "symlink" }}link{{ else if .isDir }}dir{{ else }}other{{ end }}{{ else }}absent{{ end }} {{ base $target }}={{ with $target_state }}{{ if eq .type "symlink" }}link{{ else if .isDir }}dir{{ else }}other{{ end }}{{ else }}absent{{ end }}
+{{- end }}
+set -eu
+
+data_home="${XDG_DATA_HOME:-$HOME/.local/share}"
+config_home="${XDG_CONFIG_HOME:-$HOME/.config}"
+
+hint_if_legacy() {
+  src="$1"
+  dst="$2"
+  if [ -d "$src" ] && [ ! -L "$src" ] && [ ! -e "$dst" ]; then
+    printf 'ℹ️  XDG migration hint: mv %s %s\n' "$src" "$dst"
+  fi
+}
+{{- range $legacy, $target := $watch }}
+{{- if hasPrefix ".local/share/" $target }}
+hint_if_legacy "$HOME/{{ $legacy }}" "$data_home/{{ trimPrefix ".local/share/" $target }}"
+{{- else if hasPrefix ".config/" $target }}
+hint_if_legacy "$HOME/{{ $legacy }}" "$config_home/{{ trimPrefix ".config/" $target }}"
+{{- else }}
+{{- fail (printf "xdg hints: unsupported XDG target %s for %s" $target $legacy) }}
+{{- end }}
+{{- end }}

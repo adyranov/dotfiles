@@ -1,4 +1,4 @@
-// Shared DCG guard core imported by all agent hooks (claude, opencode, pi, omp).
+// Shared DCG guard core imported by the agent hooks (claude, pi).
 // Approvals run in the operator's terminal, never in the agent:
 //   built-in packs: `dcg allow <rule-id> --reason "<why>"`
 //   custom packs:   `dcg allowlist add-command '<command>'`
@@ -102,12 +102,9 @@ const WRITE_AXIS_FLOORS = [
       /(^|\/)\.config\/(?:dcg|nono|agents)(\/|$)/i,
       /(^|\/)\.mcp\.json$/i,
       /(^|\/)\.claude\.json$/i,
-      /(^|\/)opencode\.jsonc?$/i,
-      /(^|\/)\.(?:opencode|pi|omp)(\/|$)/i,
+      /(^|\/)\.pi(\/|$)/i,
       /(^|\/)(?:\.config\/claude|\.claude)\/(?:(?:hooks|agents)(\/|$)|settings(?:\.local)?\.json$)/i,
-      /(^|\/)\.config\/opencode\/(?:(?:plugins|oh-my-opencode-slim)(\/|$)|opencode\.jsonc?$|oh-my-opencode-slim\.json$|cli\.json$)/i,
-      /(^|\/)\.local\/share\/opencode\/auth\.json$/i,
-      /(^|\/)(?:\.config\/(?:pi|omp)|\.(?:pi|omp))\/agent\/(?:(?:extensions|agents)(\/|$)|settings\.json$|config\.yml$|mcp\.json$|SYSTEM\.md$|APPEND_SYSTEM\.md$|models\.json$|models\.yml$|auth\.json$)/i,
+      /(^|\/)(?:\.config\/pi|\.pi)\/agent\/(?:(?:extensions|agents)(\/|$)|settings\.json$|config\.yml$|mcp\.json$|SYSTEM\.md$|APPEND_SYSTEM\.md$|models\.json$|models\.yml$|auth\.json$)/i,
     ],
   },
 ];
@@ -206,42 +203,4 @@ export function fileWritesBlockReason(paths, cwd, label = "file-write") {
     if (reason) return reason;
   }
   return null;
-}
-
-// Extract target file paths from OpenCode/Codex `apply_patch` (`*** Add/Update/Delete File:`,
-// `*** Move to:`) or unified diff (`+++`/`---`) payloads.
-export function extractPatchPaths(patchText) {
-  if (typeof patchText !== "string" || patchText.length === 0) return [];
-  const paths = [];
-  for (const line of patchText.split(/\r?\n/)) {
-    let m = line.match(/^\*\*\*\s+(?:(?:Add|Update|Delete)\s+File|Move\s+to):\s*(.+?)(?:\s+\*\*\*)?$/);
-    if (m && m[1]) {
-      paths.push(m[1].trim());
-      continue;
-    }
-    m = line.match(/^(?:\+\+\+|---)\s+([^\t\r\n]+)/);
-    if (m && m[1]) {
-      let raw = m[1].trim();
-      if (raw.startsWith('"')) {
-        const end = raw.indexOf('"', 1);
-        raw = end > 1 ? raw.slice(1, end) : raw.slice(1);
-      } else {
-        raw = raw.replace(/\s+\d{4}-\d{2}-\d{2}\b.*$/, "");
-      }
-      const cleaned = raw.trim().replace(/^[ab]\//, "");
-      if (cleaned && cleaned !== "/dev/null") paths.push(cleaned);
-    }
-  }
-  return paths;
-}
-
-// Extract target file paths from OMP hashline `edit` (`[path#TAG]`) or patch payloads.
-export function extractOmpEditPaths(text) {
-  if (typeof text !== "string" || text.length === 0) return [];
-  const paths = extractPatchPaths(text);
-  for (const line of text.split(/\r?\n/)) {
-    const m = line.match(/^\[([^\]#]+)#[^\]]+\]/);
-    if (m && m[1]) paths.push(m[1].trim());
-  }
-  return paths;
 }

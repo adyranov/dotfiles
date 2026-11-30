@@ -1,0 +1,12 @@
+# Supply-chain policy shared by every toolchain installer.
+#
+# Packages track upstream latest on purpose (see docs/agents/chezmoi.md), so the
+# protection against a malicious or broken release is a cooldown instead of pinning:
+# nothing published inside this window may be installed. One value feeds mise's
+# minimum_release_age, npm's min-release-age, and pi's npmCommand, so the policy
+# cannot drift between installers.
+[supply_chain]
+# Window, not a safety floor: installers take the newest release older than this,
+# so the value decides which version lands, and a broken asset can be selected at
+# any length.
+release_cooldown_days = 7

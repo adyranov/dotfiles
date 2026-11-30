@@ -1,6 +1,8 @@
 {{- /*
 Prune list for unconditionally retired targets (patterns are TARGET names).
 Never removes logins, sessions, or runtime state.
+Sole exception: a retired harness's whole tree is removed, including its stored
+credentials, because a stale credential must not survive on hosts that used them.
 */ -}}
 {{- /* Legacy executed caches moved out of ~/.cache (R8). */}}
 .cache/gitstatus
@@ -52,10 +54,40 @@ Library/LaunchAgents/com.user.openurl-bridge.plist
 Library/Application Support/greywall
 Library/Application Support/greyproxy
 .local/bin/openurl-bridge.sh
-{{- /* Retired OpenCode codex-headers plugin symlink & library dir. */}}
+{{- /* Retired plugin symlink & library dir. */}}
 .config/opencode/plugins/codex-headers.ts
 .config/agents/libraries/extensions/opencode-codex-headers
 .config/agents/libraries/extensions/opencode-codex-headers/**
+{{- /* Slim prompt files for names no longer on the roster. That dir is not
+       exact_, so nothing prunes them: librarian was the researcher's alias (Slim
+       merges it into explorer), designer is a disabled built-in. */}}
+.config/opencode/oh-my-opencode-slim/designer_append.md
+.config/opencode/oh-my-opencode-slim/fixer_append.md
+.config/opencode/oh-my-opencode-slim/oracle_append.md
+.config/opencode/oh-my-opencode-slim/verifier_append.md
+.config/opencode/oh-my-opencode-slim/librarian_append.md
+{{- /* Retired harness trees: whole trees, including their state
+       dirs, pruned on the next apply. */}}
+.omp
+.omp/**
+.config/omp
+.config/omp/**
+.cache/omp
+.cache/omp/**
+.local/share/omp
+.local/share/omp/**
+.local/state/omp
+.local/state/omp/**
+.config/opencode
+.config/opencode/**
+.cache/opencode
+.cache/opencode/**
+.local/share/opencode
+.local/share/opencode/**
+.local/state/opencode
+.local/state/opencode/**
+.config/agents/libraries/extensions/opencode-engram
+.config/agents/libraries/extensions/opencode-engram/**
 {{- /* Retired Claude delegation/duer/workflow files and old writable-dir hooks/settings. */}}
 .local/bin/claude-delegate
 .config/claude/delegation.json
@@ -72,6 +104,15 @@ Library/Application Support/greyproxy
 .config/pi/agent/extensions/dcg-guard.ts
 .config/pi/agent/extensions/dcg-robot.ts
 .config/omp/agent/extensions/dcg-guard.ts
+{{- /* Retired pi packages (Lean Pi Core): their configs and the extension dir
+       the powerline footer wrote into the agent directory. */}}
+.config/pi/agent/SYSTEM.md
+.config/pi/agent/advisor.json
+.config/pi/agent/btw.json
+.config/pi/agent/hashline-readmap
+.config/pi/agent/hashline-readmap/**
+.config/pi/agent/extensions/powerline-footer
+.config/pi/agent/extensions/powerline-footer/**
 {{- /* Cached mise eval snapshots embed a PATH snapshot; mise is evaluated uncached again. */}}
 .local/share/shell/init/mise.bash
 .local/share/shell/init/mise.zsh

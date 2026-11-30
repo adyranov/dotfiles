@@ -2,10 +2,8 @@
 
 ## General
 
-- **CRITICAL**: Follow these repository instructions and verify relevant behavior in source before editing.
 - **CRITICAL**: Update `README.md` only for user-facing behavior, setup, or documented command changes; keep it concise with clear overview and essential commands/paths, not internal details, tuning rationale, or exhaustive examples.
-- **CRITICAL**: Never modify `AGENTS.md`, `docs/agents/**`, or `home/private_dot_config/exact_agents/AGENTS.md` without first asking the user and getting explicit approval.
-- Do not edit `CLAUDE.md`, `GEMINI.md`, or `.github/copilot-instructions.md` (symlinks to this file). Propose changes to `AGENTS.md` instead (and ask before applying them).
+- `AGENTS.md` is the only instruction file; do not add `CLAUDE.md`, `GEMINI.md`, or `.github/copilot-instructions.md` aliases. Harnesses read `AGENTS.md` natively (Claude Code >= 2.1.277, Copilot, Cursor, pi, Antigravity), and Copilot loads alias files alongside it, duplicating every instruction.
 - All paths here are relative to the repository root. Do NOT prefix commands with `cd` or directory changes.
 - See `ARCHITECTURE.md` for the repository directory map and apply pipeline.
 - Compound Engineering artifacts live under `.compound-engineering/artifacts/` (local, gitignored); consult `solutions/` there for past repo learnings before starting non-trivial work.
@@ -40,10 +38,9 @@ Use **mise tasks** (`mise run ...`).
 ## Coding Style
 
 - Use `.editorconfig` for formatting. Respect `.gitattributes` line endings. `prek` enforces `toml-sort`, `check-toml`, `yamlfmt`, `yamllint`, `markdownlint-cli2`, `editorconfig-checker`, `typos`.
-- **Comments**: Keep comments concise; explain non-obvious constraints or why, not what the code already says. Preserve required directives and API documentation.
 - **Shell**: POSIX `#!/usr/bin/env sh` with `set -eu`; if Bash is needed, `#!/usr/bin/env bash` with `set -euo pipefail`. Constants in `UPPER_SNAKE_CASE`, locals in `lower_snake_case`, functions in `lowerCamelCase`. Prefer standard utilities (`awk`, `sed`, `grep`, `curl`).
 - **CI**: GitHub Actions live under `.github/workflows/`. Update the `dorny/paths-filter` configuration in `.github/workflows/ci.yaml` when adding new top-level paths that affect apply.
-- **Secrets**: Keep out of repo. Use `.chezmoiignore` or `age` encryption (`.secrets.age`).
+- **Secrets**: store with `age` encryption (`.secrets.age`) or exclude with `.chezmoiignore`.
 
 ## Commits
 

@@ -69,8 +69,6 @@ jobs:
               java: true
               kubernetes: true
               node: true
-              omp: true
-              opencode: true
               pi: true
               python: true
               rust: true
