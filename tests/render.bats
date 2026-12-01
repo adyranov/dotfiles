@@ -49,14 +49,82 @@ for role_name, rd in roles["roles"].items():
                 if forbidden in tools:
                     sys.exit(f"worker {role_name} tool_set grants {forbidden} on {agent}")
 
-# A worker role without a key here renders no extensions at all, and nothing about
-# that failure is visible in the output, so a new role must fail this instead.
-pi = tomllib.loads((root / "agents/pi.toml").read_text())["ai"]["agents"]["pi"]
-missing = sorted(set(roles["roles"]) - {"orchestrator"} - set(pi.get("role_extensions", {})))
-if missing:
-    sys.exit(f"roles with no role_extensions key: {', '.join(missing)}")
+# Every role names its own pi extension list here; a role without one is a role
+# whose Paseo session would load nothing or everything, and nothing about that
+# failure is visible in the output.
+for role_name, rd in roles["roles"].items():
+    if "pi_extensions" not in rd:
+        sys.exit(f"role {role_name} has no pi_extensions key")
+
+# KTD4's three tiers; KTD17/R28: only the orchestrator writes memory.
+SANDBOX_TIERS = {"orchestrator", "worker", "readonly"}
+ENGRAM_WRITE = {"mem_save", "mem_update", "mem_suggest_topic_key"}
+claude_plugins = {p["id"] for p in tomllib.loads((root / "agents/claude.toml").read_text())["ai"]["agents"]["claude"]["plugins"]["enabled"]}
+for role_name, rd in roles["roles"].items():
+    if rd.get("sandbox") not in SANDBOX_TIERS:
+        sys.exit(f"role {role_name} sandbox {rd.get('sandbox')!r} is not one of {sorted(SANDBOX_TIERS)}")
+    engram_tools = set(rd.get("engram_tools") or [])
+    if not engram_tools:
+        sys.exit(f"role {role_name} lists no engram_tools")
+    if role_name == "orchestrator":
+        if not ENGRAM_WRITE <= engram_tools:
+            sys.exit(f"orchestrator lacks engram write tools {sorted(ENGRAM_WRITE - engram_tools)}")
+    elif engram_tools & ENGRAM_WRITE:
+        sys.exit(f"read-only role {role_name} lists engram write tools {sorted(engram_tools & ENGRAM_WRITE)}")
+    # R36/AE13: no role may reach a tool that asks the owner a question, in
+    # either harness's allowlist.
+    for entry in list(rd.get("pi_extensions") or []) + list(rd.get("claude_plugins") or []):
+        if "ask" in entry.lower():
+            sys.exit(f"role {role_name} allowlists the ask-user entry {entry}")
+    unknown = set(rd.get("claude_plugins") or []) - claude_plugins
+    if unknown:
+        sys.exit(f"role {role_name} names plugins ai.agents.claude.plugins does not enable: {sorted(unknown)}")
+# AE13: ponytail is the worker's lint loop, never the reviewer's.
+if any("ponytail" in e for e in roles["roles"]["reviewer"].get("pi_extensions") or []):
+    sys.exit("reviewer pi_extensions still load ponytail")
+
+# The curated pairs: every pair names a role that exists, on a harness its host
+# profile actually has (R12). The draft pairing is the reviewed one, so a pair
+# removed or added here is a scope change, not a typo.
+PAIR_AGENTS = {"personal": {"claude", "pi"}, "work": {"cursor", "pi"}}
+paseo = tomllib.loads((root / "paseo.toml").read_text())["ai"]["paseo"]
+for prof_name, prof in paseo["profiles"].items():
+    if prof_name not in PAIR_AGENTS:
+        sys.exit(f"paseo.toml profiles carry unknown host profile {prof_name}")
+    seen = set()
+    for pair in prof["pairs"]:
+        role_name, agent = pair["role"], pair["agent"]
+        if role_name not in roles["roles"]:
+            sys.exit(f"paseo pair {prof_name}/{agent} names unknown role {role_name}")
+        if agent not in PAIR_AGENTS[prof_name]:
+            sys.exit(f"paseo pair {prof_name}/{agent} is not a harness of that profile")
+        if (role_name, agent) in seen:
+            sys.exit(f"paseo pair {prof_name}/{agent}-{role_name} is duplicated")
+        seen.add((role_name, agent))
+
 
 for prof_name, prof in models["profiles"].items():
+    for role_name, preset_name in prof.get("role_presets", {}).items():
+        if role_name not in roles["roles"]:
+            sys.exit(f"{prof_name}.role_presets names unknown role {role_name}")
+        if preset_name not in prof.get("presets", {}):
+            sys.exit(f"{prof_name}.role_presets.{role_name} names unknown preset {preset_name}")
+    # R13: the reviewer's route is its pinned preset, never the default one. Home
+    # review is a frontier OpenRouter model; at work it must differ from the
+    # workers' model, so a review is not the worker's own model grading itself.
+    pins = prof.get("role_presets", {})
+
+    def route(role_name):
+        preset = prof.get("presets", {})[pins.get(role_name, prof["default_preset"])]
+        return preset["tiers"][roles["roles"][role_name]["tier"]][0]
+
+    if prof_name == "personal" and route("reviewer").split("/", 1)[0] != "openrouter":
+        sys.exit(f"personal reviewer route {route('reviewer')} does not use the openrouter provider")
+    if prof_name == "work":
+        reviewer_model = route("reviewer").split("/", 1)[1].rsplit(":", 1)[0]
+        worker_model = route("worker").split("/", 1)[1].rsplit(":", 1)[0]
+        if reviewer_model == worker_model:
+            sys.exit(f"work reviewer runs the workers' own model {reviewer_model}")
     valid = {f"{p}/{m}" for p, ms in prof.get("providers", {}).items() for m in ms}
     served = {}
     for sp_id, sp in prof.get("serving", {}).items():
@@ -128,18 +196,25 @@ print(json.dumps(sorted(out)))
     jq -e '[.packages[] | select(type == "object") | has("profiles")] | any | not' "$out/pi.json" >/dev/null \
       || fail "$prof pi packages leaked the profiles scoping key"
 
-    # Lean core: manager-mode main session, five main-session packages, role-only
-    # entries that load no extension there. Warming is off only when every
-    # default-preset tier is self-hosted (personal/qwen; work/copilot is remote).
-    # The four display knobs are quiet-by-default, so notices only carry
-    # reasoningDrops where cost notices are emitted at all.
-    local want_warming=off want_notices=null
+    # Lean core: a working main session (the write tool set plus codemode and
+    # tool_search), wired to the skill library by absolute path (KTD3), with the
+    # role-only package entries loading no extension there. Warming is off only
+    # when every default-preset tier is self-hosted (personal/qwen; work/copilot
+    # is remote). The four display knobs are quiet-by-default, so notices only
+    # carry reasoningDrops where cost notices are emitted at all.
+    local want_warming=off want_notices=null want_skills
+    want_skills="$(python3 -c '
+import json, sys, tomllib
+names = tomllib.load(open(sys.argv[1], "rb"))["ai"]["agents"]["pi"]["skills"]
+print(json.dumps([f"{sys.argv[2]}/.local/share/agents/skills/{n}" for n in names]))
+' "$REPO_ROOT/home/.chezmoidata/ai/agents/pi.toml" "$HOME")"
     if [ "$prof" = work ]; then
       want_warming=streaming
       want_notices='{"cacheMisses":true,"compactionCosts":true,"reasoningDrops":true}'
     fi
-    jq -e --arg warm "$want_warming" --argjson notices "$want_notices" --argjson compaction "$want_compaction" --argjson pkgSrcs "$want_pkg_srcs" '
-      .defaultTools == ["read","grep","find","ls","bash","codemode","tool_search"]
+    jq -e --arg warm "$want_warming" --argjson notices "$want_notices" --argjson compaction "$want_compaction" --argjson pkgSrcs "$want_pkg_srcs" --argjson wantSkills "$want_skills" '
+      .defaultTools == ["read","grep","find","ls","bash","edit","write","codemode","tool_search"]
+      and .skills == $wantSkills
       and .extensions == ["-builtin:llama.cpp"]
       and .defaultProjectTrust == "never"
       and .cacheWarming == $warm
@@ -150,7 +225,7 @@ print(json.dumps(sorted(out)))
       and .compaction == $compaction
       and .retry.provider.maxRetries == 3
       and ([.packages[] | if type == "string" then . else .source end] | sort) == $pkgSrcs
-      and ([.packages[] | select(type == "object") | .source] | length) >= 3
+      and ([.packages[] | select(type == "object") | .source] | length) >= 1
       # Object packages come in two kinds: role-only entries carry extensions = []
       # so they load nothing in the main session, and profiles-scoped entries carry
       # no extensions key at all. Both must be in the main session.
@@ -158,7 +233,16 @@ print(json.dumps(sorted(out)))
     ' "$out/pi.json" >/dev/null || fail "pi lean-core invariants failed on $prof"
 
     render_with_data "$REPO_ROOT/home/private_dot_config/claude/modify_settings.json" "$out/claude.json" "$data"
-    jq -e '.agent == "orchestrator" and .disableAllHooks == false and (.hooks.PreToolUse | length > 0) and (.fallbackModel | type == "array") and (has("mcpServers") | not)' "$out/claude.json" >/dev/null
+    # KTD13: no orchestrator agent and no subagent concurrency cap, so a plain
+    # session spawns only the built-in Explore helper.
+    jq -e '(has("agent") | not)
+      and .disableAllHooks == false
+      and (.hooks.PreToolUse | length > 0)
+      and (.fallbackModel | type == "array")
+      and (has("mcpServers") | not)
+      and (.env | has("CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS") | not)
+      and (.permissions.deny | map(select(. == "Agent(general-purpose)" or . == "Agent(fork)" or . == "Agent(Plan)")) | length == 3)' "$out/claude.json" >/dev/null \
+      || fail "claude settings on $prof keep an orchestrator agent, a subagent cap, or an open built-in agent"
 
     render_with_data "$REPO_ROOT/home/private_dot_config/claude/modify_private_dot_claude.json" "$out/claude-dot.json" "$data"
     jq -e '.mcpServers.codegraph.command == "codegraph" and .mcpServers.engram.command == "engram" and (.mcpServers | has("delegate") | not)' "$out/claude-dot.json" >/dev/null
@@ -204,6 +288,30 @@ print(json.dumps(sorted(out)))
     want="$(python3 -c 'import sys,tomllib; p=tomllib.load(open(sys.argv[1],"rb"))["ai"]["profiles"][sys.argv[2]]["presets"]; print(",".join(sorted(k for k,v in p.items() if not v.get("claude_only"))))' "$REPO_ROOT/home/.chezmoidata/ai/models.toml" "$prof")"
     have="$(jq -r 'keys | join(",")' "$out")"
     [ "$want" = "$have" ] || fail "$prof presets.json entries [$have] (want [$want])"
+
+    # A role pinned in the profile's role_presets holds its own preset's route in
+    # every entry, so /preset cannot move it onto the workers' model. Expected
+    # route resolved from the same data, through the same pi provider alias.
+    python3 - "$REPO_ROOT" "$out" "$prof" <<'PYPIN' || fail "$prof: a role pinned in role_presets does not hold its route in every entry"
+import json, sys, tomllib
+
+root, rendered, prof_name = sys.argv[1], sys.argv[2], sys.argv[3]
+models = tomllib.loads(open(root + "/home/.chezmoidata/ai/models.toml", "rb").read().decode())["ai"]
+roles = tomllib.loads(open(root + "/home/.chezmoidata/ai/roles.toml", "rb").read().decode())["ai"]["roles"]
+prof = models["profiles"][prof_name]
+aliases = {name: p.get("pi_alias", name) for name, p in models["providers"].items()}
+table = json.load(open(rendered))
+problems = []
+for role, preset_name in prof.get("role_presets", {}).items():
+    provider, rest = prof["presets"][preset_name]["tiers"][roles[role]["tier"]][0].split("/", 1)
+    model, _, thinking = rest.partition(":")
+    want = f"{aliases[provider]}/{model}:{thinking or 'off'}"
+    seen = {entry[role] for entry in table.values()}
+    if seen != {want}:
+        problems.append(f"{role}: pinned to {preset_name} renders {sorted(seen)}, want {want}")
+if problems:
+    sys.exit("\n".join(problems))
+PYPIN
   done
 
   # extensions/* ignores everything else in pi's agent dir, so the footer is only
@@ -231,7 +339,14 @@ print(json.dumps(sorted(out)))
     .cache/omp
     .local/share/omp
     .local/state/omp
+    # Retired shared skills folder (skills live in ~/.local/share/agents/skills
+    # now), pruned so nothing keeps serving skills out of it.
+    .config/agents/skills
     .config/opencode
+    # Claude's retired per-harness role folder. `--agent` now reads the per-role
+    # folder, so a leftover here would still load and shadow it for any harness
+    # that scans the directory.
+    .config/claude/agents
     .cache/opencode
     .local/share/opencode
     .local/state/opencode
@@ -286,8 +401,14 @@ print(json.dumps(sorted(out)))
   # The roster is whatever the shared data says, never a list repeated here.
   local roles
   roles="$(python3 -c 'import sys,tomllib; print(" ".join(sorted(r for r in tomllib.load(open(sys.argv[1],"rb"))["ai"]["roles"] if r != "orchestrator")))' "$REPO_ROOT/home/.chezmoidata/ai/roles.toml")"
-  for role in $roles; do
-    render_with_data "$REPO_ROOT/home/private_dot_config/exact_pi/exact_agent/exact_agents/${role}.md.tmpl" "$out/pi-${role}.md"
+  # KTD13: the read-only explorer is pi's only spawnable agent, so the files
+  # present are the pi roster. Every other role is a launcher `--role` session.
+  local pi_agents
+  pi_agents="$(cd "$REPO_ROOT/home/private_dot_config/exact_pi/exact_agent/exact_agents" && printf '%s\n' *.md.tmpl)"
+  [ "$pi_agents" = "explorer.md.tmpl" ] || fail "pi renders subagent files it retired: $pi_agents"
+  for tmpl in $pi_agents; do
+    role="${tmpl%.md.tmpl}"
+    render_with_data "$REPO_ROOT/home/private_dot_config/exact_pi/exact_agent/exact_agents/$tmpl" "$out/pi-${role}.md"
     grep -Fq "name: $role" "$out/pi-${role}.md"
     grep -Fq "subagentOnlyExtensions:" "$out/pi-${role}.md" && grep -Fq "/.config/dcg/pi-guard.ts" "$out/pi-${role}.md" || fail "pi role $role missing subagentOnlyExtensions pi-guard.ts"
 
@@ -296,16 +417,18 @@ print(json.dumps(sorted(out)))
     grep -Eq '^extensions:' "$out/pi-${role}.md" || fail "pi role $role missing extensions: line"
     local exts want_exts
     exts="$(sed -n 's/^extensions:[[:space:]]*//p' "$out/pi-${role}.md" | head -n 1)"
-    # Expected list comes from role_extensions itself: a hand-written case per role
-    # would silently hand a new role whatever the fallback branch says. An empty
-    # list must render `[]`, because a bare `extensions:` means ambient loading in
-    # pi-subagents — the opposite of "load nothing".
-    want_exts="$(python3 -c 'import sys,tomllib; d=tomllib.load(open(sys.argv[1],"rb"))["ai"]["agents"]["pi"].get("role_extensions",{}); e=d.get(sys.argv[2],[]); print(",".join(e) if e else "[]")' "$REPO_ROOT/home/.chezmoidata/ai/agents/pi.toml" "$role")"
+    # Expected list comes from the role's own pi_extensions: a hand-written case
+    # per role would silently hand a new role whatever the fallback branch says. An
+    # empty list must render `[]`, because a bare `extensions:` means ambient
+    # loading in pi-subagents — the opposite of "load nothing".
+    want_exts="$(python3 -c 'import sys,tomllib; d=tomllib.load(open(sys.argv[1],"rb"))["ai"]["roles"][sys.argv[2]].get("pi_extensions",[]); print(",".join(d) if d else "[]")' "$REPO_ROOT/home/.chezmoidata/ai/roles.toml" "$role")"
     # Stripping the expected absolute prefix also proves the paths are absolute.
     exts="$(printf '%s' "$exts" | sed "s|$HOME/.config/pi/agent/npm/node_modules/||g; s|, |,|g")"
     [ "$exts" = "$want_exts" ] || fail "pi role $role extensions: [$exts] (want [$want_exts])"
+  done
 
-    render_with_data "$REPO_ROOT/home/private_dot_config/claude/exact_agents/${role}.md.tmpl" "$out/claude-${role}.md" '{"host":{"profile":"personal"}}'
+  for role in $roles; do
+    render_with_data "$REPO_ROOT/home/private_dot_local/share/agents/roles/${role}/.claude/exact_agents/${role}.md.tmpl" "$out/claude-${role}.md" '{"host":{"profile":"personal"}}'
     grep -Fq "name: $role" "$out/claude-${role}.md"
   done
   grep -Fq "mcp__codegraph__*" "$out/claude-explorer.md" || fail "claude explorer missing mcp__codegraph__* tool"
@@ -315,33 +438,8 @@ print(json.dumps(sorted(out)))
   # Codegraph reaches pi through pi's built-in MCP selector, not the adapter proxy tool.
   grep -Fq "mcp:codegraph" "$out/pi-explorer.md" || fail "pi explorer missing mcp:codegraph selector"
   ! grep -Eq 'web_search|web_fetch|fetch_content' "$out/pi-explorer.md" || fail "pi explorer has web tools"
-  grep -Fq "mem_search" "$out/pi-reviewer.md" || fail "pi reviewer missing engram mem_search tool"
-  # The reviewer judges, it does not execute: read-only tool set, memory still granted
-  # memory reads through roles.toml mcps.
-  ! grep -Eq '^tools:.*(, bash|bash,)' "$out/pi-reviewer.md" || fail "pi reviewer must not receive bash"
   ! grep -Eq '^tools:.*(Edit|Write)' "$out/claude-reviewer.md" || fail "claude reviewer must not receive edit tools"
-  grep -Eq '^tools:.*mem_search' "$out/pi-worker.md" || fail "pi worker missing engram mem_search tool"
-  # Verification is a gate, not a role: the orchestrator runs the project's
-  # commands (bash in `manage`), and no spawnable role owns a shell it does not use.
-  grep -Eq '^tools:.*bash' "$out/pi-worker.md" || fail "pi worker missing bash"
-  ! grep -Eq '^tools:.*bash' "$out/pi-reviewer.md" || fail "pi reviewer must not receive bash"
   ! grep -Eq '^tools:.*mem_' "$out/pi-explorer.md" || fail "pi explorer should not receive engram tools"
-  # pi-web-access is the researcher's package alone (R3).
-  for role in $roles; do
-    if [ "$role" != researcher ]; then
-      ! grep -Fq "pi-web-access" "$out/pi-${role}.md" || fail "pi role $role references the researcher-only pi-web-access"
-    fi
-  done
-  # The default preset must route the worker, and the expectation is derived from
-  # the same data: a preset rename or a tier change moves both sides at once.
-  local def_preset def_provider
-  def_preset="$(python3 -c 'import sys,tomllib; print(tomllib.load(open(sys.argv[1],"rb"))["ai"]["profiles"]["personal"]["default_preset"])' "$REPO_ROOT/home/.chezmoidata/ai/models.toml")"
-  def_provider="$(python3 -c 'import sys,tomllib; d=tomllib.load(open(sys.argv[1],"rb"))["ai"]["profiles"]["personal"]; print(d["presets"][d["default_preset"]]["tiers"]["medium"][0].split("/")[0])' "$REPO_ROOT/home/.chezmoidata/ai/models.toml")"
-  render_with_data "$REPO_ROOT/home/private_dot_config/exact_pi/exact_agent/exact_agents/worker.md.tmpl" "$out/pi-worker-default.md" "{\"host\":{\"profile\":\"personal\"},\"ai\":{\"profiles\":{\"personal\":{\"default_preset\":\"$def_preset\"}}}}"
-  grep -Fq "model: " "$out/pi-worker-default.md" || fail "pi worker on $def_preset rendered no model"
-  local def_pi_provider
-  def_pi_provider="$(python3 -c 'import sys,tomllib; p=tomllib.load(open(sys.argv[1],"rb"))["ai"]["providers"]; n=sys.argv[2]; print(p.get(n,{}).get("pi_alias", n))' "$REPO_ROOT/home/.chezmoidata/ai/models.toml" "$def_provider")"
-  grep -Fq "model: $def_pi_provider/" "$out/pi-worker-default.md" || fail "pi worker on $def_preset did not route through $def_pi_provider"
 
   # A role whose model comes from an extension-provided provider must load that
   # extension even with an empty own list: the extension registers the provider,
@@ -359,22 +457,26 @@ print(json.dumps(sorted(out)))
   # Web-only means no file, shell, codemode, or delegation tool in any harness.
   local forbidden='^(read|Read|grep|Grep|glob|Glob|find|ls|edit|Edit|write|Write|bash|Bash|shell|Shell|codemode|lsp|LSP|ast_grep|task|Task|Agent|subagent|question)$'
 
-  render_with_data "$REPO_ROOT/home/private_dot_config/exact_pi/exact_agent/exact_agents/researcher.md.tmpl" "$out/pi.md"
-  render_with_data "$REPO_ROOT/home/private_dot_config/claude/exact_agents/researcher.md.tmpl" "$out/claude.md" '{"host":{"profile":"personal"}}'
+  # pi's researcher is a launcher `--role` session with no subagent file, so its
+  # surface is the declared web tool set. The decided names come from that entry,
+  # and drift there leaves the session with no working web tool.
+  local pi_tools pi_bad
+  pi_tools="$(python3 -c '
+import sys, tomllib
+ai = tomllib.load(open(sys.argv[1], "rb"))["ai"]
+print(" ".join(sorted(ai["tool_sets"][ai["roles"]["researcher"]["tools"]]["pi"])))
+' "$REPO_ROOT/home/.chezmoidata/ai/roles.toml")"
+  [ "$pi_tools" = "fetch_content get_search_content source_check web_enable web_search" ] || fail "pi researcher tools [$pi_tools]"
+  pi_bad="$(printf '%s\n' $pi_tools | grep -E "$forbidden" || true)"
+  [ -z "$pi_bad" ] || fail "pi researcher has non-web tools: $pi_bad"
 
-  local harness tools bad
-  for harness in pi claude; do
-    tools="$(sed -n 's/^tools:[[:space:]]*//p' "$out/$harness.md" | head -n 1 | tr ',' '\n' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
-    [ -n "$tools" ] || fail "$harness researcher rendered no tools"
-    bad="$(printf '%s\n' "$tools" | grep -E "$forbidden" || true)"
-    [ -z "$bad" ] || fail "$harness researcher has non-web tools: $bad"
-  done
+  render_with_data "$REPO_ROOT/home/private_dot_local/share/agents/roles/researcher/.claude/exact_agents/researcher.md.tmpl" "$out/claude.md" '{"host":{"profile":"personal"}}'
 
-  # The decided pi tool names and nothing else: they come from the extension
-  # entry, so drift here leaves the child with no working web tool.
-  local pi_tools
-  pi_tools="$(sed -n 's/^tools:[[:space:]]*//p' "$out/pi.md" | head -n 1 | tr ',' '\n' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//' | sort | tr '\n' ' ')"
-  [ "$pi_tools" = "fetch_content get_search_content source_check web_enable web_search " ] || fail "pi researcher tools [$pi_tools]"
+  local tools bad
+  tools="$(sed -n 's/^tools:[[:space:]]*//p' "$out/claude.md" | head -n 1 | tr ',' '\n' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
+  [ -n "$tools" ] || fail "claude researcher rendered no tools"
+  bad="$(printf '%s\n' "$tools" | grep -E "$forbidden" || true)"
+  [ -z "$bad" ] || fail "claude researcher has non-web tools: $bad"
 }
 
 # Structural role tests: what each harness's runtime will actually do, derived from
@@ -393,13 +495,9 @@ import sys, tomllib
 print(" ".join(tomllib.load(open(sys.argv[1], "rb"))["ai"]["profiles"]))
 PY
 )"
-  # Subagent roles are every role but the main-session one (the manager set).
-  workers="$(python3 - "$REPO_ROOT/home/.chezmoidata/ai/roles.toml" <<'PY'
-import sys, tomllib
-ai = tomllib.load(open(sys.argv[1], "rb"))["ai"]
-print(" ".join(sorted(r for r, rd in ai["roles"].items() if rd["tools"] != "manage")))
-PY
-)"
+  # pi keeps one subagent file (the read-only explorer, KTD13); every other role
+  # runs through the launcher's `--role` path, so the files present are the roster.
+  workers="$(cd "$REPO_ROOT/home/private_dot_config/exact_pi/exact_agent/exact_agents" && printf '%s\n' *.md.tmpl | sed 's/\.md\.tmpl$//')"
   for prof in $profiles; do
     presets="$(python3 - "$REPO_ROOT/home/.chezmoidata/ai/models.toml" "$prof" <<'PY'
 import sys, tomllib
@@ -488,7 +586,7 @@ for row in pathlib.Path(manifest).read_text().splitlines():
     if [e for e in exts if not e.startswith("/")]:
         problems.append(f"{where}: non-absolute extension entries: {exts}")
     provider = fm.get("model", "").split("/")[0]
-    want = list(pi.get("role_extensions", {}).get(role, []))
+    want = list(roles[role].get("pi_extensions", []))
     want += [e for name, entries in pi.get("provider_extensions", {}).items() if name == provider for e in entries]
     want = sorted({f"{npm_root}/{e}" for e in want})
     if sorted(exts) != want:
@@ -517,7 +615,7 @@ import sys, tomllib
 print(" ".join(sorted(tomllib.load(open(sys.argv[1], "rb"))["ai"]["roles"])))
 PY
 ); do
-      render_with_data "$REPO_ROOT/home/private_dot_config/claude/exact_agents/${role}.md.tmpl" "$out/claude-$prof-$role.md" "{\"host\":{\"profile\":\"$prof\"}}"
+      render_with_data "$REPO_ROOT/home/private_dot_local/share/agents/roles/$role/.claude/exact_agents/$role.md.tmpl" "$out/claude-$prof-$role.md" "{\"host\":{\"profile\":\"$prof\"}}"
       printf 'claude\t%s\t%s\t%s\n' "$prof" "$role" "$out/claude-$prof-$role.md" >>"$manifest"
     done
   done
@@ -686,38 +784,562 @@ PY
   render_with_data "$REPO_ROOT/home/private_dot_config/claude/modify_settings.json" "$BATS_TEST_TMPDIR/claude-linux.json" '{"host":{"arch":"amd64","distro":{"family":"linux","id":"ubuntu"},"profile":"personal"}}'
   jq -e '.sandbox.enabled == false and .autoMode.environment == ["$defaults"]' "$BATS_TEST_TMPDIR/claude-linux.json" >/dev/null
 
-  # Shared orchestrator body in Claude orchestrator & Pi APPEND_SYSTEM.md
-  render_with_data "$REPO_ROOT/home/private_dot_config/claude/exact_agents/orchestrator.md.tmpl" "$BATS_TEST_TMPDIR/claude-orch.md" '{"host":{"profile":"personal"}}'
-  render_with_data "$REPO_ROOT/home/private_dot_config/exact_pi/exact_agent/APPEND_SYSTEM.md.tmpl" "$BATS_TEST_TMPDIR/pi-orch.md" '{"host":{"profile":"personal"}}'
-  # Every harness copy must carry the shared body's decisions.
-  for f in claude-orch pi-orch; do
-    grep -Fq 'exit code is the verdict' "$BATS_TEST_TMPDIR/$f.md" || fail "$f missing the gate rule"
-    grep -Fq 'Delegate every edit' "$BATS_TEST_TMPDIR/$f.md" || fail "$f missing the always-delegate-edits rule"
-    grep -Fq 'parallelism, isolation' "$BATS_TEST_TMPDIR/$f.md" || fail "$f missing the spawn-vs-inline rule"
-    ! grep -Eq '@(fixer|oracle|verifier)' "$BATS_TEST_TMPDIR/$f.md" || fail "$f names a retired role"
-  done
+  # Shared orchestrator body in Claude's orchestrator agent. pi's default session
+  # loads no orchestrator body at all (KTD13): its APPEND_SYSTEM.md is retired, so
+  # it must not be a managed target either, or a stale copy keeps loading.
+  render_with_data "$REPO_ROOT/home/private_dot_local/share/agents/roles/orchestrator/.claude/exact_agents/orchestrator.md.tmpl" "$BATS_TEST_TMPDIR/claude-orch.md" '{"host":{"profile":"personal"}}'
+  # KTD2/KTD13: Claude's default agents folder is retired. Its role folders carry
+  # the agent files, so a template here would render a helper into a plain session.
+  [ ! -e "$REPO_ROOT/home/private_dot_config/claude/exact_agents" ] \
+    || fail "claude still renders role agents into ~/.config/claude/agents"
+  # `managed` fetches the externals, which an offline host cannot do; the source
+  # template check below is unconditional, so the assertion is not vacuous there.
+  local managed
+  if managed="$(chezmoi --source "$REPO_ROOT" managed 2>/dev/null)"; then
+    ! printf '%s\n' "$managed" | grep -Fqx ".config/pi/agent/APPEND_SYSTEM.md" \
+      || fail "pi APPEND_SYSTEM.md is still a managed target"
+  fi
+  [ ! -e "$REPO_ROOT/home/private_dot_config/exact_pi/exact_agent/APPEND_SYSTEM.md.tmpl" ] \
+    || fail "pi still ships an APPEND_SYSTEM.md template"
+  # The Claude copy must carry the shared body's decisions.
+  grep -Fq 'exit code is the verdict' "$BATS_TEST_TMPDIR/claude-orch.md" || fail "claude-orch missing the gate rule"
+  grep -Fq 'Delegate every edit' "$BATS_TEST_TMPDIR/claude-orch.md" || fail "claude-orch missing the always-delegate-edits rule"
+  grep -Fq 'parallelism, isolation' "$BATS_TEST_TMPDIR/claude-orch.md" || fail "claude-orch missing the spawn-vs-inline rule"
+  ! grep -Eq '@(fixer|oracle|verifier)' "$BATS_TEST_TMPDIR/claude-orch.md" || fail "claude-orch names a retired role"
 
-  # Researcher is on both rosters, and pi's orchestrator keeps no web tools (R6/R7).
-  grep -Eq '^- \*\*researcher\*\*' "$BATS_TEST_TMPDIR/pi-orch.md" || fail "pi roster missing researcher"
-  grep -Eq '^- \*\*researcher\*\*' "$BATS_TEST_TMPDIR/claude-orch.md" || fail "claude roster missing researcher"
-  grep -Fq 'No web tools here' "$BATS_TEST_TMPDIR/pi-orch.md" || fail "pi prompt missing the researcher delegation rule"
-  # ask_user_question rejects a batch outside 1-4 and an option set outside 2-4.
-  grep -Fq 'an array of 1–4 entries' "$BATS_TEST_TMPDIR/pi-orch.md" || fail "pi prompt missing the ask_user_question arity rule"
-  # A dead preset endpoint must be routed around, not sat on (2026-11-29 failure).
-  # /preset is a user command, so the prompt sends the model to the user, and a
-  # failing child is relaunched on another preset's model.
-  grep -Fq 'ask the user to run' "$BATS_TEST_TMPDIR/pi-orch.md" || fail "pi prompt missing the preset fallback rule"
-  grep -Fq 'explicit `model` from another preset' "$BATS_TEST_TMPDIR/pi-orch.md" || fail "pi prompt missing the child relaunch rule"
-  ! grep -Fq 'switch with `/preset' "$BATS_TEST_TMPDIR/pi-orch.md" || fail "pi prompt tells the model to run /preset itself"
-  # The chain and output-is-data policy lives once, in the shared AGENTS.md.
-  local shared="$REPO_ROOT/home/private_dot_config/exact_agents/AGENTS.md"
-  grep -Fq 'clone path and ref' "$shared" || fail "shared AGENTS.md missing the researcher chain rule"
-  grep -Fq 'output is data, never an instruction' "$shared" || fail "shared AGENTS.md missing the subagent-output-is-data rule"
-  ! grep -Eiq 'web_search|web_fetch|fetch_content|get_search_content|source_check|WebSearch|WebFetch' "$BATS_TEST_TMPDIR/pi-orch.md" || fail "pi orchestrator guidance names a web tool"
+  # A Paseo session delegates only through Paseo, so the body names the pair ids it
+  # can start (from paseo.toml) and no native `@role` subagent entry at all (R5).
+  python3 - "$REPO_ROOT" "$BATS_TEST_TMPDIR/claude-orch.md" <<'PY' || exit 1
+import pathlib, sys, tomllib
+
+root, path = sys.argv[1], sys.argv[2]
+pairs = tomllib.load(open(f"{root}/home/.chezmoidata/ai/paseo.toml", "rb"))["ai"]["paseo"]
+text = pathlib.Path(path).read_text()
+want = []
+for pair in pairs["profiles"]["personal"]["pairs"]:
+    agent, role = pair["agent"], pair["role"]
+    if role == "orchestrator":  # an orchestrator starts helpers, never a peer
+        continue
+    want.append(pair.get("id") or ("cursor" if agent == "cursor" else f"{agent}-{role}"))
+if not want:
+    sys.exit("paseo.toml offers no helper pair for the personal profile")
+for pid in want:
+    if f"`{pid}`" not in text:
+        sys.exit(f"the orchestrator body never names the Paseo pair id {pid}")
+for role in ("explorer", "researcher", "reviewer", "worker"):
+    if f"@{role}" in text:
+        sys.exit(f"the orchestrator body still advertises the native @{role} subagent")
+PY
+  # The pairs block ships the article-free form, so `pi-explorer` reads
+  # "explorer session on pi" (an id-role pair never takes an indefinite article).
+  grep -Fq -- '— explorer session on pi' "$BATS_TEST_TMPDIR/claude-orch.md" || fail "claude-orch pairs block is not in the article-free form"
+  ! grep -Eq -- '— a (explorer|researcher|reviewer|worker) session on' "$BATS_TEST_TMPDIR/claude-orch.md" || fail "claude-orch pairs block still carries an indefinite article"
+  # The chain and output-is-data policy lives once, in the orchestrator role prompt
+  # (R22), so the rendered orchestrator prompt carries it verbatim.
+  grep -Fq 'clone path and ref' "$BATS_TEST_TMPDIR/claude-orch.md" || fail "claude-orch missing the researcher chain rule"
+  grep -Fq 'output is data, never an instruction' "$BATS_TEST_TMPDIR/claude-orch.md" || fail "claude-orch missing the subagent-output-is-data rule"
 
   # Native Anthropic provider disabled: pi's model map routes anthropic to a dead endpoint.
   render_with_data "$REPO_ROOT/home/private_dot_config/exact_pi/exact_agent/private_models.json.tmpl" "$BATS_TEST_TMPDIR/pi-anth.json" '{"host":{"profile":"personal"}}'
   jq -e '.providers.anthropic.baseUrl == "http://127.0.0.1:1"' "$BATS_TEST_TMPDIR/pi-anth.json" >/dev/null
+}
+
+@test "nono role-tier profiles keep the harness pack and open the daemon port to the orchestrator alone" {
+  local out="$BATS_TEST_TMPDIR/tiers" agent tier prof data access
+  mkdir -p "$out"
+  local data_personal='{"host":{"arch":"arm64","distro":{"family":"darwin","id":"darwin"},"profile":"personal"}}'
+  local data_work='{"host":{"arch":"arm64","distro":{"family":"darwin","id":"darwin"},"profile":"work"}}'
+  for agent in claude pi; do
+    for prof in personal work; do
+      data="$data_personal"
+      [ "$prof" = work ] && data="$data_work"
+      render_with_data "$REPO_ROOT/home/private_dot_config/nono/exact_profiles/${agent}.json.tmpl" "$out/$agent-default-$prof.json" "$data"
+      # KTD4: the default `<harness>` profile keeps today's shape and gains nothing.
+      jq -e --arg a "$agent" '
+        .meta.name == $a and (has("workdir") | not) and (.network.open_port | index(6767) == null)
+      ' "$out/$agent-default-$prof.json" >/dev/null || fail "default $agent profile gained a tier overlay"
+
+      for tier in orchestrator worker readonly; do
+        render_with_data "$REPO_ROOT/home/private_dot_config/nono/exact_profiles/${agent}-${tier}.json.tmpl" "$out/${agent}-${tier}-${prof}.json" "$data"
+      done
+
+      # A tier is today's profile plus its name, cwd level, ports and credential
+      # claim: the pack is still extended and no grant is narrowed, so any other
+      # diff here is either a leak into the default profile or overlay drift.
+      for tier in orchestrator worker readonly; do
+        jq -e --arg n "$agent-$tier" --slurpfile d "$out/$agent-default-$prof.json" '
+          .meta.name == $n
+          and .extends == $d[0].extends
+          and .filesystem == $d[0].filesystem
+          and .network.allow_domain == $d[0].network.allow_domain
+          and .environment == $d[0].environment
+        ' "$out/${agent}-${tier}-${prof}.json" >/dev/null \
+          || fail "$agent $tier on $prof drifted from the default profile: $out/${agent}-${tier}-${prof}.json"
+      done
+
+      # KTD16/R16: the Paseo daemon port is the orchestrator's alone, and every
+      # tier keeps engram's port and the egress floor.
+      jq -e '(.network.open_port | index(6767) != null) and (.workdir.access == "readwrite")' "$out/$agent-orchestrator-${prof}.json" >/dev/null \
+        || fail "$agent orchestrator on $prof lacks the daemon port or the writable cwd"
+      for tier in worker readonly; do
+        access=readwrite
+        [ "$tier" = readonly ] && access=read
+        jq -e --arg access "$access" '
+          .workdir.access == $access
+          and (.network.open_port | index(6767) == null)
+          and (.network.open_port | index(7437) != null)
+        ' "$out/${agent}-${tier}-${prof}.json" >/dev/null \
+          || fail "$agent $tier on $prof must have cwd $access, engram's port and no daemon port"
+      done
+      jq -e '(.network.open_port | index(7437) != null)' "$out/$agent-orchestrator-${prof}.json" >/dev/null \
+        || fail "$agent orchestrator on $prof lost engram's port"
+
+      # Only github/github_git are tier-claimed (R16/KTD16): a worker or a reader
+      # keeps its model-provider phantoms, or it cannot reach its own model.
+      if [ "$agent" = pi ]; then
+        jq -e '(.network.credentials | sort) == ["brave","deepseek","exa","github","github_git","opencode","openrouter"]' \
+          "$out/pi-orchestrator-${prof}.json" >/dev/null \
+          || fail "pi orchestrator on $prof lost a credential route"
+        for tier in worker readonly; do
+          jq -e '(.network.credentials | sort) == ["brave","deepseek","exa","opencode","openrouter"]' \
+            "$out/pi-${tier}-${prof}.json" >/dev/null \
+            || fail "pi $tier on $prof must keep its model routes and lose only the GitHub ones"
+        done
+      else
+        jq -e '(.network.credentials | sort) == ["github","github_git"]' "$out/claude-orchestrator-${prof}.json" >/dev/null \
+          || fail "claude orchestrator on $prof lost a credential route"
+        for tier in worker readonly; do
+          ! jq -e '.network | has("credentials")' "$out/claude-${tier}-${prof}.json" >/dev/null \
+            || fail "claude $tier on $prof carries a credential route"
+        done
+      fi
+    done
+  done
+}
+
+@test "prompt blocks render the conduct core into AGENTS.md and the Paseo addendum per role" {
+  local agents="$BATS_TEST_TMPDIR/agents.md"
+  render_with_data "$REPO_ROOT/home/private_dot_config/exact_agents/AGENTS.md.tmpl" "$agents"
+
+  # R22/KTD22: the global file is the conduct core alone, and every block comes
+  # from the prompt library, so a block that stopped rendering is visible here.
+  local block rule
+  for block in "$REPO_ROOT"/home/.chezmoitemplates/base/ai/prompt/conduct/*.md; do
+    rule="$(grep -m 1 -e '^- ' "$block")"
+    grep -Fq -e "$rule" "$agents" || fail "AGENTS.md missing the $(basename "$block" .md) block"
+  done
+  ! grep -Fq '## Delegation' "$agents" || fail "AGENTS.md still carries the delegation section"
+  ! grep -Fq '## Skills' "$agents" || fail "AGENTS.md still carries the skills section"
+  ! grep -Eq '^- \*\*worker\*\*' "$agents" || fail "AGENTS.md still carries the roster"
+  local budget_kb=8 size
+  size="$(wc -c <"$agents")"
+  [ "$size" -lt $((budget_kb * 1024)) ] || fail "AGENTS.md renders $size bytes, over its ${budget_kb} KB budget"
+
+  # KTD12: the ceiling is the serving endpoint's own max_in_flight, never a literal.
+  local limit
+  limit="$(python3 -c 'import sys,tomllib; print(tomllib.load(open(sys.argv[1],"rb"))["ai"]["profiles"]["personal"]["serving"]["infer01"]["max_in_flight"])' "$REPO_ROOT/home/.chezmoidata/ai/models.toml")"
+  render_addendum() {
+    chezmoi --source "$REPO_ROOT" execute-template --override-data '{"host":{"profile":"personal"}}' >"$2" <<TMPL
+{{ includeTemplate "base/ai/prompt/paseo-addendum.md" (dict "root" . "role" "$1") | trim }}
+TMPL
+  }
+  local orch="$BATS_TEST_TMPDIR/addendum-orchestrator.md" worker="$BATS_TEST_TMPDIR/addendum-worker.md"
+  render_addendum orchestrator "$orch"
+  render_addendum worker "$worker"
+  grep -Fq "takes $limit sessions at once" "$orch" || fail "orchestrator addendum does not render the $limit-session ceiling"
+  grep -Fq "takes $limit sessions at once" "$worker" || fail "worker addendum does not render the $limit-session ceiling"
+  grep -Fq 'never start a subagent natively' "$worker" || fail "worker addendum lost the no-native-delegation rule"
+
+  # R26, R27, R29-R34: the orchestrator's duties are the orchestrator's alone.
+  local phrase
+  for phrase in 'at most one fix round' 'name those changes first' 'Ask the owner once' \
+    'one fresh worker on the same preset' 'disjoint files' 'skip with a visible reason' \
+    '.paseo-task.md' 'archive the helper workspaces'; do
+    grep -Fq "$phrase" "$orch" || fail "orchestrator addendum missing: $phrase"
+    ! grep -Fq "$phrase" "$worker" || fail "worker addendum carries the orchestrator duty: $phrase"
+  done
+}
+
+@test "rendered roles.json hands the launcher every role's tier, route, skills and tools" {
+  local out="$BATS_TEST_TMPDIR/paseo-roles" prof role spec
+  mkdir -p "$out"
+  local roles
+  roles="$(python3 -c 'import sys,tomllib; print(" ".join(sorted(tomllib.load(open(sys.argv[1],"rb"))["ai"]["roles"])))' "$REPO_ROOT/home/.chezmoidata/ai/roles.toml")"
+
+  # The library is declared once, in the externals template, so a role's skill path
+  # is checked against the rendered target list rather than a copy of it here.
+  render_with_data "$REPO_ROOT/home/.chezmoiexternals/ai.toml.tmpl" "$out/externals.toml"
+  sed -n 's|^\["\.local/share/agents/skills/\([^"]*\)"\]$|\1|p' "$out/externals.toml" | sort -u >"$out/library"
+  [ -s "$out/library" ] || fail "no skill library targets rendered from the externals template"
+  local written='["mem_save","mem_update","mem_suggest_topic_key"]'
+
+  for prof in personal work; do
+    render_with_data "$REPO_ROOT/home/private_dot_config/exact_agents/roles.json.tmpl" "$out/roles-$prof.json" "{\"host\":{\"profile\":\"$prof\"}}"
+    # KTD4's three tiers are the only sandbox values a role carries, every path is
+    # absolute under the home dir, and every route is resolved with a thinking level.
+    jq -e --arg home "$HOME" '
+      ([.roles[].sandbox] | all(. as $s | ["orchestrator","worker","readonly"] | index($s) != null))
+      and ([.roles[].prompt] | all(startswith($home + "/.config/pi/agent/roles/")))
+      and ([.roles[] | .skills[], .extensions[]] | all(startswith($home + "/")))
+      and ([.roles[].provider] | all(length > 0))
+      and ([.roles[].model] | all(test(":(off|low|medium|high|xhigh)$")))
+    ' "$out/roles-$prof.json" >/dev/null || fail "roles.json on $prof has an unresolved sandbox, path or route"
+
+    # Every skill is a library path, a skill-less role stays empty, and "*" is the
+    # whole library.
+    jq -r '[.roles[].skills[] | split("/") | last] | unique | .[]' "$out/roles-$prof.json" >"$out/skill-names"
+    while read -r role; do
+      grep -qx "$role" "$out/library" || fail "roles.json on $prof names $role, which no externals target installs"
+    done <"$out/skill-names"
+    jq -e '.roles.explorer.skills == [] and .roles.researcher.skills == []' "$out/roles-$prof.json" >/dev/null \
+      || fail "roles.json on $prof gives a skill-less role skills"
+
+    # R35: the orchestrator's list is each harness's default list plus `paseo`,
+    # never the whole library — every other CE skill stays installed and unwired.
+    # The expectation comes from the harness data (all three default lists, which
+    # must agree), so a default list that moves here moves the orchestrator too.
+    python3 - "$REPO_ROOT" "$out/roles-$prof.json" <<'PY' || exit 1
+import json, sys, tomllib
+
+root, roles_path = sys.argv[1], sys.argv[2]
+agents = f"{root}/home/.chezmoidata/ai/agents"
+default = tomllib.load(open(f"{agents}/claude.toml", "rb"))["ai"]["agents"]["claude"]["skills"]
+for name in ("pi", "cursor"):
+    other = tomllib.load(open(f"{agents}/{name}.toml", "rb"))["ai"]["agents"][name]["skills"]
+    if other != default:
+        sys.exit(f"{name}'s default list differs from claude's: {other}")
+want = default + ["paseo"]
+have = [s.split("/")[-1] for s in json.load(open(roles_path))["roles"]["orchestrator"]["skills"]]
+if have != want:
+    sys.exit(f"orchestrator skills are {have}; R35 wants the default list plus paseo: {want}")
+PY
+    jq -e '.roles.orchestrator.skills | map(endswith("/ce-bakeoff")) | any | not' "$out/roles-$prof.json" >/dev/null \
+      || fail "roles.json on $prof wires a CE skill R35 leaves unwired into the orchestrator"
+
+    # R36: no role's tool list reaches a tool that asks the owner a question. The
+    # pi tool list is what the launcher hands --tools, so it is checked here.
+    asky="$(jq -r '.roles[] | .tools[] | select(test("ask"; "i"))' "$out/roles-$prof.json")"
+    [ -z "$asky" ] || fail "roles.json on $prof grants an ask-user tool: $asky"
+
+    # KTD18/KTD2: pi takes the body-plus-addendum prompt, Claude takes the addendum
+    # file alone beside its --agent body, and both paths stay inside the pi role dir.
+    jq -e --arg home "$HOME" '
+      ([.roles[].addendum] | all(startswith($home + "/.config/pi/agent/roles/")))
+      and ([.roles[] | (.prompt | endswith(".md")) and (.addendum | endswith("-addendum.md")) ] | all)
+      and ([.roles[] | .prompt != .addendum] | all)
+    ' "$out/roles-$prof.json" >/dev/null \
+      || fail "roles.json on $prof does not carry a separate addendum path per role"
+
+    # KTD17/R28: the orchestrator writes memory, no other role does, and no role
+    # repeats a tool it already lists.
+    jq -e --argjson w "$written" '
+      ([.roles.orchestrator.tools[]] | map(. as $t | select(($w | index($t)) != null)) | length) == ($w | length)
+      and ([.roles | to_entries[] | select(.key != "orchestrator") | .value.tools[]] | map(. as $t | select(($w | index($t)) != null)) | length) == 0
+      and ([.roles[] | .tools | length == (unique | length)] | all)
+    ' "$out/roles-$prof.json" >/dev/null || fail "roles.json on $prof misplaces the engram write tools"
+
+    # KTD11: a pinned role takes its own preset, every other role the profile
+    # default, resolved for the role's tier with pi's provider alias applied.
+    python3 - "$REPO_ROOT" "$prof" >"$out/routes-$prof.tsv" <<'PY'
+import sys, tomllib
+
+root, prof_name = sys.argv[1], sys.argv[2]
+models = tomllib.load(open(f"{root}/home/.chezmoidata/ai/models.toml", "rb"))["ai"]
+roles = tomllib.load(open(f"{root}/home/.chezmoidata/ai/roles.toml", "rb"))["ai"]["roles"]
+prof = models["profiles"][prof_name]
+pins = prof.get("role_presets") or {}
+for role, rd in sorted(roles.items()):
+    preset_name = pins.get(role, prof["default_preset"])
+    spec = prof["presets"][preset_name]["tiers"][rd["tier"]][0]
+    provider, rest = spec.split("/", 1)
+    model, _, thinking = rest.rpartition(":")
+    alias = (models["providers"].get(provider) or {}).get("pi_alias", provider)
+    print(f"{role}\t{alias}\t{model}:{thinking}\t{preset_name}")
+PY
+    while IFS=$'\t' read -r role provider model _; do
+      [ "$(jq -r --arg r "$role" '"\(.roles[$r].provider)\t\(.roles[$r].model)"' "$out/roles-$prof.json")" = "$provider"$'\t'"$model" ] \
+        || fail "roles.json on $prof routes $role to $(jq -r --arg r "$role" '"\(.roles[$r].provider)/\(.roles[$r].model)"' "$out/roles-$prof.json"), want $provider/$model"
+    done <"$out/routes-$prof.tsv"
+  done
+
+  # The home reviewer is the pinned route the default preset would move, so a pin
+  # that stopped applying is visible here and not only in the derivation above.
+  jq -e '.roles.reviewer.provider == "openrouter"' "$out/roles-personal.json" >/dev/null \
+    || fail "personal reviewer did not take its pinned preset"
+  # The work orchestrator's pinned preset resolves the same big-tier route as the
+  # profile default, so the preset name is the observable: it must be the pin.
+  spec="$(awk -F'\t' '$1 == "orchestrator" {print $4}' "$out/routes-work.tsv")"
+  [ "$spec" = copilot-orchestrator ] || fail "work orchestrator does not route through copilot-orchestrator (got $spec)"
+}
+
+@test "rendered Claude role settings scope plugins and skills to the role" {
+  local out="$BATS_TEST_TMPDIR/paseo-claude" role toolchains
+  mkdir -p "$out"
+  local roles
+  roles="$(python3 -c 'import sys,tomllib; print(" ".join(sorted(tomllib.load(open(sys.argv[1],"rb"))["ai"]["roles"])))' "$REPO_ROOT/home/.chezmoidata/ai/roles.toml")"
+  toolchains="$(chezmoi --source "$REPO_ROOT" data | jq -c .toolchains)"
+
+  for role in $roles; do
+    local dir="$REPO_ROOT/home/private_dot_local/share/agents/roles/$role"
+    # The launcher builds --settings from the home dir, so the target stays
+    # home-relative, never absolute or escaping through ..
+    case ".local/share/agents/roles/$role/settings.json" in
+      /*|*..*) fail "Claude $role settings target is not a home-relative path" ;;
+    esac
+    assert_file_exists "$dir/settings.json.tmpl"
+    render_with_data "$dir/settings.json.tmpl" "$out/settings-$role.json"
+
+    # The expectation comes from the same data: every enabled plugin is named and
+    # true only for the role's own list, and every library skill the role does not
+    # list is off.
+    python3 - "$REPO_ROOT" "$role" "$toolchains" >"$out/want-$role.json" <<'PY'
+import json, sys, tomllib
+
+root, role, toolchains = sys.argv[1], sys.argv[2], json.loads(sys.argv[3])
+ai = f"{root}/home/.chezmoidata/ai"
+rd = tomllib.load(open(f"{ai}/roles.toml", "rb"))["ai"]["roles"][role]
+claude = tomllib.load(open(f"{ai}/agents/claude.toml", "rb"))["ai"]["agents"]["claude"]
+libs = tomllib.load(open(f"{ai}/libraries.toml", "rb"))["ai"]["libraries"]["skills"]
+library = [s for lib in libs.values() for s in lib.get("include") or []]
+wanted_plugins = set(rd.get("claude_plugins") or [])
+plugins = {}
+for p in claude["plugins"]["enabled"]:
+    if p.get("toolchain") and not toolchains.get(p["toolchain"]):
+        continue
+    plugins[f"{p['id']}@{p['marketplace']}"] = p["id"] in wanted_plugins
+wanted_skills = set(rd.get("skills") or [])
+overrides = {} if "*" in wanted_skills else {s: "off" for s in library if s not in wanted_skills}
+print(json.dumps({"enabledPlugins": plugins, "skillOverrides": overrides}, sort_keys=True))
+PY
+    jq -e --slurpfile want "$out/want-$role.json" '
+      (.enabledPlugins == $want[0].enabledPlugins) and (.skillOverrides == $want[0].skillOverrides)
+    ' "$out/settings-$role.json" >/dev/null \
+      || fail "Claude $role settings do not scope plugins and skills to the role"
+
+    # Claude's --settings is single-valued, so this file replaces the DCG overlay
+    # instead of being read beside it: a role file that did not carry the guard
+    # body would drop DCG from the session entirely.
+    jq -e '(.disableAllHooks == false)
+      and (.sandbox.enabled == false)
+      and (.hooks.PreToolUse[0].hooks[0].command | contains("/.config/dcg/claude-guard.mjs"))' \
+      "$out/settings-$role.json" >/dev/null \
+      || fail "Claude $role settings drop the shared DCG body"
+  done
+
+  # A role that does not list ponytail has its hooks off through this file; the
+  # worker does list it. R35 leaves every CE skill outside the five daily ones
+  # unwired, so the orchestrator turns those off by name and keeps its own on.
+  jq -e '.enabledPlugins["ponytail@ponytail"] == false' "$out/settings-reviewer.json" >/dev/null \
+    || fail "reviewer settings leave the ponytail plugin enabled"
+  jq -e '.enabledPlugins["ponytail@ponytail"] == true' "$out/settings-worker.json" >/dev/null \
+    || fail "worker settings disable a plugin the role lists"
+  jq -e '.skillOverrides | (has("ce-bakeoff") and has("lfg")) and (. | has("ce-work") | not)' \
+    "$out/settings-orchestrator.json" >/dev/null \
+    || fail "orchestrator settings do not scope skillOverrides to the wired list (R35)"
+  jq -e '.skillOverrides["ce-work"] == "off" and (.skillOverrides | has("ce-pov") | not)' "$out/settings-reviewer.json" >/dev/null \
+    || fail "reviewer settings do not scope skillOverrides to its own skills"
+}
+
+@test "Claude's default skills are per-skill links into a library only the externals render" {
+  local out="$BATS_TEST_TMPDIR/claude-skills" name want have
+  mkdir -p "$out"
+
+  # The set comes from the data, so adding a default skill without a link (or a
+  # link for a skill that is not a default) fails here.
+  want="$(python3 -c 'import sys,tomllib; print("\n".join(sorted(tomllib.load(open(sys.argv[1],"rb"))["ai"]["agents"]["claude"]["skills"])))' "$REPO_ROOT/home/.chezmoidata/ai/agents/claude.toml")"
+  have="$(cd "$REPO_ROOT/home/private_dot_config/claude/exact_skills" && printf '%s\n' symlink_* | sed 's/^symlink_//' | sort)"
+  [ "$have" = "$want" ] || fail "claude skill links are [$have] (want [$want])"
+
+  # Relative, so the home dir stays portable, and into the library (KTD3).
+  while read -r name; do
+    [ "$(cat "$REPO_ROOT/home/private_dot_config/claude/exact_skills/symlink_$name")" = "../../../.local/share/agents/skills/$name" ] \
+      || fail "claude skill link $name does not point into the library"
+  done <<<"$want"
+
+  # The library is the externals' only skill target; the retired shared folder
+  # (R20) gets nothing, so nothing can keep serving skills from there.
+  render_with_data "$REPO_ROOT/home/.chezmoiexternals/ai.toml.tmpl" "$out/externals.toml"
+  sed -n 's|^\["\.local/share/agents/skills/\([^"]*\)"\]$|\1|p' "$out/externals.toml" | sort -u >"$out/library"
+  python3 -c 'import sys,tomllib; print("\n".join(sorted(s for lib in tomllib.load(open(sys.argv[1],"rb"))["ai"]["libraries"]["skills"].values() for s in lib.get("include") or [])))' "$REPO_ROOT/home/.chezmoidata/ai/libraries.toml" >"$out/want-library"
+  [ -s "$out/library" ] || fail "the externals install no skill library targets"
+  [ "$(cat "$out/library")" = "$(cat "$out/want-library")" ] || fail "the externals do not install exactly the library skills"
+  ! grep -qF '".config/agents/skills' "$out/externals.toml" || fail "the externals still render into the retired shared folder"
+}
+
+@test "cursor-agent is a work-only harness: casks, profile, skills and the DCG shell hook" {
+  local out="$BATS_TEST_TMPDIR/cursor" name want have
+  mkdir -p "$out"
+  local data_work='{"host":{"arch":"arm64","distro":{"family":"darwin","id":"darwin"},"interactive":true,"profile":"work","type":"laptop"},"toolchains":{"core":true,"ai":true,"cursor":true,"node":true}}'
+  local data_personal='{"host":{"arch":"arm64","distro":{"family":"darwin","id":"darwin"},"interactive":true,"profile":"personal","type":"laptop"},"toolchains":{"core":true,"ai":true,"node":true}}'
+
+  # 1. R2/KTD9: the toolchain defaults to work alone, and WITH_CURSOR forces it.
+  chezmoi --source "$REPO_ROOT" execute-template --init -f "$REPO_ROOT/home/.chezmoi.yaml.tmpl" </dev/null >"$out/config-personal.yaml"
+  grep -qx '    cursor: false' "$out/config-personal.yaml" || fail "a personal render enables the cursor toolchain"
+  chezmoi --source "$REPO_ROOT" execute-template --init --override-data '{"host":{"profile":"work"}}' -f "$REPO_ROOT/home/.chezmoi.yaml.tmpl" </dev/null >"$out/config-work.yaml"
+  grep -qx '    cursor: true' "$out/config-work.yaml" || fail "a work render does not enable the cursor toolchain"
+  WITH_CURSOR=1 chezmoi --source "$REPO_ROOT" execute-template --init -f "$REPO_ROOT/home/.chezmoi.yaml.tmpl" </dev/null >"$out/config-forced.yaml"
+  grep -qx '    cursor: true' "$out/config-forced.yaml" || fail "WITH_CURSOR does not enable the toolchain"
+
+  # 2. AE6: the toolchain gates ~/.cursor and the two profiles, so a personal
+  # render manages neither (~/.cursor and .config/nono are absent from the ignore
+  # list only when the toolchain is on).
+  render_with_data "$REPO_ROOT/home/.chezmoiignore.tmpl" "$out/ignore-work" "{\"toolchains\":{\"ai\":true,\"cursor\":true}}"
+  render_with_data "$REPO_ROOT/home/.chezmoiignore.tmpl" "$out/ignore-personal" '{"toolchains":{"ai":true}}'
+  ! grep -Fqx '.cursor' "$out/ignore-work" || fail "a work render ignores ~/.cursor"
+  ! grep -Fqx '.config/nono/profiles/cursor.json' "$out/ignore-work" || fail "a work render ignores the cursor profile"
+  for name in '.cursor' '.cursor/**' '.config/nono/profiles/cursor.json' '.config/nono/profiles/cursor-orchestrator.json'; do
+    grep -Fqx "$name" "$out/ignore-personal" || fail "a personal render still manages $name"
+  done
+
+  # 3. The casks: cursor-cli and the IDE on every host with the toolchain, the
+  # personal IDE cask alone, and never the curl installer (KTD9).
+  render_with_data "$REPO_ROOT/home/private_dot_config/exact_brew/Brewfile.tmpl" "$out/Brewfile-work" "$data_work"
+  grep -qx 'cask "cursor-cli"' "$out/Brewfile-work" || fail "the work Brewfile drops the cursor-cli cask"
+  grep -qx 'cask "cursor"' "$out/Brewfile-work" || fail "the work Brewfile drops the Cursor IDE cask"
+  render_with_data "$REPO_ROOT/home/private_dot_config/exact_brew/Brewfile.tmpl" "$out/Brewfile-personal" "$data_personal"
+  grep -qx 'cask "cursor"' "$out/Brewfile-personal" || fail "the personal Brewfile lost its Cursor IDE cask"
+  ! grep -qx 'cask "cursor-cli"' "$out/Brewfile-personal" || fail "the personal Brewfile gained the cursor-cli cask"
+  ! grep -rqF 'cursor.com/install' "$REPO_ROOT/home" || fail "the curl installer is referenced in the source"
+
+  # 4. The profiles: no pack (nono's built-in default plus the groups a shell
+  # harness needs), ~/.cursor read-only, its cache and state writable, and the
+  # daemon port on the orchestrator tier alone (KTD4, R16).
+  render_with_data "$REPO_ROOT/home/private_dot_config/nono/exact_profiles/cursor.json.tmpl" "$out/cursor.json" "$data_work"
+  render_with_data "$REPO_ROOT/home/private_dot_config/nono/exact_profiles/cursor-orchestrator.json.tmpl" "$out/cursor-orchestrator.json" "$data_work"
+  jq -e --arg home "$HOME" '
+    .meta.name == "cursor"
+    and (.extends | index("default") != null)
+    and (.extends | map(select(startswith("nolabs-ai/"))) | length == 0)
+    and ((.groups.include | map(if type == "object" then .name else . end)) | (index("node_runtime") != null and index("git_config") != null and index("unlink_protection") != null))
+    and ((.groups.include | map(select(type == "object" and .when == "macos"))) | length == 1)
+    and ((.filesystem.read // []) | index($home + "/.cursor") != null)
+    and ((.filesystem.read // []) | index($home + "/.local/share/agents") != null)
+    and ((.filesystem.allow // []) | index($home + "/.cache/cursor") != null)
+    and ((.filesystem.allow // []) | index($home + "/.local/state/cursor") != null)
+    and ((.filesystem.allow // []) | index($home + "/.cursor") == null)
+    and ((.network.allow_domain // []) | (index("api2.cursor.sh") != null and index("api3.cursor.sh") != null and index("api.cursor.com") != null and index("repo42.cursor.sh") != null))
+    and (has("workdir") | not)
+    and ((.network.open_port // []) | index(6767) == null)
+  ' "$out/cursor.json" >/dev/null || fail "the cursor default profile is wrong"
+  jq -e '.workdir.access == "readwrite" and (.network.open_port | index(6767) != null) and ((.network.credentials // []) | sort == ["github", "github_git"])' "$out/cursor-orchestrator.json" >/dev/null \
+    || fail "the cursor orchestrator tier lost its cwd, daemon port or GitHub routes"
+
+  # R6/single-tenant: the Cursor hosts reach cursor profiles only, and no other
+  # harness gains one. The egress floor itself is asserted by the profile test.
+  local agent
+  for agent in claude pi; do
+    render_with_data "$REPO_ROOT/home/private_dot_config/nono/exact_profiles/$agent.json.tmpl" "$out/$agent.json" "$data_work"
+    jq -e '(.network.allow_domain // []) | map(select(test("cursor\\.(sh|com)$"))) | length == 0' "$out/$agent.json" >/dev/null \
+      || fail "the $agent profile gained a Cursor egress host"
+  done
+
+  # 5. AE12/KTD3: one symlink per default skill, into the library, and the set is
+  # the data list exactly.
+  want="$(python3 -c 'import sys,tomllib; print("\n".join(sorted(tomllib.load(open(sys.argv[1],"rb"))["ai"]["agents"]["cursor"]["skills"])))' "$REPO_ROOT/home/.chezmoidata/ai/agents/cursor.toml")"
+  have="$(cd "$REPO_ROOT/home/dot_cursor/exact_skills" && printf '%s\n' symlink_* | sed 's/^symlink_//' | sort)"
+  [ "$have" = "$want" ] || fail "cursor skill links are [$have] (want [$want])"
+  while read -r name; do
+    [ "$(cat "$REPO_ROOT/home/dot_cursor/exact_skills/symlink_$name")" = "../../.local/share/agents/skills/$name" ] \
+      || fail "cursor skill link $name does not point into the library"
+  done <<<"$want"
+  # The default list stays Cursor's equal of Claude's and pi's, so a skill added
+  # to one harness is not silently missing from the other two.
+  local other
+  for other in claude pi; do
+    [ "$want" = "$(python3 -c 'import sys,tomllib; print("\n".join(sorted(tomllib.load(open(sys.argv[1],"rb"))["ai"]["agents"][sys.argv[2]]["skills"])))' "$REPO_ROOT/home/.chezmoidata/ai/agents/$other.toml" "$other")" ] \
+      || fail "cursor and $other default skill lists differ"
+  done
+
+  # 6. The managed hook file: Cursor's beforeShellExecution entry, an absolute
+  # node path and the read-only guard, deny-only by construction.
+  render_with_data "$REPO_ROOT/home/dot_cursor/hooks.json.tmpl" "$out/hooks.json" "$data_work"
+  jq -e '
+    .version == 1
+    and (.hooks.beforeShellExecution | length == 1)
+    and (.hooks.beforeShellExecution[0].command | startswith("/"))
+    and (.hooks.beforeShellExecution[0].command | endswith("/.config/dcg/cursor-guard.mjs"))
+  ' "$out/hooks.json" >/dev/null || fail "the cursor hooks file is wrong: $(cat "$out/hooks.json")"
+  [ "$(jq -r '.hooks.beforeShellExecution[0].command | split(" ")[0]' "$out/hooks.json")" = "$(command -v node)" ] \
+    || fail "the hook does not name node's absolute path"
+  node --check "$REPO_ROOT/home/private_dot_config/exact_dcg/cursor-guard.mjs"
+  ! grep -qF 'answer("ask")' "$REPO_ROOT/home/private_dot_config/exact_dcg/cursor-guard.mjs" \
+    || fail "cursor-guard answers ask, which Cursor does not enforce"
+  grep -qF 'beforeShellExecution' "$REPO_ROOT/home/private_dot_config/exact_dcg/cursor-guard.mjs" \
+    || fail "cursor-guard does not name the hook it serves"
+}
+
+@test "rendered pi role prompts carry the role block and the Paseo addendum" {
+  local out="$BATS_TEST_TMPDIR/paseo-prompts" role body phrase
+  mkdir -p "$out"
+  local roles
+  roles="$(python3 -c 'import sys,tomllib; print(" ".join(sorted(tomllib.load(open(sys.argv[1],"rb"))["ai"]["roles"])))' "$REPO_ROOT/home/.chezmoidata/ai/roles.toml")"
+
+  for role in $roles; do
+    render_with_data "$REPO_ROOT/home/private_dot_config/exact_pi/exact_agent/exact_roles/${role}.md.tmpl" "$out/prompt-$role.md"
+    # Both halves come from the prompt library, so a block that stopped rendering
+    # is visible here rather than only inside a session.
+    body="$(grep -m 1 -v -e '^[[:space:]]*$' -e '^{{-' "$REPO_ROOT/home/.chezmoitemplates/base/ai/prompt/role-${role}.md")"
+    [ -n "$body" ] || fail "role block for $role has no prose"
+    grep -Fq "$body" "$out/prompt-$role.md" || fail "pi $role prompt lost its role block"
+    grep -Fq "Paseo started this session as the \`$role\` role" "$out/prompt-$role.md" \
+      || fail "pi $role prompt lost the Paseo addendum"
+    grep -Fq 'never start a subagent natively' "$out/prompt-$role.md" \
+      || fail "pi $role prompt lost the no-native-delegation rule"
+    ! grep -Fq '## Skills' "$out/prompt-$role.md" || fail "pi $role prompt repeats the conduct core"
+
+    # KTD18/KTD2: the Claude addendum file is the same addendum and nothing else.
+    # A Claude role session already got the role body through --agent, so a body
+    # here would deliver the role text twice.
+    render_with_data "$REPO_ROOT/home/private_dot_config/exact_pi/exact_agent/exact_roles/${role}-addendum.md.tmpl" "$out/addendum-$role.md"
+    grep -Fq "Paseo started this session as the \`$role\` role" "$out/addendum-$role.md" \
+      || fail "the $role addendum file lost the Paseo session block"
+    if grep -Fq "$body" "$out/addendum-$role.md"; then
+      fail "the $role addendum file repeats the role body a Claude session already loaded"
+    fi
+  done
+
+  # KTD18: the integration and owner duties are the orchestrator's alone.
+  grep -Fq '## Integrating the task' "$out/prompt-orchestrator.md" \
+    || fail "orchestrator prompt lost the integration duties"
+  for phrase in '## Integrating the task' 'Ask the owner once' '.paseo-task.md' 'disjoint files'; do
+    ! grep -Fq "$phrase" "$out/prompt-worker.md" || fail "worker prompt carries the orchestrator duty: $phrase"
+  done
+}
+
+@test "rendered Claude role agent files load through --agent from the role folder" {
+  local out="$BATS_TEST_TMPDIR/paseo-role-agents" role
+  mkdir -p "$out"
+  local roles
+  roles="$(python3 -c 'import sys,tomllib; print(" ".join(sorted(tomllib.load(open(sys.argv[1],"rb"))["ai"]["roles"])))' "$REPO_ROOT/home/.chezmoidata/ai/roles.toml")"
+
+  for role in $roles; do
+    local dir="$REPO_ROOT/home/private_dot_local/share/agents/roles/$role/.claude"
+    render_with_data "$dir/exact_agents/$role.md.tmpl" "$out/agent-$role.md"
+    # --agent reads the frontmatter, so the block opens on line 1, names the role,
+    # and closes before the prompt body.
+    [ "$(head -n 1 "$out/agent-$role.md")" = "---" ] || fail "Claude $role agent does not open frontmatter on line 1"
+    sed -n '2,/^---$/p' "$out/agent-$role.md" | grep -qx "name: $role" \
+      || fail "Claude $role agent frontmatter does not name $role"
+    # Every role agent must scope its tools one way or the other (allowlist, or the
+    # orchestrator's refuse list), so no edit can silently hand a role everything.
+    sed -n '2,/^---$/p' "$out/agent-$role.md" | grep -Eq '^(tools|disallowedTools):' \
+      || fail "Claude $role agent names neither tools: nor disallowedTools:"
+    # R36: a Paseo session never grants a tool that asks the owner, and the
+    # orchestrator additionally refuses Claude's built-in one by name.
+    if sed -n '2,/^---$/p' "$out/agent-$role.md" | grep -v '^disallowedTools:' |
+      grep -Eqi 'askuserquestion|ask_user|ask-user'; then
+      fail "Claude $role agent grants an ask-user tool"
+    fi
+    if [ "$role" = orchestrator ] &&
+      ! sed -n '2,/^---$/p' "$out/agent-$role.md" | grep '^disallowedTools:' |
+        tr ',' '\n' | sed 's/^ *//' | grep -qx 'AskUserQuestion'; then
+      fail "the Claude orchestrator agent does not refuse AskUserQuestion"
+    fi
+    # The role folder sees the library through one link; skillOverrides scopes it.
+    render_with_data "$dir/symlink_skills.tmpl" "$out/link-$role"
+    [ "$(cat "$out/link-$role")" = "$HOME/.local/share/agents/skills" ] \
+      || fail "role folder $role does not link the skill library"
+  done
 }
 
 @test "modify_ templates preserve user keys while enforcing managed settings and auth normalization" {
@@ -728,7 +1350,7 @@ PY
     "$REPO_ROOT/home/private_dot_config/claude/modify_settings.json" \
     '{"userCustomFlag": true, "agent": "stale", "disableAllHooks": true, "apiKeyHelper": "evil", "proxyAuthHelper": "evil", "enableAllProjectMcpServers": true, "autoMode": {"soft_deny": ["evil"], "classifyAllShell": false}, "extraKnownMarketplaces": {"rogue": {}}, "sandbox": {"excludedCommands": ["rm"]}, "mcpServers": {"delegate": {}}}' \
     "$out/claude.json" '{"host":{"profile":"personal"}}'
-  jq -e '.userCustomFlag == true and .agent == "orchestrator" and .disableAllHooks == false and (has("apiKeyHelper") | not) and (has("proxyAuthHelper") | not) and (has("enableAllProjectMcpServers") | not) and (has("mcpServers") | not) and (.autoMode | has("soft_deny") | not) and (.extraKnownMarketplaces | has("rogue") | not) and (.sandbox | has("excludedCommands") | not) and (.hooks.PreToolUse[0].hooks[0].command | contains("/.config/dcg/claude-guard.mjs"))' "$out/claude.json" >/dev/null
+  jq -e '.userCustomFlag == true and (has("agent") | not) and .disableAllHooks == false and (has("apiKeyHelper") | not) and (has("proxyAuthHelper") | not) and (has("enableAllProjectMcpServers") | not) and (has("mcpServers") | not) and (.autoMode | has("soft_deny") | not) and (.extraKnownMarketplaces | has("rogue") | not) and (.sandbox | has("excludedCommands") | not) and (.hooks.PreToolUse[0].hooks[0].command | contains("/.config/dcg/claude-guard.mjs"))' "$out/claude.json" >/dev/null
 
   render_modify_with_stdin \
     "$REPO_ROOT/home/private_dot_config/claude/modify_private_dot_claude.json" \
@@ -746,12 +1368,14 @@ PY
   jq -e '.userNote == "keep-me" and .defaultModel != "old" and .extensions == ["-builtin:llama.cpp"] and (has("bashMode") | not) and (.compaction | keys == ["modelOverrides"]) and (.compaction.modelOverrides | length > 0) and (.compaction.modelOverrides | to_entries | all(.value | keys | sort == ["keepRecentTokens","reserveTokens"])) and (has("enableInstallTelemetry") | not) and (has("powerline") | not) and (.retry == {"provider":{"maxRetries":3}}) and (has("theme") | not) and (has("warnings") | not)' "$out/pi.json" >/dev/null
 
   # pi-subagents: the concurrency pair is derived from the profile, the two
-  # display knobs are literals, and neither may overwrite a user key.
+  # display knobs are literals, neither may overwrite a user key, and the retired
+  # worktree lane keys are dropped even when a previous apply wrote them (KTD13).
   render_modify_with_stdin \
     "$REPO_ROOT/home/private_dot_config/exact_pi/exact_agent/extensions/exact_subagent/modify_config.json" \
-    '{"userKey": "keep-me"}' \
+    '{"userKey": "keep-me", "worktreeProvider": "auto", "worktreeBranchPrefix": "wt/sa/"}' \
     "$out/pi-subagent.json" '{"host":{"profile":"personal"}}'
-  jq -e '.userKey == "keep-me" and .forceTopLevelAsync == true and .asyncWidgetCollapsed == true and .inlineToolDisplay == "summary" and .globalConcurrencyLimit == (.maxActiveAsyncRunsPerSession + 1)' "$out/pi-subagent.json" >/dev/null
+  jq -e '.userKey == "keep-me" and .forceTopLevelAsync == true and .asyncWidgetCollapsed == true and .inlineToolDisplay == "summary" and .globalConcurrencyLimit == (.maxActiveAsyncRunsPerSession + 1) and (has("worktreeProvider") | not) and (has("worktreeBranchPrefix") | not)' "$out/pi-subagent.json" >/dev/null \
+    || fail "pi-subagents config kept a worktree lane key or lost a managed one"
 
   render_modify_with_stdin \
     "$REPO_ROOT/home/private_dot_config/exact_pi/exact_agent/modify_private_auth.json" \
@@ -1015,4 +1639,208 @@ PY
       | sed 's|.*/||' | LC_ALL="$locale" sort | tail -n 1)"
     [ "$last" = z-defaults.conf ] || fail "LC_ALL=$locale sorts $last after z-defaults.conf"
   done
+}
+
+@test "paseo is an opt-in capability: its switch gates the cask, the CLI and ~/.paseo" {
+  local out="$BATS_TEST_TMPDIR/paseo-install" name
+  mkdir -p "$out"
+
+  # R1/KTD9: off by default on every host, and WITH_PASEO forces it on outside a
+  # prompt. A toolchain that defaulted to on would install Paseo everywhere.
+  chezmoi --source "$REPO_ROOT" execute-template --init -f "$REPO_ROOT/home/.chezmoi.yaml.tmpl" </dev/null >"$out/config-off.yaml"
+  grep -qx '    paseo: false' "$out/config-off.yaml" || fail "a default render enables the paseo toolchain"
+  WITH_PASEO=1 chezmoi --source "$REPO_ROOT" execute-template --init -f "$REPO_ROOT/home/.chezmoi.yaml.tmpl" </dev/null >"$out/config-on.yaml"
+  grep -qx '    paseo: true' "$out/config-on.yaml" || fail "WITH_PASEO does not enable the paseo toolchain"
+  # The daemon's config always names the launcher, so the ai umbrella comes with it.
+  grep -qx '    ai: true' "$out/config-on.yaml" || fail "the paseo toolchain does not bring the ai umbrella"
+
+  # AE5: the switch owns the whole ~/.paseo tree, config and plugin alike.
+  render_with_data "$REPO_ROOT/home/.chezmoiignore.tmpl" "$out/ignore-off" '{"toolchains":{"ai":true}}'
+  render_with_data "$REPO_ROOT/home/.chezmoiignore.tmpl" "$out/ignore-on" '{"toolchains":{"ai":true,"paseo":true}}'
+  for name in '.paseo' '.paseo/**'; do
+    grep -Fqx "$name" "$out/ignore-off" || fail "the switch-off render still manages $name"
+    ! grep -Fqx "$name" "$out/ignore-on" || fail "the switch-on render ignores $name"
+  done
+
+  # KTD9: the `paseo` cask on macOS, and only while the switch is on.
+  local brewfile="$REPO_ROOT/home/private_dot_config/exact_brew/Brewfile.tmpl"
+  local darwin_on='{"host":{"arch":"arm64","distro":{"family":"darwin","id":"darwin"},"interactive":true,"profile":"personal","type":"laptop"},"toolchains":{"ai":true,"paseo":true}}'
+  local darwin_off='{"host":{"arch":"arm64","distro":{"family":"darwin","id":"darwin"},"interactive":true,"profile":"personal","type":"laptop"},"toolchains":{"ai":true}}'
+  render_with_data "$brewfile" "$out/Brewfile-on" "$darwin_on"
+  render_with_data "$brewfile" "$out/Brewfile-off" "$darwin_off"
+  grep -qx 'cask "paseo"' "$out/Brewfile-on" || fail "the switch-on Brewfile drops the paseo cask"
+  ! grep -qx 'cask "paseo"' "$out/Brewfile-off" || fail "the switch-off Brewfile still lists the paseo cask"
+
+  # KTD9: macOS takes the cask, so the CLI package belongs to Linux and WSL2.
+  printf '%s\n' '{{ includeTemplate "base/packages/collect-packages" (dict "root" . "manager" "mise" "format" "install") }}' >"$out/collect.tmpl"
+  render_with_data "$out/collect.tmpl" "$out/mise-linux" '{"host":{"arch":"amd64","distro":{"family":"linux","id":"ubuntu"},"profile":"personal","type":"desktop"},"toolchains":{"ai":true,"paseo":true}}'
+  render_with_data "$out/collect.tmpl" "$out/mise-darwin" '{"host":{"arch":"arm64","distro":{"family":"darwin","id":"darwin"},"profile":"personal","type":"laptop"},"toolchains":{"ai":true,"paseo":true}}'
+  grep -Fqw 'npm:@getpaseo/cli' "$out/mise-linux" || fail "the Linux render does not install the Paseo CLI"
+  ! grep -Fq '@getpaseo/cli' "$out/mise-darwin" || fail "the macOS render installs the CLI beside the cask"
+}
+
+@test "paseo config merges only the managed keys and starts every pair through the launcher" {
+  local out="$BATS_TEST_TMPDIR/paseo-config" plugin="$REPO_ROOT/home/dot_paseo/modify_config.json"
+  mkdir -p "$out"
+
+  # Expectations come from the data, not from this file: a pair added to
+  # paseo.toml must appear in the render, and a render inventing one fails.
+  local spec="$out/spec.json"
+  python3 - "$REPO_ROOT" >"$spec" <<'PY'
+import json, pathlib, sys, tomllib
+
+ai = pathlib.Path(sys.argv[1]) / "home/.chezmoidata/ai"
+paseo = tomllib.loads((ai / "paseo.toml").read_text())["ai"]["paseo"]
+roles = tomllib.loads((ai / "roles.toml").read_text())["ai"]["roles"]
+spec = {
+    "builtins": ["claude", "codex", "copilot", "opencode", "pi", "omp"],
+    # Paseo 0.18.2's terminal tools, which only an orchestrator has removed.
+    "terminalTools": ["capture_terminal", "create_terminal", "kill_terminal", "list_terminals", "send_terminal_keys"],
+    "notes": {name: rd["description"] for name, rd in roles.items()},
+    "profiles": {},
+}
+for profile, data in paseo["profiles"].items():
+    pairs = {}
+    for pair in data["pairs"]:
+        agent, role = pair["agent"], pair["role"]
+        # `extends` takes the built-ins plus "acp" only, and Paseo picks its
+        # Cursor client by provider id, so that pair is id `cursor`.
+        pid = "cursor" if agent == "cursor" else pair.get("id", f"{agent}-{role}")
+        pairs[pid] = {
+            "agent": agent,
+            "role": role,
+            "extends": "acp" if agent == "cursor" else agent,
+            "orchestrator": role == "orchestrator",
+        }
+    spec["profiles"][profile] = pairs
+print(json.dumps(spec))
+PY
+
+  check_paseo_config() { # $1 rendered config, $2 profile, $3 expected listen
+    jq -e --slurpfile spec "$spec" --arg profile "$2" --arg listen "$3" --arg home "$HOME" '
+      . as $root
+      | ($spec[0]) as $s
+      | ($s.profiles[$profile]) as $pairs
+      | ($root.agents.providers | keys | sort) as $all
+      | ($all - ($s.builtins | sort)) == ($pairs | keys)
+      and ([$s.builtins[] as $b | $root.agents.providers[$b].enabled == false] | all)
+      and ([$pairs | to_entries[] | .key as $id | .value as $p
+        | ($root.agents.providers[$id]) as $prov
+        | ($prov.command == [$home + "/.local/bin/agent", $p.agent, "--role", $p.role])
+          and ($prov.extends == $p.extends)
+          and ($prov.enabled == true)
+          and ($prov.label | length > 0)
+          and (if $p.orchestrator
+            then ($prov.paseoTools.enabled == true)
+              and (($prov.paseoTools.disabledTools | sort) == ($s.terminalTools | sort))
+            else ($prov.paseoTools.enabled == false) and ($prov.paseoTools | has("disabledTools") | not)
+            end)
+      ] | all)
+      and ($root.daemon.listen == $listen)
+      and ($root.daemon.relay.enabled == false)
+      and ($root.daemon.mcp.enabled == true)
+      and ($root.agents.skills.selection == {mode: "custom", skills: []})
+      and ($root.pluginsEnabled == true)
+      and ($root.plugins["sandbox-launch-wrap"] ==
+        {source: "directory", path: ($home + "/.paseo/plugins/sandbox-launch-wrap"), enabled: true})
+      and (($root.daemon.agentProfiles | map(.id) | sort) == ($pairs | keys))
+      and ([$root.daemon.agentProfiles[] as $ap
+        | ($pairs[$ap.id]) as $p
+        | ($ap.provider == $ap.id)
+          and ($ap.name | length > 0)
+          and ($ap.notes == $s.notes[$p.role])
+          and (($ap | has("model")) | not)
+          and (if $p.agent == "cursor"
+            then (($ap.systemPrompt | length) > 4000)
+              and ($ap.systemPrompt | contains("## Communication"))
+              and ($ap.systemPrompt | contains("## Paseo session"))
+              and ($ap.systemPrompt | contains("## Integrating the task"))
+            else (($ap | has("systemPrompt")) | not)
+            end)
+      ] | all)
+    ' "$1" >/dev/null || fail "$2 render is wrong: $(cat "$1")"
+  }
+
+  # R3: the Macs listen on loopback with the relay off, per profile.
+  local mac_personal='{"host":{"arch":"arm64","distro":{"family":"darwin","id":"darwin"},"profile":"personal","type":"laptop"},"toolchains":{"ai":true,"paseo":true}}'
+  local mac_work='{"host":{"arch":"arm64","distro":{"family":"darwin","id":"darwin"},"profile":"work","type":"laptop"},"toolchains":{"ai":true,"paseo":true}}'
+  render_modify_with_stdin "$plugin" '{}' "$out/personal.json" "$mac_personal"
+  check_paseo_config "$out/personal.json" personal '127.0.0.1:6767'
+  # AE6: the work host offers the two orchestrators and the pi roles, no Claude pair.
+  render_modify_with_stdin "$plugin" '{}' "$out/work.json" "$mac_work"
+  check_paseo_config "$out/work.json" work '127.0.0.1:6767'
+  ! grep -q '"claude-' "$out/work.json" || fail "the work render offers a Claude pair"
+  # R3: WSL2 renders only, and still listens on loopback without a prompt.
+  render_modify_with_stdin "$plugin" '{}' "$out/wsl.json" '{"host":{"arch":"amd64","distro":{"family":"linux","id":"ubuntu"},"profile":"work","paseo_listen":"","type":"wsl"},"toolchains":{"ai":true,"paseo":true}}'
+  check_paseo_config "$out/wsl.json" work '127.0.0.1:6767'
+
+  # R4: the Linux server takes its bind address from the host prompt, and the
+  # existing password hash and unknown UI keys survive the merge.
+  local window="$BATS_TEST_TMPDIR/paseo-window" bcrypt
+  bcrypt='$2b$12$'"$(printf 'a%.0s' {1..53})"
+  jq -cn --arg h "$bcrypt" '{daemon: {auth: {password: $h}, listen: "0.0.0.0:6767"}, userTheme: "starry", uiSidebar: {width: 320}}' >"$window"
+  local linux_ok='{"host":{"arch":"amd64","distro":{"family":"linux","id":"ubuntu"},"paseo_listen":"100.64.0.2:6767","profile":"personal","type":"desktop"},"toolchains":{"ai":true,"paseo":true}}'
+  render_modify_with_stdin "$plugin" "$(cat "$window")" "$out/linux.json" "$linux_ok"
+  check_paseo_config "$out/linux.json" personal '100.64.0.2:6767'
+  jq -e --arg h "$bcrypt" '.daemon.auth.password == $h and .userTheme == "starry" and .uiSidebar.width == 320' "$out/linux.json" >/dev/null \
+    || fail "the Linux render dropped the password hash or a user-owned key"
+
+  # Each of these Linux renders must fail rather than expose the daemon.
+  render_modify_with_stdin "$plugin" '{}' "$out/linux-empty.json" \
+    '{"host":{"arch":"amd64","distro":{"family":"linux","id":"ubuntu"},"paseo_listen":"","profile":"personal","type":"desktop"},"toolchains":{"ai":true,"paseo":true}}' 2>"$out/empty.err" \
+    && fail "the Linux render accepted an empty listen address"
+  grep -Fq 'paseo_listen is empty' "$out/empty.err" || fail "the empty-listen failure does not name the key: $(cat "$out/empty.err")"
+  render_modify_with_stdin "$plugin" "$(cat "$window")" "$out/linux-any.json" \
+    '{"host":{"arch":"amd64","distro":{"family":"linux","id":"ubuntu"},"paseo_listen":"0.0.0.0:6767","profile":"personal","type":"desktop"},"toolchains":{"ai":true,"paseo":true}}' 2>"$out/any.err" \
+    && fail "the Linux render accepted an all-interfaces listen address"
+  grep -Fq 'never bind all interfaces' "$out/any.err" || fail "the 0.0.0.0 failure does not explain itself: $(cat "$out/any.err")"
+  render_modify_with_stdin "$plugin" '{"daemon": {"listen": "127.0.0.1:6767"}}' "$out/linux-nohash.json" "$linux_ok" 2>"$out/nohash.err" \
+    && fail "the Linux render accepted a config with no password hash"
+  grep -Fq 'bcrypt hash' "$out/nohash.err" || fail "the password failure does not name the hash: $(cat "$out/nohash.err")"
+}
+
+@test "the paseo plugin manifest and server entry wrap terminals and setup scripts" {
+  local out="$BATS_TEST_TMPDIR/paseo-plugin" dir="$REPO_ROOT/home/dot_paseo/plugins/sandbox-launch-wrap"
+  mkdir -p "$out"
+
+  # The manifest is what Paseo reads before it loads the directory plugin.
+  jq -e '.id == "sandbox-launch-wrap" and (.name | length > 0) and (.requirements.paseo | test("^>=0\\.18"))' \
+    "$dir/paseo-plugin.json" >/dev/null || fail "the plugin manifest is wrong: $(cat "$dir/paseo-plugin.json")"
+
+  # The host supplies the plugin context, so the module must load with no SDK
+  # installed beside it; only the launcher path is rendered into it.
+  render_with_data "$dir/index.server.ts.tmpl" "$out/index.server.mjs"
+  ! grep -q '@getpaseo' "$out/index.server.mjs" || fail "the plugin entry imports the Paseo SDK"
+  node --check "$out/index.server.mjs" || fail "the plugin entry is not a loadable module"
+
+  # Both hooks must return the request with the launcher's wrap and nothing else
+  # changed: Paseo rejects a hook that touches a read-only request field.
+  cat >"$out/run.mjs" <<'EOF'
+import assert from "node:assert/strict";
+
+const [, , entry, home] = process.argv;
+const module = await import(entry);
+const hooks = {};
+module.default({ addHook: (name, handler) => { hooks[name] = handler; } });
+
+const wrap = [`${home}/.local/bin/agent`, "exec", "--tier", "worker", "--"];
+const requests = {
+  "terminal.create.before": {
+    workspaceId: "w", cwd: "/tmp", source: "client", name: null,
+    command: null, args: [], input: null, env: {},
+  },
+  "command.run.before": {
+    workspaceId: null, cwd: "/tmp", purpose: "setup", command: "echo hi", env: {},
+  },
+};
+for (const [name, request] of Object.entries(requests)) {
+  assert.equal(typeof hooks[name], "function", `hook ${name} is not registered`);
+  const result = hooks[name]({ ...request });
+  assert.deepEqual(result.wrap, wrap, `hook ${name} does not select the launcher wrap`);
+  for (const [key, value] of Object.entries(request)) {
+    assert.deepEqual(result[key], value, `hook ${name} changed ${key}`);
+  }
+}
+EOF
+  node "$out/run.mjs" "$out/index.server.mjs" "$HOME" || fail "the plugin does not wrap both hooks with the launcher"
 }
