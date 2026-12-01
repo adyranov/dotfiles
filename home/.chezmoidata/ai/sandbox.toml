@@ -47,6 +47,9 @@ deny = [
 extends = ["mise-dev"]
 # Shared directories every agent may read: git's empty init.templateDir.
 read = ["~/.config/git/hooks-template"]
+# A host is reachable only through a control master the operator opened outside the
+# sandbox, so this grants those hosts and nothing else; base section, every profile gets it.
+unix_socket_dir = ["~/.local/share/ssh/agent-join"]
 # Files every agent may read (nono filesystem.read_file). Git's global-config
 # include chain: an unreadable include is fatal for git, not a skip. Listed per
 # file so ~/.config/git/credentials stays hidden; missing files are harmless.

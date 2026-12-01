@@ -615,6 +615,7 @@ PY
       and ((.filesystem.allow // []) | map(endswith("/.config/dcg")) | any | not)
       and ((.filesystem.read // []) | map(endswith("/.config/dcg")) | any)
       and ((.filesystem.read // []) | map(endswith("/.config/git/hooks-template")) | any)
+      and ((.filesystem.unix_socket_dir // []) | map(endswith("/.local/share/ssh/agent-join")) | any)
       and ((.filesystem.read // []) | index("/opt/local") != null)
       and ((.network.open_port // []) | index(7437) != null)
       and ((.network.open_port // []) | index(8321) != null)
@@ -667,6 +668,11 @@ PY
     jq -e --arg p "$HOME/.config/worktrunk/config.toml" '(.filesystem.read_file // []) | index($p) != null' \
       "$BATS_TEST_TMPDIR/intel-${agent}.json" >/dev/null \
       || fail "rendered ${agent} profile read_file lacks $HOME/.config/worktrunk/config.toml"
+    # SSH reach is a base-section grant: the agent-join socket dir must be in every
+    # darwin profile, or a joined host is unreachable from inside the sandbox.
+    jq -e --arg p "$HOME/.local/share/ssh/agent-join" '(.filesystem.unix_socket_dir // []) | index($p) != null' \
+      "$BATS_TEST_TMPDIR/intel-${agent}.json" >/dev/null \
+      || fail "rendered ${agent} profile unix_socket_dir lacks $HOME/.local/share/ssh/agent-join"
   done
 
   # Read-only Claude settings overlay in ~/.config/dcg/ disables built-in sandbox (nono owns it)
@@ -980,4 +986,33 @@ PY
   run env HOME="$legacy" XDG_DATA_HOME="$BATS_TEST_TMPDIR/xdg-data" XDG_CONFIG_HOME="$BATS_TEST_TMPDIR/xdg-config" sh "$migrated"
   [ "$status" -eq 0 ] || fail "rendered script exited $status: $output"
   [ -z "$output" ] || fail "migrated ~/.gnupg still prints a hint: $output"
+}
+
+@test "wildcard ssh defaults are named last so specific host blocks win" {
+  local dir="$REPO_ROOT/home/private_dot_config/exact_private_ssh/exact_config.d"
+  assert_file_exists "$dir/z-defaults.conf"
+  [ ! -e "$dir/common.conf" ] || fail "common.conf is back, and it sorts before every Host block"
+
+  # OpenSSH keeps the first value it obtains, so one file only may own `Host *`,
+  # and it must be the one that sorts last. Encrypted entries cannot be read here,
+  # so this covers every readable file; the .age ones fall to the sort check below.
+  local f declared=()
+  for f in "$dir"/*.conf "$dir"/*.conf.age; do
+    [ -f "$f" ] || continue
+    if grep -aqE '^Host[[:space:]]+\*([[:space:]]|$)' "$f"; then
+      declared+=("$(basename "$f")")
+    fi
+  done
+  [ "${#declared[@]}" -eq 1 ] || fail "Host * stanza declared by more than one file: ${declared[*]}"
+  [ "${declared[0]}" = z-defaults.conf ] \
+    || fail "Host * stanza belongs to ${declared[0]}, which does not load last"
+
+  # config.d/*.conf is included in glob order, and glob order follows the locale,
+  # so both the byte and the en_US collation must put the defaults last.
+  local locale last
+  for locale in C en_US.UTF-8; do
+    last="$(LC_ALL="$locale" printf '%s\n' "$dir"/*.conf "$dir"/*.conf.age \
+      | sed 's|.*/||' | LC_ALL="$locale" sort | tail -n 1)"
+    [ "$last" = z-defaults.conf ] || fail "LC_ALL=$locale sorts $last after z-defaults.conf"
+  done
 }
