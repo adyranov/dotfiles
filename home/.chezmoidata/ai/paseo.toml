@@ -1,30 +1,34 @@
-# Curated Paseo pairs: one provider and one agent profile per (agent, role) on
-# each host profile. Nothing else is offered, because a weak pair costs quota or
-# cannot be scoped. A pair carries no model route (the role's own route decides
-# it: role_routes in models.toml, else the profile's default_preset) and no
-# sandbox tier (that is the role's own `sandbox` in roles.toml).
+# Curated Paseo roles: which harness runs each role on each host profile. One
+# provider and one agent profile come out of every (agent, role) in these maps,
+# and nothing else is offered, because a weak pair costs quota or cannot be
+# scoped, and the full matrix would put every harness behind every role. A pair
+# carries no model route (the role's own route decides it: role_routes in
+# models.toml, else the profile's default_preset) and no sandbox tier (that is the
+# role's own `sandbox` in roles.toml).
 [ai.paseo]
 port = 6767
 
-[ai.paseo.profiles.personal]
-pairs = [
-  { agent = "claude", role = "orchestrator" },
-  { agent = "pi", role = "explorer" },
-  { agent = "pi", role = "researcher" },
-  { agent = "pi", role = "reviewer" },
-  { agent = "pi", role = "worker" }
-]
+# Which harness runs each role on this host profile. The role is the key, so it
+# cannot appear twice and a missing role is visible rather than implied. Values are
+# always a list, even with one agent, so the renderer has one shape to read: the
+# first agent in a list is the one Paseo starts; any further agent runs the same
+# role as an alternate, which is how the work profile keeps a second orchestrator.
+# The provider id is derived, `<agent>-<role>`, except the cursor harness, whose id
+# is exactly `cursor`; the renderer holds that rule.
+[ai.paseo.profiles.personal.roles]
+orchestrator = ["claude"]
+explorer = ["pi"]
+researcher = ["pi"]
+reviewer = ["pi"]
+worker = ["pi"]
 
-[ai.paseo.profiles.work]
-pairs = [
-  { agent = "cursor", role = "orchestrator" },
-  # The pi orchestrator on Copilot is the fallback for the Cursor one (Cursor was
-  # rebranded and `cursor-agent`'s future is unstated), so it keeps its own
-  # provider id instead of inheriting the profile default; its route still comes
-  # from role_routes in models.toml.
-  { agent = "pi", id = "pi-orchestrator", role = "orchestrator" },
-  { agent = "pi", role = "explorer" },
-  { agent = "pi", role = "researcher" },
-  { agent = "pi", role = "reviewer" },
-  { agent = "pi", role = "worker" }
-]
+[ai.paseo.profiles.work.roles]
+# The pi orchestrator on Copilot is the alternate for the Cursor one (Cursor was
+# rebranded and `cursor-agent`'s future is unstated), so it keeps its own derived
+# provider id, `pi-orchestrator`, rather than sharing the started one; its route
+# still comes from role_routes in models.toml.
+orchestrator = ["cursor", "pi"]
+explorer = ["pi"]
+researcher = ["pi"]
+reviewer = ["pi"]
+worker = ["pi"]

@@ -14,7 +14,7 @@ description: {{ $rd.description | toYaml | trim }}
 model: {{ $bigRoute.model }}
 effort: {{ $effort }}
 {{- /* Refuse the two things a Paseo session must never do: edit (it delegates
-    every edit) and ask the owner (Paseo owns all owner interaction, R36). The
+    every edit) and ask the owner (Paseo owns all owner interaction). The
     Agent tool needs no entry: a role launch denies it at the launcher. And this
     file names no `tools:` allowlist, so every MCP tool — Paseo's own
     `mcp__paseo__*` included — stays reachable, which is how a started
@@ -25,15 +25,14 @@ disallowedTools: Edit, Write, NotebookEdit, WebFetch, WebSearch, AskUserQuestion
 {{ includeTemplate "base/ai/roles/orchestrator" . | trim }}
 
 ## Paseo pairs
-{{- /* The pairs this host's daemon offers, from ai.paseo.profiles. The id is the
-    one Paseo starts a session by: a pair's explicit `id`, else `<agent>-<role>`,
-    with cursor named without a role suffix (the rule `~/.paseo/config.json`
-    renders). An orchestrator starts helpers, never a second orchestrator. */}}
-{{- range $pair := dig "pairs" list (index $.ai.paseo.profiles .host.profile) }}
-{{-   if ne $pair.role "orchestrator" }}
-{{-     $id := printf "%s-%s" $pair.agent $pair.role }}
-{{-     if eq $pair.agent "cursor" -}}{{- $id = "cursor" -}}{{- end }}
-{{-     $id = get $pair "id" | default $id }}
-- `{{ $id }}` — {{ $pair.role }} session on {{ $pair.agent }}
+{{- /* The pairs this host's daemon offers, from ai.paseo.profiles: each role maps
+    to the harnesses that run it, in the order the daemon starts them, so a role
+    with two harnesses names both. The id is the one Paseo starts a session by.
+    An orchestrator starts helpers, never a second orchestrator. */}}
+{{- range $role, $agents := dig "roles" dict (index $.ai.paseo.profiles .host.profile) }}
+{{-   if ne $role "orchestrator" }}
+{{-     range $agent := $agents }}
+- `{{ includeTemplate "base/ai/paseo/provider-id" (dict "agent" $agent "role" $role) }}` — {{ $role }} session on {{ $agent }}
+{{-     end }}
 {{-   end }}
 {{- end }}
