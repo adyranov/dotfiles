@@ -1,5 +1,5 @@
 {{- /* The launcher refuses a default or orchestrator session whose managed agent
-  config drifted (KTD4 config-root fallback). Hash the rendered files a lower
+  config drifted (the config-root fallback). Hash the rendered files a lower
   role tier cannot write into ~/.local/share/agents/managed.sha256, a
   `sha256sum -c` file with absolute paths, so it verifies from any cwd. It runs
   after the files land, atomically, and leaves a correct manifest alone.

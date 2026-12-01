@@ -40,7 +40,7 @@
 {{- /* `profiles` scopes a package entry to named host profiles; it is declared in
   the data rather than as a render-time condition, and stripped from the output. */ -}}
 {{- /* Default skills: one absolute library path per declared name, because the
-  library is wired explicitly and pi reads no shared skills dir (KTD3). */ -}}
+  library is wired explicitly and pi reads no shared skills dir. */ -}}
 {{- $skills := list -}}
 {{- range $s := get $pi "skills" | default list -}}
 {{-   $skills = append $skills (printf "%s/.local/share/agents/skills/%s" $.chezmoi.homeDir $s) -}}

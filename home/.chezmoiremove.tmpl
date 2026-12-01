@@ -4,7 +4,7 @@ Never removes logins, sessions, or runtime state.
 Sole exception: a retired harness's whole tree is removed, including its stored
 credentials, because a stale credential must not survive on hosts that used them.
 */ -}}
-{{- /* Legacy executed caches moved out of ~/.cache (R8). */}}
+{{- /* Legacy executed caches moved out of ~/.cache. */}}
 .cache/gitstatus
 .cache/gitstatus/**
 .cache/p10k-*
@@ -39,7 +39,7 @@ credentials, because a stale credential must not survive on hosts that used them
 .config/iterm2/**
 .config/rpiv-ask-user-question
 .config/rpiv-ask-user-question/**
-{{- /* Retired pi-claude-bridge state directory (R22). */}}
+{{- /* Retired pi-claude-bridge state directory. */}}
 .local/state/pi/claude-bridge
 .local/state/pi/claude-bridge/**
 {{- /* Retired wget config (wget dropped from core packages). */}}
@@ -67,7 +67,7 @@ Library/Application Support/greyproxy
 .config/opencode/oh-my-opencode-slim/verifier_append.md
 .config/opencode/oh-my-opencode-slim/librarian_append.md
 {{- /* Retired shared skills folder: skills live in ~/.local/share/agents/skills
-       now (KTD3), so the old library directory is pruned here. Claude's own skills
+       now, so the old library directory is pruned here. Claude's own skills
        folder needs no entry: per-skill links replace the old directory symlink when
        the exact_ dir applies. chezmoi hard-fails with "inconsistent state" when a
        remove entry matches a managed target, so a retirement that becomes a managed

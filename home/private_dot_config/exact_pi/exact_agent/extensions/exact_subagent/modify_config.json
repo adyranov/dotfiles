@@ -9,7 +9,7 @@
 {{-   end -}}
 {{- end -}}
 {{- $limit := includeTemplate "base/ai/agents/resolve-subagent-limit" (dict "root" .) | int -}}
-{{- /* Child lanes are retired (KTD13): the default session delegates to one
+{{- /* Child lanes are retired: the default session delegates to one
       read-only explorer and creates no worktree. A stale value left in the user's
       file would keep pi-subagents naming wt/ branches, so both keys are dropped
       rather than merely unmanaged. */ -}}

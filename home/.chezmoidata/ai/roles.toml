@@ -28,7 +28,7 @@ permission = "interactive"
 # its own: it runs on a provider with no extension (the profile decides which).
 pi_extensions = []
 sandbox = "orchestrator"
-# The default list plus `paseo` (R35): every other CE skill stays installed in
+# The default list plus `paseo`: every other CE skill stays installed in
 # the library and unwired, because this role delegates through Paseo, not CE's
 # own drivers.
 skills = [

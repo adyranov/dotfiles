@@ -51,8 +51,8 @@ opencode-zen = ["claude-opus-5-5", "claude-sonnet-5-5", "kimi-k3.1-pro", "glm-5.
 openrouter = ["anthropic/claude-opus-5.5", "openai/gpt-6.2-astra", "openai/gpt-6.2-sol", "z-ai/glm-5.3", "google/gemini-4-neon", "deepseek/deepseek-v4.1-flash", "openai/gpt-6-luna"]
 
 # A pinned role names its own route — one "provider/model:thinking" spec — so
-# /preset and the profile default can never move it onto the workers' model
-# (R13). Home review is a frontier model through OpenRouter, a different vendor
+# /preset and the profile default can never move it onto the workers' model.
+# Home review is a frontier model through OpenRouter, a different vendor
 # from the local worker.
 #
 # A pin is a pi route. A Claude role session keeps the claude_preset tier for its
@@ -159,8 +159,8 @@ cursor = ["composer-2.5", "grok-4.7", "grok-4.7-500k"]
 github-copilot = ["gpt-6.2-sol", "gpt-6.1-terra", "gemini-3.8-flash", "claude-sonnet-5.5", "gpt-6-luna"]
 
 # A pinned role names its own route — one "provider/model:thinking" spec — so
-# /preset and the profile default can never move it onto the workers' model
-# (R13). The orchestrator is the Copilot fallback for the Cursor orchestrator, on
+# /preset and the profile default can never move it onto the workers' model.
+# The orchestrator is the Copilot fallback for the Cursor orchestrator, on
 # terra at top effort; the reviewer is sol, the family the terra workers do not
 # run, so a review is never the worker's own model grading itself.
 #

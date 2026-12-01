@@ -1,7 +1,7 @@
-{{- /* Paseo plugin (KTD6, R15): every terminal and worktree command starts
+{{- /* Paseo plugin: every terminal and worktree command starts
     through the launcher in the worker tier, so nothing Paseo spawns skips nono.
     The host hands this module its context and the daemon runs on launchd's
-    minimal PATH, so the wrap names the launcher by absolute path (KTD15) and
+    minimal PATH, so the wrap names the launcher by absolute path and
     imports nothing — no SDK package has to be installed beside it. */ -}}
 const LAUNCHER = "{{ .chezmoi.homeDir }}/.local/bin/agent";
 

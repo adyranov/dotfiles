@@ -56,7 +56,7 @@ default_mode = "auto"
 fallback_model = ["claude-sonnet-5-5"]
 isolate_peer_machines = true
 notif_channel = "ghostty"
-# KTD13: a plain session gets the built-in Explore helper and nothing else, so
+# A plain session gets the built-in Explore helper and nothing else, so
 # the three other built-in agents are denied.
 permissions_deny = ["Agent(general-purpose)", "Agent(fork)", "Agent(Plan)"]
 spinner_tips = false

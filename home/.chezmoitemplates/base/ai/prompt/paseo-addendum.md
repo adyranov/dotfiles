@@ -1,4 +1,4 @@
-{{- /*Appended to every Paseo role session's system prompt (KTD18). Paseo is the only delegator, so the addendum carries the round's limits and, for the orchestrator alone, the integration and owner-facing duties. Args: root, role.*/ -}}
+{{- /*Appended to every Paseo role session's system prompt. Paseo is the only delegator, so the addendum carries the round's limits and, for the orchestrator alone, the integration and owner-facing duties. Args: root, role.*/ -}}
 {{- $role := .role -}}
 {{- $limit := includeTemplate "base/ai/agents/resolve-subagent-limit" (dict "root" .root) | int -}}
 

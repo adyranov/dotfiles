@@ -108,7 +108,7 @@
 
   {{- $_ := set $toolchainsEnabled $t (or $with (and (not (or $withoutAll $without)) true)) -}}
 {{- end -}}
-{{- /* Paseo is an opt-in capability on every host (R1), not a default
+{{- /* Paseo is an opt-in capability on every host, not a default
        toolchain: outside an interactive selection only WITH_PASEO turns it on. */ -}}
 {{- $_ := set $toolchainsEnabled "paseo" (or (eq (env "WITH_PASEO" | lower) "1") (eq (env "WITH_PASEO" | lower) "true")) -}}
 
@@ -172,7 +172,7 @@
 
   {{- /* The Linux server is the one host whose daemon is not on loopback, so
          its listen address is a host fact asked once and never stored in the
-         repo (R4): an empty or all-interfaces value fails the config render. */ -}}
+         repo: an empty or all-interfaces value fails the config render. */ -}}
   {{- if and (get $toolchainsEnabled "paseo") (eq $distro.family "linux") (not $isWSL) -}}
     {{- $paseoListen = promptStringOnce $data.host "paseo_listen" "🔗 Paseo daemon listen address (tailnet host:port)" $paseoListen -}}
   {{- end -}}
@@ -230,7 +230,7 @@
                         (eq (env (printf "WITHOUT_%s" (upper $a)) | lower) "true")) -}}
     {{- $aiOn := get $toolchainsEnabled "ai" -}}
     {{- /* cursor-agent is work-only: it is curated for the work orchestrator
-           role, and no personal host holds a Cursor seat (KTD9). */ -}}
+           role, and no personal host holds a Cursor seat. */ -}}
     {{- $default := $aiOn -}}
     {{- if eq $a "cursor" -}}{{- $default = and $aiOn (eq $profile "work") -}}{{- end -}}
     {{- $_ := set $toolchainsEnabled $a (or $with (and $default (not $without))) -}}
