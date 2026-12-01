@@ -1,0 +1,5 @@
+{{- /* Paseo addendum for a Claude role session (KTD18, KTD2): the addendum alone,
+    which the launcher hands Claude with --append-system-prompt-file. The role body
+    is never repeated here, because `--agent` already loaded this role's own agent
+    file. pi takes the body-plus-addendum `<role>.md` instead. */ -}}
+{{ includeTemplate "base/ai/prompt/paseo-addendum.md" (dict "root" . "role" "researcher") | trim }}

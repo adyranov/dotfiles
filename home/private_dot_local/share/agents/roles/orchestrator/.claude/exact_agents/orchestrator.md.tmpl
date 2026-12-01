@@ -1,0 +1,39 @@
+{{- /* Claude Code orchestrator agent: the role file a `--role orchestrator` launch
+    hands Claude through `--agent`, plus `--add-dir` on the role folder. */ -}}
+{{- $claude := .ai.agents.claude -}}
+{{- $rd := .ai.roles.orchestrator -}}
+{{- $prof := index .ai.profiles .host.profile -}}
+{{- $presetName := dig "claude_preset" $claude.preset $prof -}}
+{{- $preset := dig "presets" $presetName dict $prof -}}
+{{- if not $preset -}}{{- $preset = dig "presets" $presetName dict .ai -}}{{- end -}}
+{{- $bigRoute := includeTemplate "base/ai/parse-route" (dict "spec" (first $preset.tiers.big) "providers" .ai.providers) | mustFromJson -}}
+{{- $effort := ternary $claude.tier_routing.thinking_off_effort $bigRoute.thinking (eq $bigRoute.thinking "off") -}}
+---
+name: orchestrator
+description: {{ $rd.description | toYaml | trim }}
+model: {{ $bigRoute.model }}
+effort: {{ $effort }}
+{{- /* Refuse the two things a Paseo session must never do: edit (it delegates
+    every edit) and ask the owner (Paseo owns all owner interaction, R36). The
+    Agent tool needs no entry: a role launch denies it at the launcher. And this
+    file names no `tools:` allowlist, so every MCP tool — Paseo's own
+    `mcp__paseo__*` included — stays reachable, which is how a started
+    orchestrator can begin worker sessions at all. */}}
+disallowedTools: Edit, Write, NotebookEdit, WebFetch, WebSearch, AskUserQuestion
+---
+
+{{ includeTemplate "base/ai/roles/orchestrator" . | trim }}
+
+## Paseo pairs
+{{- /* The pairs this host's daemon offers, from ai.paseo.profiles. The id is the
+    one Paseo starts a session by: a pair's explicit `id`, else `<agent>-<role>`,
+    with cursor named without a role suffix (the rule `~/.paseo/config.json`
+    renders). An orchestrator starts helpers, never a second orchestrator. */}}
+{{- range $pair := dig "pairs" list (index $.ai.paseo.profiles .host.profile) }}
+{{-   if ne $pair.role "orchestrator" }}
+{{-     $id := printf "%s-%s" $pair.agent $pair.role }}
+{{-     if eq $pair.agent "cursor" -}}{{- $id = "cursor" -}}{{- end }}
+{{-     $id = get $pair "id" | default $id }}
+- `{{ $id }}` — {{ $pair.role }} session on {{ $pair.agent }}
+{{-   end }}
+{{- end }}

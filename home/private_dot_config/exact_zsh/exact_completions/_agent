@@ -1,22 +1,37 @@
 #compdef agent
 # zsh completion for the agent launcher (~/.local/bin/agent).
-# Level 1: agent names and aliases; level 2: the launcher flags. The launcher
-# has no named profiles: any other word or flag is forwarded to the agent
-# binary and is not completed here. claude's -w is the native-worktree
-# opt-in.
+# Level 1: agent names, aliases and the exec mode; level 2: the launcher flags.
+# The launcher has no named profiles: any other word or flag is forwarded to the
+# agent binary and is not completed here. claude's -w is the native-worktree
+# opt-in, --role starts a Paseo role session and --tier names a plain command's
+# sandbox tier.
 
 if (( CURRENT == 2 )); then
-  _values 'agent' 'pi' 'claude' 'cc'
+  _values 'agent' 'pi' 'claude' 'cc' 'cursor' 'exec'
   return
 fi
+
+case "${words[CURRENT-1]}" in
+  --role)
+    _values 'role' 'orchestrator' 'explorer' 'researcher' 'worker' 'reviewer'
+    return
+    ;;
+  --tier)
+    _values 'tier' 'orchestrator' 'worker' 'readonly'
+    return
+    ;;
+esac
 
 case "${words[2]}" in
   claude|cc)
     _values 'agent flags' \
-      '-h' '--help' '--print-env' '--no-sandbox' '-w'
+      '-h' '--help' '--print-env' '--no-sandbox' '-w' '--role'
+    ;;
+  exec)
+    _values 'agent exec flags' '--tier' '--'
     ;;
   *)
     _values 'agent flags' \
-      '-h' '--help' '--print-env' '--no-sandbox'
+      '-h' '--help' '--print-env' '--no-sandbox' '--role'
     ;;
 esac
