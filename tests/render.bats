@@ -329,7 +329,7 @@ PYPIN
   # managed if it is re-included by name; the remove list must not eat it either.
   toolchain_enabled pi || skip "pi toolchain disabled"
   local managed removed
-  managed="$(chezmoi --source "$REPO_ROOT" managed)"
+  managed="$(chezmoi --source "$REPO_ROOT" managed --exclude=externals)"
   for out in .config/pi/agent/extensions/lean-footer/index.ts .config/pi/agent/presets.json; do
     printf '%s\n' "$managed" | grep -Fqx "$out" || fail "pi lean-footer path not managed: $out"
   done

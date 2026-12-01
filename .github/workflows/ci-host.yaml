@@ -69,6 +69,7 @@ jobs:
       - name: Smoke install and test
         if: inputs.mode == 'smoke'
         env:
+          CHECK_DOTFILES_SUITE_TIMEOUT: 240
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           HOMEBREW_NO_AUTO_UPDATE: 1
           HOMEBREW_NO_INSTALL_CLEANUP: 1
