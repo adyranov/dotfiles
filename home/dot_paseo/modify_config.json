@@ -12,21 +12,26 @@
 {{- $pairs := dig "pairs" list (index $paseo.profiles .host.profile) -}}
 {{- $daemon := dig "daemon" dict $current | deepCopy -}}
 
-{{- /* Listen: loopback on the Macs and WSL2 (R3); the home Linux server binds
-    its tailnet address from the prompted host value and must carry password
-    auth already, because the machine layer sets that password and the repo
-    never sees it (R4). */ -}}
+{{- /* Listen: loopback on every host (R3) — binding loopback is the safe
+    default, and an unset address is not an exposure, it is that default, so a
+    Linux host, container or CI runner with no tailnet address still renders.
+    The home Linux server (Linux, not WSL) is the one host that can serve its
+    tailnet address, supplied through the `chezmoi init` prompt as
+    host.paseo_listen. Until it is set the daemon is not exposed; to reach the
+    tailnet the server sets that address, and a set address must not bind all
+    interfaces and must carry the password hash the machine layer wrote, because
+    the repo never sees it (R4). */ -}}
 {{- $listen := printf "127.0.0.1:%v" $paseo.port -}}
 {{- if and (eq .host.distro.family "linux") (ne .host.type "wsl") -}}
-{{-   $listen = trim (dig "host" "paseo_listen" "" $) -}}
-{{-   if eq $listen "" -}}
-{{-     fail "paseo: host.paseo_listen is empty; the Linux daemon needs its tailnet host:port (R4)" -}}
-{{-   end -}}
-{{-   if hasPrefix "0.0.0.0" $listen -}}
-{{-     fail (printf "paseo: host.paseo_listen is %q; the daemon must never bind all interfaces (R4)" $listen) -}}
-{{-   end -}}
-{{-   if not (regexMatch `^\$2[aby]\$` (printf "%v" (dig "auth" "password" "" $daemon))) -}}
-{{-     fail "paseo: the existing config has no daemon.auth.password bcrypt hash; set one before this host serves a non-loopback daemon (R4)" -}}
+{{-   $address := trim (dig "host" "paseo_listen" "" $) -}}
+{{-   if ne $address "" -}}
+{{-     if hasPrefix "0.0.0.0" $address -}}
+{{-       fail (printf "paseo: host.paseo_listen is %q; the daemon must never bind all interfaces (R4)" $address) -}}
+{{-     end -}}
+{{-     if not (regexMatch `^\$2[aby]\$` (printf "%v" (dig "auth" "password" "" $daemon))) -}}
+{{-       fail "paseo: the existing config has no daemon.auth.password bcrypt hash; set one before this host serves a non-loopback daemon (R4)" -}}
+{{-     end -}}
+{{-     $listen = $address -}}
 {{-   end -}}
 {{- end -}}
 {{- $_ := set $daemon "listen" $listen -}}
