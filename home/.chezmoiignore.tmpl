@@ -74,6 +74,12 @@ Library
 .config/nono/**
 {{- end }}
 {{- /* Per-agent toolchains: stop managing the whole agent tree when disabled. */ -}}
+{{- if not (get .toolchains "cursor" | default false) }}
+.cursor
+.cursor/**
+.config/nono/profiles/cursor.json
+.config/nono/profiles/cursor-orchestrator.json
+{{- end }}
 {{- if not (get .toolchains "pi" | default false) }}
 .config/pi
 .config/pi/**
@@ -92,6 +98,14 @@ Library
 .local/state/claude/**
 .local/share/claude
 .local/share/claude/**
+{{- /* Paseo role folders hold nothing but Claude's --add-dir agent, skills link
+        and --settings file, so they follow Claude's gate. */}}
+.local/share/agents/roles
+.local/share/agents/roles/**
+{{- end }}
+{{- if not (get .toolchains "paseo" | default false) }}
+.paseo
+.paseo/**
 {{- end }}
 {{- /* Launcher gate: manage ~/.local/bin/agent while any agent toolchain is
         enabled; the predicate is the shared any-agent-toolchain partial. */ -}}

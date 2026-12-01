@@ -6,6 +6,9 @@ taps = [
 
 [brew.darwin.casks]
 azure-cli = { description = "Manage Azure resources", name = "Azure CLI", url = "https://github.com/Azure/azure-cli", include = { arch = ["arm64"], toolchains = ["cloud"] } }
+# Paseo is a capability switch, not a default toolchain (KTD9): the cask is the
+# macOS install, and Linux/WSL2 get @getpaseo/cli from packages/base/paseo.toml.
+paseo = { description = "Multi-agent control plane for coding agents", name = "Paseo", url = "https://paseo.sh", include = { toolchains = ["paseo"] } }
 
 [brew.personal]
 mas = [
@@ -61,3 +64,12 @@ visual-studio-code = { description = "Code editor", name = "Visual Studio Code",
 xnviewmp = { description = "Image viewer and organizer", name = "XnView MP", url = "https://www.xnview.com/en/xnviewmp" }
 yandex-disk = { description = "Cloud storage desktop client", name = "Yandex Disk", url = "https://disk.yandex.com" }
 zoom = { description = "Video conferencing", name = "Zoom", url = "https://zoom.us/download" }
+
+[brew.work.casks]
+# Work holds the Cursor seat (KTD9). cursor-cli installs only the `cursor-agent`
+# binary, and the curl installer is never used because it replaces
+# ~/.local/bin/agent. The IDE cask rides along for the same seat; personal keeps
+# its own `cursor` entry below, and a profile-scoped entry is what keeps the two
+# from merging into one gated cask.
+cursor = { description = "AI-powered code editor", name = "Cursor", url = "https://www.cursor.com", include = { toolchains = ["cursor"] } }
+cursor-cli = { description = "Cursor agent CLI", name = "Cursor CLI", url = "https://cursor.com/docs/cli", include = { toolchains = ["cursor"] } }

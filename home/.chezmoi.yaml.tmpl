@@ -4,10 +4,11 @@
 {{- $personalEmail := "change.me@example.com" -}}
 {{- $profile := "personal" -}}
 {{- $restricted := false -}}
+{{- $paseoListen := "" -}}
 {{- $gpg := dict "sign" "" "encrypt" "" -}}
 {{- $secrets := dict "age" stdinIsATTY -}}
-{{- $toolchains := list "ai" "cloud" "docker" "golang" "iac" "java" "kubernetes" "node" "python" "rust" "extra" -}}
-{{- $agents := list "pi" "claude" -}}
+{{- $toolchains := list "ai" "cloud" "docker" "golang" "iac" "java" "kubernetes" "node" "paseo" "python" "rust" "extra" -}}
+{{- $agents := list "pi" "claude" "cursor" -}}
 
 {{- $data := . -}}
 {{- range $k := list "personal" "gpg" "host" "toolchains" -}}
@@ -107,6 +108,9 @@
 
   {{- $_ := set $toolchainsEnabled $t (or $with (and (not (or $withoutAll $without)) true)) -}}
 {{- end -}}
+{{- /* Paseo is an opt-in capability on every host (R1), not a default
+       toolchain: outside an interactive selection only WITH_PASEO turns it on. */ -}}
+{{- $_ := set $toolchainsEnabled "paseo" (or (eq (env "WITH_PASEO" | lower) "1") (eq (env "WITH_PASEO" | lower) "true")) -}}
 
 {{- /* -------------------- Interactive Prompts -------------------- */ -}}
 {{- $interactive := true -}}
@@ -136,6 +140,7 @@
       "java"        "☕"
       "kubernetes"  "☸️"
       "node"        "🟢"
+      "paseo"       "🚶"
       "python"      "🐍"
       "rust"        "🦀"
       "extra"       "✨"
@@ -165,6 +170,13 @@
     {{- end -}}
   {{- end -}}
 
+  {{- /* The Linux server is the one host whose daemon is not on loopback, so
+         its listen address is a host fact asked once and never stored in the
+         repo (R4): an empty or all-interfaces value fails the config render. */ -}}
+  {{- if and (get $toolchainsEnabled "paseo") (eq $distro.family "linux") (not $isWSL) -}}
+    {{- $paseoListen = promptStringOnce $data.host "paseo_listen" "🔗 Paseo daemon listen address (tailnet host:port)" $paseoListen -}}
+  {{- end -}}
+
 {{- writeToStdout "💡 Tip: You can re-enter your name and email with `chezmoi init --data=false`.\n" -}}
 {{- else -}}
   {{- $interactive = false -}}
@@ -175,6 +187,7 @@
 {{- $agentIcons := dict
     "pi"     "🥧"
     "claude" "🟠"
+    "cursor" "🖱️"
 -}}
 {{- $agentsSelected := list -}}
 {{- if stdinIsATTY -}}
@@ -216,7 +229,11 @@
     {{- $without := (or (eq (env (printf "WITHOUT_%s" (upper $a)) | lower) "1")
                         (eq (env (printf "WITHOUT_%s" (upper $a)) | lower) "true")) -}}
     {{- $aiOn := get $toolchainsEnabled "ai" -}}
-    {{- $_ := set $toolchainsEnabled $a (or $with (and $aiOn (not $without))) -}}
+    {{- /* cursor-agent is work-only: it is curated for the work orchestrator
+           role, and no personal host holds a Cursor seat (KTD9). */ -}}
+    {{- $default := $aiOn -}}
+    {{- if eq $a "cursor" -}}{{- $default = and $aiOn (eq $profile "work") -}}{{- end -}}
+    {{- $_ := set $toolchainsEnabled $a (or $with (and $default (not $without))) -}}
   {{- end -}}
 {{- end -}}
 
@@ -225,6 +242,13 @@
 {{- if and $anyAgentOn (not (get $toolchainsEnabled "ai")) -}}
   {{- $_ := set $toolchainsEnabled "ai" true -}}
   {{- writeToStdout "🤖 Enabled ai umbrella (required by an enabled agent).\n" -}}
+{{- end -}}
+
+{{- if and (get $toolchainsEnabled "paseo") (not (get $toolchainsEnabled "ai")) -}}
+  {{- /* Every Paseo provider command names the launcher, which only the ai
+         umbrella wires. */ -}}
+  {{- $_ := set $toolchainsEnabled "ai" true -}}
+  {{- writeToStdout "🤖 Enabled ai umbrella (required by paseo).\n" -}}
 {{- end -}}
 
 {{- if and (get $toolchainsEnabled "kubernetes") (not (get $toolchainsEnabled "docker")) -}}
@@ -286,6 +310,7 @@ data:
     type: "{{ $chassisType }}"
     profile: "{{ $profile }}"
     interactive: {{ $interactive }}
+    paseo_listen: {{ $paseoListen | quote }}
     restricted: {{ $restricted }}
   secrets:
     age: {{ $secrets.age }}

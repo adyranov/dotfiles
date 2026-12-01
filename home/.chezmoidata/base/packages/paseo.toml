@@ -1,0 +1,5 @@
+# macOS installs Paseo from the `paseo` cask (brew.toml); Linux and WSL2, which
+# render config only, get the CLI here. The cask carries the daemon on the Macs,
+# so a mise copy beside it would be a second, drifting install (KTD9, KTD15).
+[packages.base.paseo]
+paseo = { description = "Multi-agent control plane for coding agents", include = { os = ["linux"] }, manager = "mise", name = "Paseo CLI", package = "npm:@getpaseo/cli", url = "https://paseo.sh" }
