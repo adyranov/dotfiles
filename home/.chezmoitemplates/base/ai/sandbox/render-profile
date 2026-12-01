@@ -2,8 +2,9 @@
 
   The profile extends the agent's upstream pack (ai.sandbox.agents.<agent>.pack)
   and ai.sandbox.extends, and adds only the overlay from sandbox.toml:
-  filesystem allow/read paths and per-file grants, the flattened egress
-  allowlist, the agent's credential routes, and the env deny globs.
+  filesystem allow/read paths, per-file grants, the agent-join socket directory,
+  the flattened egress allowlist, the agent's credential routes, and the env
+  deny globs.
 
   Args (dict): root — template data root; agent — agent name.
 */ -}}
@@ -17,8 +18,8 @@
 {{- $home := trimSuffix "/" $root.chezmoi.homeDir -}}
 
 {{- $fs := dict -}}
-{{- range $k := list "allow" "read" "allow_file" "read_file" "deny" -}}
-{{-   if and (eq $k "deny") (ne $root.host.distro.family "darwin") -}}{{- continue -}}{{- end -}}
+{{- range $k := list "allow" "read" "allow_file" "read_file" "deny" "unix_socket_dir" -}}
+{{-   if and (or (eq $k "deny") (eq $k "unix_socket_dir")) (ne $root.host.distro.family "darwin") -}}{{- continue -}}{{- end -}}
 {{-   $paths := list -}}
 {{-   range $p := concat (index $s $k | default list) (index $a $k | default list) -}}
 {{-     $paths = append $paths (ternary (printf "%s/%s" $home (trimPrefix "~/" $p)) $p (hasPrefix "~/" $p)) -}}

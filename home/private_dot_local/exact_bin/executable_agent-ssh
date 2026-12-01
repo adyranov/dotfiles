@@ -1,0 +1,246 @@
+#!/usr/bin/env sh
+# agent-ssh — Print the OpenSSH control sockets for [user@]host targets, starting a master for each one that has none.
+set -eu
+
+SOCKET_DIR="${SSH_AGENT_JOIN_DIR:-$HOME/.local/share/ssh/agent-join}"
+REFUSE_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/agent-ssh/refuse"
+TTL='10m'
+CLOSE=false
+ALL=false
+LIST=false
+TARGET=''
+CTL_PATH=''
+
+usage() {
+  cat <<EOF
+Usage: agent-ssh [-h|--help] [--ttl DURATION] [--close] [--all] [--list] [TARGET...]
+
+Print the control socket path of a live OpenSSH master for every TARGET
+([user@]host), detaching a new master for each target that has none. Status
+lines go to stderr; stdout carries the resolved socket paths, one per line in
+target order, and nothing else, so it is safe to substitute.
+
+Options:
+  --ttl DURATION  ControlPersist for a newly started master (default: ${TTL})
+  --close         Stop the master for each TARGET instead of joining it
+  --all           With --close: stop every live master in the socket directory
+  --list          Report every socket-directory entry as TARGET<TAB>live|stale
+                  (the remaining persist window is not readable from ssh)
+  -h, --help      Show this help
+
+Environment:
+  SSH_AGENT_JOIN_DIR  Control socket directory (default: ~/.local/share/ssh/agent-join)
+  XDG_CONFIG_HOME     Holds the optional refuse list at agent-ssh/refuse
+EOF
+}
+
+info() { printf 'agent-ssh: %s\n' "$*" >&2; }
+
+usage_error() {
+  usage >&2
+  exit 2
+}
+
+# No -F /dev/null: the operator's own ssh config must stay in force so Host
+# aliases, User, Port and ProxyJump apply. Only ControlPath is overridden, to
+# move the socket out of ~/.local/share/ssh/sockets into our directory, and the
+# resolved path is read back from ssh because %h/%p are ssh's to expand.
+resolve_socket() {
+  ssh -o "ControlPath=$SOCKET_DIR/%r@%h:%p" -G "$1" | awk '/^controlpath /{print $2}'
+}
+
+master_is_live() {
+  ssh -o "ControlPath=$1" -O check "$2" >/dev/null 2>&1
+}
+
+exit_master() {
+  if ssh -o "ControlPath=$2" -O exit "$1"; then
+    info "closed the master for $1 ($2)"
+    return 0
+  fi
+  info "failed to close the master for $1 ($2)"
+  return 1
+}
+
+join_target() {
+  CTL_PATH="$(resolve_socket "$1")"
+  if [ -z "$CTL_PATH" ]; then
+    info "cannot resolve the control socket for $1 (ssh -G printed no controlpath)"
+    return 1
+  fi
+
+  # OpenSSH will not create a missing ControlPath directory, so without this the
+  # first master fails on the socket instead of connecting. The mode is set only
+  # on create: the directory is chezmoi-managed when it already exists, and an
+  # unconditional chmod would fight with it.
+  [ -d "$SOCKET_DIR" ] || {
+    mkdir -p "$SOCKET_DIR"
+    chmod 0700 "$SOCKET_DIR"
+  }
+
+  if master_is_live "$CTL_PATH" "$1"; then
+    info "reusing the running master for $1 ($CTL_PATH)"
+    printf '%s\n' "$CTL_PATH"
+    return 0
+  fi
+
+  # No BatchMode: the operator may have to answer a passphrase or OTP prompt.
+  CREATE_STATUS=0
+  ssh -M -N -f -o "ControlPath=$CTL_PATH" -o ControlMaster=yes -o "ControlPersist=$TTL" "$1" ||
+    CREATE_STATUS=$?
+  if [ "$CREATE_STATUS" -ne 0 ]; then
+    info "could not start a master for $1 ($CTL_PATH)"
+    return 1
+  fi
+
+  # ssh -f can return before the master is joinable, and a printed path is a
+  # promise the caller will substitute into its own ssh, so verify before printing.
+  if ! master_is_live "$CTL_PATH" "$1"; then
+    info "no live master for $1 after start ($CTL_PATH)"
+    return 1
+  fi
+  printf '%s\n' "$CTL_PATH"
+}
+
+close_target() {
+  CTL_PATH="$(resolve_socket "$1")"
+  if [ -z "$CTL_PATH" ]; then
+    info "cannot resolve the control socket for $1 (ssh -G printed no controlpath)"
+    return 1
+  fi
+  if ! master_is_live "$CTL_PATH" "$1"; then
+    info "no running master for $1 ($CTL_PATH)"
+    return 1
+  fi
+  exit_master "$1" "$CTL_PATH"
+}
+
+# Panic button: unlike a named target, a directory with nothing live is success.
+close_all() {
+  close_status=0
+  [ -d "$SOCKET_DIR" ] || exit 0
+  for ENTRY in "$SOCKET_DIR"/*; do
+    [ -e "$ENTRY" ] || continue
+    # the directory carries chezmoi's keep file, which is never a control socket
+    case "${ENTRY##*/}" in
+    .*) continue ;;
+    esac
+    ENTRY_TARGET="${ENTRY##*/}"
+    ENTRY_TARGET="${ENTRY_TARGET%:*}"
+    if master_is_live "$ENTRY" "$ENTRY_TARGET"; then
+      exit_master "$ENTRY_TARGET" "$ENTRY" || close_status=1
+    else
+      info "skipped the stale socket for $ENTRY_TARGET ($ENTRY)"
+    fi
+  done
+  exit "$close_status"
+}
+
+# Socket names are ssh's %r@%h:%p, so the target is the name without its port.
+list_sockets() {
+  [ -d "$SOCKET_DIR" ] || return 0
+  for ENTRY in "$SOCKET_DIR"/*; do
+    [ -e "$ENTRY" ] || continue
+    # the directory carries chezmoi's keep file, which is never a control socket
+    case "${ENTRY##*/}" in
+    .*) continue ;;
+    esac
+    ENTRY_TARGET="${ENTRY##*/}"
+    ENTRY_TARGET="${ENTRY_TARGET%:*}"
+    if master_is_live "$ENTRY" "$ENTRY_TARGET"; then
+      printf '%s\t%s\n' "$ENTRY_TARGET" live
+    else
+      printf '%s\t%s\n' "$ENTRY_TARGET" stale
+    fi
+  done
+}
+
+# Optional operator-owned blocklist: an absent file means no guard, and every
+# remaining line is a shell glob matched against the target as typed.
+refused_by=''
+is_refused() {
+  [ -f "$REFUSE_FILE" ] || return 1
+  while IFS= read -r LINE || [ -n "$LINE" ]; do
+    case "$LINE" in
+    '' | \#*) continue ;;
+    esac
+    # shellcheck disable=SC2254  # the line is a glob by design
+    case "$1" in
+    $LINE)
+      refused_by="$LINE"
+      return 0
+      ;;
+    esac
+  done <"$REFUSE_FILE"
+  return 1
+}
+
+# Each target is rotated to the end of the positional parameters, so the loop
+# stops once only the rotated targets remain.
+kept=0
+while [ $# -gt "$kept" ]; do
+  case "$1" in
+  -h | --help)
+    usage
+    exit 0
+    ;;
+  --ttl)
+    if [ $# -lt 2 ]; then
+      printf 'agent-ssh: --ttl needs a value\n' >&2
+      usage_error
+    fi
+    TTL="$2"
+    shift
+    ;;
+  --close) CLOSE=true ;;
+  --all) ALL=true ;;
+  --list) LIST=true ;;
+  -*)
+    printf 'agent-ssh: unknown flag %s\n' "$1" >&2
+    usage_error
+    ;;
+  *)
+    set -- "$@" "$1"
+    kept=$((kept + 1))
+    ;;
+  esac
+  shift
+done
+
+if [ "$LIST" = true ]; then
+  { [ "$CLOSE" != true ] && [ "$ALL" != true ]; } || usage_error
+elif [ "$ALL" = true ]; then
+  [ "$CLOSE" = true ] || usage_error
+else
+  [ $# -ge 1 ] || usage_error
+fi
+
+# The whole batch is gated before ssh runs, so a refused target cannot share the
+# run with the rest of the batch.
+if [ "$LIST" != true ]; then
+  for TARGET in "$@"; do
+    if is_refused "$TARGET"; then
+      printf 'agent-ssh: refused: %s is refused by pattern %s in %s\n' "$TARGET" "'$refused_by'" "$REFUSE_FILE" >&2
+      exit 1
+    fi
+  done
+fi
+
+if [ "$LIST" = true ]; then
+  list_sockets
+  exit 0
+fi
+
+if [ "$ALL" = true ]; then
+  close_all
+fi
+
+BATCH_STATUS=0
+for TARGET in "$@"; do
+  if [ "$CLOSE" = true ]; then
+    close_target "$TARGET" || BATCH_STATUS=1
+  else
+    join_target "$TARGET" || BATCH_STATUS=1
+  fi
+done
+exit "$BATCH_STATUS"
