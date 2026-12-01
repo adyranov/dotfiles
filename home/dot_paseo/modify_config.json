@@ -1,0 +1,112 @@
+{{- /* chezmoi:modify-template */ -}}
+{{- /* Paseo's ~/.paseo/config.json: only the managed keys are written, so the
+    password hash, UI settings and anything else Paseo stores survive (KTD7).
+    Keys and their types are Paseo 0.18.2's config schema, which is strict: an
+    unknown or misspelled key fails the daemon's config load. */ -}}
+{{- $current := dict -}}
+{{- if and (hasKey .chezmoi "stdin") (not (empty (trim .chezmoi.stdin))) -}}
+{{-   $current = fromJson .chezmoi.stdin | default dict -}}
+{{- end -}}
+{{- $home := trimSuffix "/" .chezmoi.homeDir -}}
+{{- $paseo := .ai.paseo -}}
+{{- $pairs := dig "pairs" list (index $paseo.profiles .host.profile) -}}
+{{- $daemon := dig "daemon" dict $current | deepCopy -}}
+
+{{- /* Listen: loopback on the Macs and WSL2 (R3); the home Linux server binds
+    its tailnet address from the prompted host value and must carry password
+    auth already, because the machine layer sets that password and the repo
+    never sees it (R4). */ -}}
+{{- $listen := printf "127.0.0.1:%v" $paseo.port -}}
+{{- if and (eq .host.distro.family "linux") (ne .host.type "wsl") -}}
+{{-   $listen = trim (dig "host" "paseo_listen" "" $) -}}
+{{-   if eq $listen "" -}}
+{{-     fail "paseo: host.paseo_listen is empty; the Linux daemon needs its tailnet host:port (R4)" -}}
+{{-   end -}}
+{{-   if hasPrefix "0.0.0.0" $listen -}}
+{{-     fail (printf "paseo: host.paseo_listen is %q; the daemon must never bind all interfaces (R4)" $listen) -}}
+{{-   end -}}
+{{-   if not (regexMatch `^\$2[aby]\$` (printf "%v" (dig "auth" "password" "" $daemon))) -}}
+{{-     fail "paseo: the existing config has no daemon.auth.password bcrypt hash; set one before this host serves a non-loopback daemon (R4)" -}}
+{{-   end -}}
+{{- end -}}
+{{- $_ := set $daemon "listen" $listen -}}
+{{- $_ := set $daemon "relay" (merge (dig "relay" dict $daemon) (dict "enabled" false)) -}}
+{{- /* 0.18.2's tool-injection key is daemon.mcp; there is no daemon.tools. Both
+    keys are needed: `enabled` starts Paseo's MCP endpoint, `injectIntoAgents`
+    is what hands it to a started agent (`setMcpBaseUrl`/`setPaseoToolsEnabled`),
+    so an orchestrator that never receives it cannot start workers. The server
+    defaults `injectIntoAgents` to true; it is set here because a default that
+    gates the control plane is not a contract. */ -}}
+{{- $_ := set $daemon "mcp" (merge (dig "mcp" dict $daemon) (dict "enabled" true "injectIntoAgents" true)) -}}
+
+{{- /* One provider and one profile per curated pair (KTD5). Every built-in
+    provider is disabled so no unwrapped launch path exists (R15); `paseoTools`
+    is set per provider because it does not inherit through `extends`, and only
+    the orchestrators keep it, with Paseo's terminal tools removed. */ -}}
+{{- $terminalTools := list "capture_terminal" "create_terminal" "kill_terminal" "list_terminals" "send_terminal_keys" -}}
+{{- $builtins := list "claude" "codex" "copilot" "opencode" "pi" "omp" -}}
+{{- $providers := dict -}}
+{{- range $b := $builtins -}}
+{{-   $_ := set $providers $b (dict "enabled" false) -}}
+{{- end -}}
+{{- $profiles := list -}}
+{{- range $pair := $pairs -}}
+{{-   $agent := $pair.agent -}}
+{{-   $role := $pair.role -}}
+{{- /* `extends` accepts only the built-ins plus "acp", and Paseo picks its
+        Cursor client on the provider id alone, so that pair is `cursor`. */ -}}
+{{-   $id := printf "%s-%s" $agent $role -}}
+{{-   $extends := $agent -}}
+{{-   if eq $agent "cursor" -}}
+{{-     $id = "cursor" -}}
+{{-     $extends = "acp" -}}
+{{-   end -}}
+{{-   $id = get $pair "id" | default $id -}}
+{{-   $tools := dict "enabled" false -}}
+{{-   if eq $role "orchestrator" -}}{{- $tools = dict "enabled" true "disabledTools" $terminalTools -}}{{- end -}}
+{{- /* A non-built-in provider that sets `extends` must also declare `label`. */ -}}
+{{-   $_ := set $providers $id (dict
+        "command" (list (printf "%s/.local/bin/agent" $home) $agent "--role" $role)
+        "enabled" true
+        "extends" $extends
+        "label" (printf "%s %s" (title $agent) $role)
+        "paseoTools" $tools) -}}
+{{-   $profile := dict
+        "id" $id
+        "name" (printf "%s %s" (title $agent) $role)
+        "notes" (index $.ai.roles $role).description
+        "provider" $id -}}
+{{- /* cursor-agent reads no global instructions file, so its orchestrator gets
+        the conduct core, the role block and the addendum as its system prompt
+        (KTD2, KTD22). No `model`: the launcher supplies the route. */ -}}
+{{-   if and (eq $agent "cursor") -}}
+{{-     $prompt := list -}}
+{{-     range $block := list "communication" "workflow" "safety" "verification" -}}
+{{-       $prompt = append $prompt (includeTemplate (printf "base/ai/prompt/conduct/%s.md" $block) $) -}}
+{{-     end -}}
+{{-     range $block := list (printf "base/ai/prompt/role-%s.md" $role) "base/ai/prompt/paseo-addendum.md" -}}
+{{-       $prompt = append $prompt (includeTemplate $block (dict "root" $ "role" $role)) -}}
+{{-     end -}}
+{{-     $_ := set $profile "systemPrompt" (join "\n\n" $prompt) -}}
+{{-   end -}}
+{{-   $profiles = append $profiles $profile -}}
+{{- end -}}
+{{- $_ := set $daemon "agentProfiles" $profiles -}}
+
+{{- $agents := dig "agents" dict $current | deepCopy -}}
+{{- $_ := set $agents "providers" $providers -}}
+{{- /* KTD8: Paseo's bundled skills are never installed. */ -}}
+{{- $_ := set $agents "skills" (merge (dig "skills" dict $agents) (dict "selection" (dict "mode" "custom" "skills" list))) -}}
+
+{{- $plugins := dig "plugins" dict $current | deepCopy -}}
+{{- $_ := set $plugins "sandbox-launch-wrap" (dict
+      "enabled" true
+      "path" (printf "%s/.paseo/plugins/sandbox-launch-wrap" $home)
+      "source" "directory") -}}
+
+{{- $merged := mergeOverwrite $current (dict
+      "agents" $agents
+      "daemon" $daemon
+      "plugins" $plugins
+      "pluginsEnabled" true) -}}
+{{- $merged | toPrettyJson -}}

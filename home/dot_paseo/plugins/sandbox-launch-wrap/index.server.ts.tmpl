@@ -1,0 +1,17 @@
+{{- /* Paseo plugin (KTD6, R15): every terminal and worktree command starts
+    through the launcher in the worker tier, so nothing Paseo spawns skips nono.
+    The host hands this module its context and the daemon runs on launchd's
+    minimal PATH, so the wrap names the launcher by absolute path (KTD15) and
+    imports nothing — no SDK package has to be installed beside it. */ -}}
+const LAUNCHER = "{{ .chezmoi.homeDir }}/.local/bin/agent";
+
+// Paseo's launch wrap is [absolute executable, ...argument words]; the host
+// spreads the tail into separate argv entries before prepending it to the
+// launch command, so each option must be its own element.
+const WRAP = [LAUNCHER, "exec", "--tier", "worker", "--"];
+
+export default function contribute(server) {
+  const wrap = (request) => ({ ...request, wrap: WRAP });
+  server.addHook("terminal.create.before", wrap);
+  server.addHook("command.run.before", wrap);
+}
