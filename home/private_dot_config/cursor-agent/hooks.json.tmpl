@@ -13,7 +13,7 @@
   renders both).
 
   UNVERIFIED on this build: a user-level ~/.cursor/hooks.json may not load at all
-  (the U1 probe record names a CLI 2026.11.05 loading bug). Nothing else depends on
+  (a prior probe record names a CLI 2026.11.05 loading bug). Nothing else depends on
   it: if it does not load, Cursor's shell commands simply run unguarded in the
   nono sandbox, exactly as they would with no hook. Re-check on the pinned build
   before trusting the guard, and keep the file deny-only either way. */ -}}

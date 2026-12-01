@@ -12,7 +12,7 @@ set -eu
 # Single uname spawn for the Darwin PATH parity prepend.
 UNAME_S=$(uname -s)
 
-# Paseo starts the daemon from launchd with a minimal PATH (KTD15), so the role
+# Paseo starts the daemon from launchd with a minimal PATH, so the role
 # and exec paths prepend the install locations before they resolve nono, jq,
 # engram or the harness binary. An entry already on PATH keeps its place, so an
 # existing order survives. Scoped to those two paths on purpose: a default launch
@@ -67,14 +67,15 @@ claude | cc)
 cursor)
   shift
   AGENT_NAME=cursor BINARY_NAME=cursor-agent NONO_PROFILE=cursor
-  # ~/.cursor is fixed: the CLI reads no config-dir variable, so print_env sets
-  # none and the sandbox profile's ~/.cursor grant is the only route (KTD9).
-  AGENT_CONFIG_DIR="$HOME/.cursor"
+  # The CLI reads no config-dir variable, so print_env sets none: the root is
+  # only moved because chezmoi applies ~/.cursor as a symlink to this directory,
+  # which is what the hardcoded macOS path and the sandbox profile grant resolve to.
+  AGENT_CONFIG_DIR="$CONFIG_HOME/cursor-agent"
   AGENT_SCRUB_DESC=''
   ;;
 exec)
   # Not a harness: `agent exec --tier <tier> -- <command...>` runs a plain
-  # command in a role tier (KTD6). Dispatched below once die exists.
+  # command in a role tier. Dispatched below once die exists.
   shift
   LAUNCH_MODE='exec'
   ;;
@@ -101,11 +102,11 @@ die() {
 }
 dim() { printf '   %s%s%s\n' "${_DI}" "$*" "${_NO}" >&2; }
 
-# What Paseo's terminal and command wraps run (KTD6): no agent starts here, so
+# What Paseo's terminal and command wraps run: no agent starts here, so
 # there is no engram supervision, no DCG guard, no guardrail check and no agent
 # env exports — the command and a tier of pi's sandbox, nothing else. Handled
 # before pwd_guard and the agent paths, and diagnostics stay on stderr so the
-# wrapped command owns stdout (R15, R17).
+# wrapped command owns stdout.
 exec_tier() {
   __tier=''
   while [ $# -gt 0 ]; do
@@ -140,7 +141,7 @@ exec_tier() {
 }
 
 # The role and exec paths replace the default path's whole-common-dir grant with
-# the narrow git set (KTD4): objects, refs and logs plus this session's own
+# the narrow git set: objects, refs and logs plus this session's own
 # gitdir are granted, so git still commits from a linked worktree, while
 # <common>/hooks and <common>/config stay ungranted and a planted hook or config
 # never runs on the host. Each entry only when it exists.
@@ -195,8 +196,9 @@ print_env() {
     printf 'export CLAUDE_CODE_TMPDIR="${CLAUDE_CODE_TMPDIR:-${TMPDIR:-/tmp}}"\n'
     ;;
   cursor)
-    # KTD10: the file credential store keeps the token in ~/.cursor/auth.json,
-    # which the profile reads; the macOS Keychain is unreachable under nono. No
+    # The file credential store keeps the token in the config root's auth.json
+    # (~/.config/cursor-agent/auth.json), which the profile reads; the macOS
+    # Keychain is unreachable under nono. No
     # token is exported: CURSOR_API_KEY stays denied and a session signs in with
     # one `cursor-agent login` outside the sandbox.
     printf 'export AGENT_CLI_CREDENTIAL_STORE="file"\n'
@@ -524,10 +526,10 @@ if [ "$wt" != true ] && [ "$wt_wip" = true ]; then
   die "--wip requires -w"
 fi
 
-# --role: one Paseo role session (KTD1, KTD2). Every unsandboxed exit is refused
+# --role: one Paseo role session. Every unsandboxed exit is refused
 # before any exec: a role always runs inside nono at its own tier, Paseo creates
 # the session's worktree, and that worktree is a linked one so the repo's hooks
-# and config never sit on a writable path (KTD4, R15, R17, R25).
+# and config never sit on a writable path.
 resolve_role() {
   [ "$no_sandbox" != true ] ||
     die "--role refuses --no-sandbox: a role session always runs inside nono at its tier"
@@ -645,7 +647,7 @@ verify_guardrails() {
 
 verify_guardrails
 
-# KTD4 fallback: a default or orchestrator session loads the managed config
+# The documented fallback: a default or orchestrator session loads the managed config
 # files, so both check them against the hash manifest chezmoi writes to
 # ~/.local/share/agents first. A worker, reviewer, explorer or researcher session
 # loads its own role settings instead and skips the check, and a missing manifest
@@ -936,7 +938,7 @@ fi
 
 # The role's own argv, prepended above the forwarded (Paseo-appended) args. Inline
 # rather than a function: POSIX sh's set -- only moves a function's own params.
-# The prepends run in reverse of the order KTD2 documents.
+# The prepends run in reverse of the documented order.
 if [ -n "$role" ]; then
   case "$AGENT_NAME" in
   pi)
@@ -985,12 +987,12 @@ EOF
     ;;
   cursor)
     # Only the orchestrator tier is rendered: Cursor is curated for that role
-    # alone (R12), so any other tier is a configuration mistake, not a launch.
+    # alone, so any other tier is a configuration mistake, not a launch.
     [ "$ROLE_SANDBOX" = orchestrator ] ||
       die "--role $role has no cursor tier: only the orchestrator tier renders for cursor-agent"
     # The role prompt and the conduct core both arrive through the Paseo agent
     # profile's system prompt (cursor-agent reads no global file), so the launcher
-    # adds only the flag that skips the workspace-trust prompt (KTD19).
+    # adds only the flag that skips the workspace-trust prompt.
     set -- --trust "$@"
     ;;
   esac

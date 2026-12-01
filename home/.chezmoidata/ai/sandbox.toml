@@ -105,11 +105,14 @@ read = ["~/.config/agents", "~/.config/claude-powerline", "~/.config/dcg", "~/.c
 # No `nolabs-ai/cursor` pack exists, so the profile extends nono's built-in
 # `default` (the conservative base) and names the groups a shell harness needs
 # itself: the same runtime and git set `nolabs-ai/claude` grants, minus the
-# Claude-only, VS Code and nix entries Cursor never touches. `~/.cursor` is read
-# only, so a session cannot plant the hooks.json that DCG runs (the same goal as
-# Claude's config-root protection), while the CLI's own cache and state stay
-# writable. A session that must write inside ~/.cursor (auth refresh) is the
-# residual: widen one subpath, never the whole root.
+# Claude-only, VS Code and nix entries Cursor never touches. The config root is
+# read only, so a session cannot plant the hooks.json that DCG runs (the same goal
+# as Claude's config-root protection), while the CLI's own cache and state stay
+# writable. The grant names the real path, not the ~/.cursor compatibility symlink,
+# because nono follows symlinks and only the target is an honest grant. A session
+# that must write inside it (the auth refresh that rewrites the file credential
+# store at ~/.config/cursor-agent/auth.json) is the residual: widen one subpath,
+# never the whole root.
 allow = ["~/.cache/cursor", "~/.local/state/cursor"]
 groups = [
   { name = "user_caches_macos", when = "macos" },
@@ -131,7 +134,7 @@ allow_domain = [
   "repo42.cursor.sh" # codebase index and semantic search
 ]
 pack = "default"
-read = ["~/.config/agents", "~/.config/dcg", "~/.cursor", "~/.local/share/agents", "~/Library/Application Support/dcg"]
+read = ["~/.config/agents", "~/.config/dcg", "~/.config/cursor-agent", "~/.local/share/agents", "~/Library/Application Support/dcg"]
 
 [ai.sandbox.agents.pi]
 allow = [
@@ -143,7 +146,7 @@ allow = [
   "~/.local/state/pi",
   "~/.pi-lens"
 ]
-# Config write-protection (R12/U5) is UNMET on both OSes, and no per-file entry
+# Config write-protection is UNMET on both OSes, and no per-file entry
 # here can change that: the pack grants $HOME/.pi read+write, nono follows it
 # through the ~/.pi -> .config/pi symlink, and grants are a union, so nothing
 # narrower under ~/.config/pi can take the write back. Checked without the
@@ -482,7 +485,7 @@ NPM_CONFIG_CACHE = "~/.cache/sandbox-npm"
 PREK_HOME = "~/.cache/sandbox-prek"
 UV_CACHE_DIR = "~/.cache/sandbox-uv"
 
-# Role tiers (KTD4): `<harness>-<tier>` nono profiles rendered by the same
+# Role tiers: `<harness>-<tier>` nono profiles rendered by the same
 # template as the default `<harness>` profile. A tier is opt-in — the default
 # profile renders exactly as before — and only a role launch selects one.
 #
@@ -492,8 +495,8 @@ UV_CACHE_DIR = "~/.cache/sandbox-uv"
 # rewrites settings.json on /model, /theme and the first run after an upgrade;
 # Claude rewrites .claude.json), so a read-only root stops a role session from
 # starting, and nono grants are a union anyway — the pack's $HOME/.pi and
-# $HOME/.claude allows cannot be narrowed by a child entry. KTD4's fallback is
-# therefore the selected branch: the launcher verifies the managed,
+# $HOME/.claude allows cannot be narrowed by a child entry. The documented
+# fallback is therefore the selected branch: the launcher verifies the managed,
 # never-rewritten inputs against a manifest before a default or orchestrator
 # launch (docs/agents/ai-stack.md, "Config write-protection").
 #
@@ -510,7 +513,7 @@ UV_CACHE_DIR = "~/.cache/sandbox-uv"
 # a deny overlapping the read-write cwd is a hard start failure on Linux. A
 # worktree `.git` pointer rewrite stays an accepted residual (docs/agents/ai-stack.md).
 [ai.sandbox.tiers.orchestrator]
-# The only tier with the Paseo daemon port and the GitHub routes (KTD16).
+# The only tier with the Paseo daemon port and the GitHub routes.
 credentials = ["github", "github_git"]
 open_port = [6767]
 pack = true

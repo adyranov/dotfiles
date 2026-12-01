@@ -60,7 +60,7 @@ Launch any enabled harness through the unified sandboxed wrapper:
 ```sh
 agent claude   # alias: agent cc  (Claude Code; ~/.config/claude)
 agent pi       # Pi; ~/.config/pi/agent
-agent cursor   # cursor-agent; work profile only; ~/.cursor
+agent cursor   # cursor-agent; work profile only; ~/.config/cursor-agent
 ```
 
 - **Sandboxing**: `agent <harness>` runs interactive sessions under **nono**. On macOS, every Claude Code session not launched via `agent` (including terminal `claude`) uses Claude's built-in sandbox, which still allows unsandboxed commands, so it is weaker containment than nono. Linux containers (`host.type == "ephemeral"`) rely on the container itself.

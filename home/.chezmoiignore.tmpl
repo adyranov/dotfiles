@@ -75,10 +75,20 @@ Library
 {{- end }}
 {{- /* Per-agent toolchains: stop managing the whole agent tree when disabled. */ -}}
 {{- if not (get .toolchains "cursor" | default false) }}
+.config/cursor-agent
+.config/cursor-agent/**
 .cursor
 .cursor/**
 .config/nono/profiles/cursor.json
 .config/nono/profiles/cursor-orchestrator.json
+{{- else }}
+{{- /* Applying the ~/.cursor symlink over the CLI's own real directory deletes the
+       auth.json token inside it, so the link stays unmanaged until that path is
+       absent or already a link (the before-apply XDG hint prints the mv). */ -}}
+{{- $cursor := lstat (printf "%s/.cursor" .chezmoi.homeDir) -}}
+{{- if and $cursor (ne $cursor.type "symlink") }}
+.cursor
+{{- end }}
 {{- end }}
 {{- if not (get .toolchains "pi" | default false) }}
 .config/pi
