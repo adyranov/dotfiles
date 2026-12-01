@@ -5,14 +5,14 @@
 {{- $pi := $root.ai.agents.pi -}}
 {{- $tools := index (index $root.ai.tool_sets $rd.tools) "pi" -}}
 {{- /* codegraph is served by pi's built-in MCP server, selected per role. Engram's
-    tools come from roles.toml like every other harness's grant; role_mcp_tools
-    adds only the pi-only extras below. */ -}}
+    tools come from roles.toml like every other harness's grant: only the
+    orchestrator writes memory, so the read roles get a short list. */ -}}
 {{- $mcpTools := list -}}
 {{- range $m := get $rd "mcps" | default list -}}
 {{-   if eq $m "codegraph" -}}
 {{-     $mcpTools = append $mcpTools "mcp:codegraph" -}}
 {{-   else if eq $m "engram" -}}
-{{-     $mcpTools = concat $mcpTools (list "mem_search" "mem_context" "mem_get_observation") -}}
+{{-     $mcpTools = concat $mcpTools (get $rd "engram_tools" | default list) -}}
 {{-   end -}}
 {{- end -}}
 {{- $allTools := concat $tools $mcpTools | uniq -}}
@@ -25,7 +25,7 @@
     extension-provided provider — that extension must load or the route cannot
     resolve — so its entries are appended from provider_extensions. */ -}}
 {{- $extensions := list -}}
-{{- range $e := get $pi.role_extensions $role | default list -}}
+{{- range $e := get $rd "pi_extensions" | default list -}}
 {{-   $extensions = append $extensions (printf "%s/.config/pi/agent/npm/node_modules/%s" $root.chezmoi.homeDir $e) -}}
 {{- end -}}
 {{- range $prov, $exts := get $pi "provider_extensions" | default dict -}}

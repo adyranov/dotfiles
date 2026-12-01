@@ -1,35 +1,74 @@
 # Shared role roster rendered into every agent's native subagent format.
 # Prompt bodies live in .chezmoitemplates/base/ai/roles/<role>.
+# Each role also names what its session may load: its pi extensions and Claude
+# plugins (never a way to ask the owner), its sandbox tier, and its engram tools.
+# Only the orchestrator writes memory; every other role reads it.
 [ai]
 subagent_limit = 8
 
 [ai.roles.explorer]
+claude_plugins = ["engram"]
 description = "Answers questions about local code by reading it; read-only, no shell; cites file:line, names what it could not determine. Use when locating code, mapping an area before a change, or tracing a flow."
+engram_tools = ["mem_search", "mem_context", "mem_get_observation"]
 mcps = ["codegraph"]
 permission = "research"
+pi_extensions = []
+sandbox = "readonly"
 skills = []
 tier = "small"
 tools = "read"
 
 [ai.roles.orchestrator]
+claude_plugins = ["engram", "gopls-lsp", "pyright-lsp", "rust-analyzer-lsp", "typescript-lsp"]
 description = "Coordinates the session; delegates research, implementation, design, and review to the roster and reconciles results."
+engram_tools = ["mem_context", "mem_search", "mem_get_observation", "mem_timeline", "mem_save", "mem_update", "mem_suggest_topic_key"]
 permission = "interactive"
-skills = ["*"]
+# Empty on purpose: a role launch loads only this list, plus the extensions for
+# its resolved model provider, plus the DCG guard. The orchestrator needs none of
+# its own: it runs on a provider with no extension (the profile decides which).
+pi_extensions = []
+sandbox = "orchestrator"
+# The default list plus `paseo` (R35): every other CE skill stays installed in
+# the library and unwired, because this role delegates through Paseo, not CE's
+# own drivers.
+skills = [
+  "karpathy-guidelines",
+  "ponytail",
+  "agent-browser",
+  "grilling",
+  "grill-me",
+  "ce-brainstorm",
+  "ce-plan",
+  "ce-work",
+  "ce-code-review",
+  "ce-commit-push-pr",
+  "paseo"
+]
 tier = "big"
 tools = "manage"
 
 [ai.roles.researcher]
+claude_plugins = ["engram"]
 description = "Researches external primary sources (docs, changelogs, issues, registries); no local files or shell; cites a URL per claim, marked CONFIRMED or UNVERIFIED. Use when the answer lies outside this repo."
+engram_tools = ["mem_search", "mem_context", "mem_get_observation"]
 mcps = []
 permission = "research"
+# The manifest entry is a directory, so the entry file is the dist dir itself.
+pi_extensions = ["pi-web-access/dist"]
+sandbox = "readonly"
 skills = []
 tier = "small"
 tools = "web"
 
 [ai.roles.reviewer]
+claude_plugins = ["engram"]
 description = "Judges plans, diffs, and claimed results for defects and design risk; read-only, runs nothing; at most five ranked findings with file:line evidence. Use when work needs a verdict before you act."
+engram_tools = ["mem_search", "mem_context", "mem_get_observation"]
 mcps = ["engram"]
 permission = "askless"
+# Judgment only, so memory reads and nothing that executes.
+pi_extensions = ["gentle-engram/index.ts"]
+sandbox = "readonly"
 skills = ["ce-pov", "ce-code-review", "ce-noslop"]
 tier = "oracle"
 # Judgment, not execution: the reviewer reasons over the evidence a reader or the
@@ -39,11 +78,17 @@ tier = "oracle"
 tools = "judge"
 
 [ai.roles.worker]
+claude_plugins = ["engram", "ponytail", "gopls-lsp", "pyright-lsp", "rust-analyzer-lsp", "typescript-lsp"]
 description = "Implements a change inside an explicitly assigned file set; reports status, files changed, and the verification result. Use when any file must be created, edited, or deleted, including review fixes."
-# The role that hits build and test gotchas, so it records them; every harness
-# maps this to its own memory tools.
+engram_tools = ["mem_search", "mem_context", "mem_get_observation"]
+# The role that hits build and test gotchas, so it gets memory; the reports go
+# up to the orchestrator, which owns the writes.
 mcps = ["engram"]
 permission = "askless"
+# The role that writes code: it gets the lint/format feedback loop and the
+# memory reads its extension provides.
+pi_extensions = ["@dietrichgebert/ponytail/pi-extension/index.js", "gentle-engram/index.ts", "pi-lens/dist/index.js"]
+sandbox = "worker"
 skills = ["ce-work", "ce-debug", "ce-simplify-code"]
 tier = "medium"
 tools = "write"
@@ -60,7 +105,7 @@ pi = ["read", "grep", "find", "ls"]
 # being a manager. pi renders this into defaultTools; Claude cannot use an
 # allowlist for its main session (that would strip Agent and break delegation),
 # so its orchestrator template denies the write verbs instead.
-claude = ["Read", "Grep", "Glob", "Bash", "Agent", "Skill", "AskUserQuestion"]
+claude = ["Read", "Grep", "Glob", "Bash", "Agent", "Skill"]
 pi = ["read", "grep", "find", "ls", "bash", "codemode", "tool_search"]
 
 [ai.tool_sets.read]

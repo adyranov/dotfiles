@@ -13,10 +13,11 @@
 {{- $mcpTools := list -}}
 {{- range $m := $rd.mcps | default list -}}
 {{-   if hasKey ($claude.mcp_tools | default dict) $m -}}
-{{-     range $t := index $claude.mcp_tools $m -}}
+{{- /* Engram's grant is the role's own tool list, so no role receives more than
+  roles.toml gives it: the orchestrator writes memory, the rest read it. */ -}}
+{{-     range $t := ternary (get $rd "engram_tools" | default list) (index $claude.mcp_tools $m) (eq $m "engram") -}}
 {{-       $mcpTools = append $mcpTools (printf "mcp__%s__%s" $m $t) -}}
 {{-     end -}}
-{{-     if and (eq $m "engram") (eq $rd.tools "write") -}}{{- $mcpTools = append $mcpTools "mcp__engram__mem_save" -}}{{- end -}}
 {{-   else if has $m ($claude.mcp_servers | default list) -}}
 {{-     $mcpTools = append $mcpTools (printf "mcp__%s__*" $m) -}}
 {{-   end -}}
