@@ -1,10 +1,10 @@
 [ai.libraries.repositories]
-agent-browser = { ref = "f70fe8d918b364ad735d5535c853893d15d32cdb", repo = "vercel-labs/agent-browser" }
+agent-browser = { ref = "main", repo = "vercel-labs/agent-browser" }
 compound-engineering = { ref = "main", repo = "EveryInc/compound-engineering-plugin" }
 engram = { ref = "main", repo = "Gentleman-Programming/engram" }
 karpathy = { ref = "main", repo = "multica-ai/andrej-karpathy-skills" }
-mattpocock = { ref = "fe3b143d813e0d9f0b22531e4e4c5f239745d643", repo = "mattpocock/skills" }
-paseo = { ref = "24a2e8f07c6c44bc327ac8e01de270c0fd21080e", repo = "getpaseo/paseo" }
+mattpocock = { ref = "main", repo = "mattpocock/skills" }
+paseo = { ref = "main", repo = "getpaseo/paseo" }
 ponytail = { ref = "main", repo = "DietrichGebert/ponytail" }
 
 [ai.libraries.skills.agent-browser]
