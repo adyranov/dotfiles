@@ -1,0 +1,11 @@
+{{- /* The global AGENTS.md holds only the conduct core (R22/KTD22). Role duties,
+    orchestration and the Paseo addendum live in the role prompts. */ -}}
+# Global Agent Instructions
+
+{{ includeTemplate "base/ai/prompt/conduct/communication.md" . | trim }}
+
+{{ includeTemplate "base/ai/prompt/conduct/workflow.md" . | trim }}
+
+{{ includeTemplate "base/ai/prompt/conduct/safety.md" . | trim }}
+
+{{ includeTemplate "base/ai/prompt/conduct/verification.md" . | trim }}
