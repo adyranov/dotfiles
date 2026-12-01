@@ -1,8 +1,8 @@
 # Curated Paseo pairs: one provider and one agent profile per (agent, role) on
 # each host profile. Nothing else is offered, because a weak pair costs quota or
-# cannot be scoped. A pair carries no model route (that resolves from
-# role_presets, else default_preset in models.toml) and no sandbox tier (that is
-# the role's own `sandbox` in roles.toml).
+# cannot be scoped. A pair carries no model route (the role's own route decides
+# it: role_routes in models.toml, else the profile's default_preset) and no
+# sandbox tier (that is the role's own `sandbox` in roles.toml).
 [ai.paseo]
 port = 6767
 
@@ -21,7 +21,7 @@ pairs = [
   # The pi orchestrator on Copilot is the fallback for the Cursor one (Cursor was
   # rebranded and `cursor-agent`'s future is unstated), so it keeps its own
   # provider id instead of inheriting the profile default; its route still comes
-  # from role_presets in models.toml.
+  # from role_routes in models.toml.
   { agent = "pi", id = "pi-orchestrator", role = "orchestrator" },
   { agent = "pi", role = "explorer" },
   { agent = "pi", role = "researcher" },

@@ -104,19 +104,27 @@ for prof_name, prof in paseo["profiles"].items():
 
 
 for prof_name, prof in models["profiles"].items():
-    for role_name, preset_name in prof.get("role_presets", {}).items():
+    # A pinned role names one "provider/model:thinking" route, so it must name a
+    # real role and a model that profile actually lists.
+    routes = prof.get("role_routes", {})
+    providers = prof.get("providers", {})
+    for role_name, spec in routes.items():
         if role_name not in roles["roles"]:
-            sys.exit(f"{prof_name}.role_presets names unknown role {role_name}")
-        if preset_name not in prof.get("presets", {}):
-            sys.exit(f"{prof_name}.role_presets.{role_name} names unknown preset {preset_name}")
-    # R13: the reviewer's route is its pinned preset, never the default one. Home
-    # review is a frontier OpenRouter model; at work it must differ from the
-    # workers' model, so a review is not the worker's own model grading itself.
-    pins = prof.get("role_presets", {})
-
+            sys.exit(f"{prof_name}.role_routes names unknown role {role_name}")
+        provider, rest = spec.split("/", 1)
+        model = rest.rsplit(":", 1)[0] if ":" in rest else rest
+        if provider not in providers:
+            sys.exit(f"{prof_name}.role_routes.{role_name} names provider {provider}, not a provider of that profile")
+        if model not in providers[provider]:
+            sys.exit(f"{prof_name}.role_routes.{role_name} routes {provider}/{model}, which {provider} does not list")
+    # R13: a pinned role keeps its own route, never the default one. Home review is
+    # a frontier OpenRouter model; at work it must differ from the workers' model,
+    # so a review is not the worker's own model grading itself.
     def route(role_name):
-        preset = prof.get("presets", {})[pins.get(role_name, prof["default_preset"])]
-        return preset["tiers"][roles["roles"][role_name]["tier"]][0]
+        pinned = routes.get(role_name)
+        if pinned:
+            return pinned
+        return prof["presets"][prof["default_preset"]]["tiers"][roles["roles"][role_name]["tier"]][0]
 
     if prof_name == "personal" and route("reviewer").split("/", 1)[0] != "openrouter":
         sys.exit(f"personal reviewer route {route('reviewer')} does not use the openrouter provider")
@@ -125,7 +133,11 @@ for prof_name, prof in models["profiles"].items():
         worker_model = route("worker").split("/", 1)[1].rsplit(":", 1)[0]
         if reviewer_model == worker_model:
             sys.exit(f"work reviewer runs the workers' own model {reviewer_model}")
-    valid = {f"{p}/{m}" for p, ms in prof.get("providers", {}).items() for m in ms}
+        # The pi orchestrator is the Copilot fallback for the Cursor pair, so its
+        # route is pinned rather than left to the profile default.
+        if routes.get("orchestrator") != route("orchestrator"):
+            sys.exit(f"work orchestrator route {route('orchestrator')} is not its pinned {routes.get('orchestrator')}")
+    valid = {f"{p}/{m}" for p, ms in providers.items() for m in ms}
     served = {}
     for sp_id, sp in prof.get("serving", {}).items():
         for m in sp.get("models", []):
@@ -289,26 +301,25 @@ print(json.dumps([f"{sys.argv[2]}/.local/share/agents/skills/{n}" for n in names
     have="$(jq -r 'keys | join(",")' "$out")"
     [ "$want" = "$have" ] || fail "$prof presets.json entries [$have] (want [$want])"
 
-    # A role pinned in the profile's role_presets holds its own preset's route in
-    # every entry, so /preset cannot move it onto the workers' model. Expected
-    # route resolved from the same data, through the same pi provider alias.
-    python3 - "$REPO_ROOT" "$out" "$prof" <<'PYPIN' || fail "$prof: a role pinned in role_presets does not hold its route in every entry"
+    # A role pinned in the profile's role_routes holds that route in every entry,
+    # so /preset cannot move it onto the workers' model. Expected route resolved
+    # from the same data, through the same pi provider alias the renderer uses.
+    python3 - "$REPO_ROOT" "$out" "$prof" <<'PYPIN' || fail "$prof: a role pinned in role_routes does not hold its route in every entry"
 import json, sys, tomllib
 
 root, rendered, prof_name = sys.argv[1], sys.argv[2], sys.argv[3]
 models = tomllib.loads(open(root + "/home/.chezmoidata/ai/models.toml", "rb").read().decode())["ai"]
-roles = tomllib.loads(open(root + "/home/.chezmoidata/ai/roles.toml", "rb").read().decode())["ai"]["roles"]
 prof = models["profiles"][prof_name]
 aliases = {name: p.get("pi_alias", name) for name, p in models["providers"].items()}
 table = json.load(open(rendered))
 problems = []
-for role, preset_name in prof.get("role_presets", {}).items():
-    provider, rest = prof["presets"][preset_name]["tiers"][roles[role]["tier"]][0].split("/", 1)
-    model, _, thinking = rest.partition(":")
-    want = f"{aliases[provider]}/{model}:{thinking or 'off'}"
+for role, spec in prof.get("role_routes", {}).items():
+    provider, rest = spec.split("/", 1)
+    model, _, thinking = rest.rpartition(":")
+    want = f"{aliases.get(provider, provider)}/{model}:{thinking or 'off'}"
     seen = {entry[role] for entry in table.values()}
     if seen != {want}:
-        problems.append(f"{role}: pinned to {preset_name} renders {sorted(seen)}, want {want}")
+        problems.append(f"{role}: pinned to {spec} renders {sorted(seen)}, want {want}")
 if problems:
     sys.exit("\n".join(problems))
 PYPIN
@@ -1038,8 +1049,8 @@ PY
       and ([.roles[] | .tools | length == (unique | length)] | all)
     ' "$out/roles-$prof.json" >/dev/null || fail "roles.json on $prof misplaces the engram write tools"
 
-    # KTD11: a pinned role takes its own preset, every other role the profile
-    # default, resolved for the role's tier with pi's provider alias applied.
+    # KTD11: a pinned role takes its own route from role_routes, every other role
+    # the profile default at its own tier, with pi's provider alias applied.
     python3 - "$REPO_ROOT" "$prof" >"$out/routes-$prof.tsv" <<'PY'
 import sys, tomllib
 
@@ -1047,14 +1058,16 @@ root, prof_name = sys.argv[1], sys.argv[2]
 models = tomllib.load(open(f"{root}/home/.chezmoidata/ai/models.toml", "rb"))["ai"]
 roles = tomllib.load(open(f"{root}/home/.chezmoidata/ai/roles.toml", "rb"))["ai"]["roles"]
 prof = models["profiles"][prof_name]
-pins = prof.get("role_presets") or {}
+routes = prof.get("role_routes") or {}
 for role, rd in sorted(roles.items()):
-    preset_name = pins.get(role, prof["default_preset"])
-    spec = prof["presets"][preset_name]["tiers"][rd["tier"]][0]
+    # The fourth column is where the route came from, so a dropped pin is visible
+    # even when the pinned route happens to be the one the default gives.
+    source = "pinned" if role in routes else "default"
+    spec = routes.get(role) or prof["presets"][prof["default_preset"]]["tiers"][rd["tier"]][0]
     provider, rest = spec.split("/", 1)
     model, _, thinking = rest.rpartition(":")
     alias = (models["providers"].get(provider) or {}).get("pi_alias", provider)
-    print(f"{role}\t{alias}\t{model}:{thinking}\t{preset_name}")
+    print(f"{role}\t{alias}\t{model}:{thinking}\t{source}")
 PY
     while IFS=$'\t' read -r role provider model _; do
       [ "$(jq -r --arg r "$role" '"\(.roles[$r].provider)\t\(.roles[$r].model)"' "$out/roles-$prof.json")" = "$provider"$'\t'"$model" ] \
@@ -1065,11 +1078,12 @@ PY
   # The home reviewer is the pinned route the default preset would move, so a pin
   # that stopped applying is visible here and not only in the derivation above.
   jq -e '.roles.reviewer.provider == "openrouter"' "$out/roles-personal.json" >/dev/null \
-    || fail "personal reviewer did not take its pinned preset"
-  # The work orchestrator's pinned preset resolves the same big-tier route as the
-  # profile default, so the preset name is the observable: it must be the pin.
+    || fail "personal reviewer did not take its pinned route"
+  # The work orchestrator's pinned route is the one the profile default happens to
+  # give as well, so the rendered route alone cannot show the pin: the source of
+  # that route is the observable, and it must be the pin.
   spec="$(awk -F'\t' '$1 == "orchestrator" {print $4}' "$out/routes-work.tsv")"
-  [ "$spec" = copilot-orchestrator ] || fail "work orchestrator does not route through copilot-orchestrator (got $spec)"
+  [ "$spec" = pinned ] || fail "work orchestrator does not take its pinned role_routes route (got $spec)"
 }
 
 @test "rendered Claude role settings scope plugins and skills to the role" {
@@ -1785,11 +1799,15 @@ PY
   jq -e --arg h "$bcrypt" '.daemon.auth.password == $h and .userTheme == "starry" and .uiSidebar.width == 320' "$out/linux.json" >/dev/null \
     || fail "the Linux render dropped the password hash or a user-owned key"
 
-  # Each of these Linux renders must fail rather than expose the daemon.
+  # An unset listen address on a Linux desktop renders the loopback default rather
+  # than failing: an unset address is that default and never an exposure, and the
+  # pre-commit hook renders every template with real host data, so failing here
+  # broke every Linux host, container and CI runner that never uses this file.
   render_modify_with_stdin "$plugin" '{}' "$out/linux-empty.json" \
-    '{"host":{"arch":"amd64","distro":{"family":"linux","id":"ubuntu"},"paseo_listen":"","profile":"personal","type":"desktop"},"toolchains":{"ai":true,"paseo":true}}' 2>"$out/empty.err" \
-    && fail "the Linux render accepted an empty listen address"
-  grep -Fq 'paseo_listen is empty' "$out/empty.err" || fail "the empty-listen failure does not name the key: $(cat "$out/empty.err")"
+    '{"host":{"arch":"amd64","distro":{"family":"linux","id":"ubuntu"},"paseo_listen":"","profile":"personal","type":"desktop"},"toolchains":{"ai":true,"paseo":true}}'
+  check_paseo_config "$out/linux-empty.json" personal '127.0.0.1:6767'
+
+  # Each of these Linux renders must fail rather than expose the daemon.
   render_modify_with_stdin "$plugin" "$(cat "$window")" "$out/linux-any.json" \
     '{"host":{"arch":"amd64","distro":{"family":"linux","id":"ubuntu"},"paseo_listen":"0.0.0.0:6767","profile":"personal","type":"desktop"},"toolchains":{"ai":true,"paseo":true}}' 2>"$out/any.err" \
     && fail "the Linux render accepted an all-interfaces listen address"

@@ -4,6 +4,7 @@
 {{- $home := .chezmoi.homeDir -}}
 {{- $pi := .ai.agents.pi -}}
 {{- $prof := index .ai.profiles .host.profile -}}
+{{- $roleRoutes := get $prof "role_routes" | default dict -}}
 {{- /* The whole library, in data order: a role's "*" means every skill in it. */ -}}
 {{- $library := list -}}
 {{- range $_, $lib := .ai.libraries.skills -}}
@@ -11,11 +12,14 @@
 {{- end -}}
 {{- $roles := dict -}}
 {{- range $role, $rd := .ai.roles -}}
-{{- /* A pinned role takes its own preset; every other role takes the profile's
-        default. The tier is the role's own, and the pi alias is applied here. */ -}}
-{{-   $presetName := dig "role_presets" $role $prof.default_preset $prof -}}
-{{-   $tiers := (index $prof.presets $presetName).tiers -}}
-{{-   $route := includeTemplate "base/ai/parse-route" (dict "spec" (first (index $tiers $rd.tier)) "providers" $.ai.providers) | mustFromJson -}}
+{{- /* A role named in role_routes is pinned to its own route, so neither /preset
+        nor the profile default can move it. Every other role takes the profile's
+        default preset at its own tier. The pi alias is applied here. */ -}}
+{{-   $spec := get $roleRoutes $role -}}
+{{-   if not $spec -}}
+{{-     $spec = first (index (index $prof.presets $prof.default_preset).tiers $rd.tier) -}}
+{{-   end -}}
+{{-   $route := includeTemplate "base/ai/parse-route" (dict "spec" $spec "providers" $.ai.providers) | mustFromJson -}}
 {{-   $names := list -}}
 {{-   range $s := get $rd "skills" | default list -}}
 {{-     if eq $s "*" -}}{{- $names = concat $names $library -}}

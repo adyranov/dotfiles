@@ -39,15 +39,6 @@ medium = ["infer01/qwen3.8-flash-next:medium"]
 oracle = ["infer01/qwen3.8-flash-next:xhigh"]
 small = ["infer01/qwen3.8-flash-next:low"]
 
-# Home reviewer: a frontier model through OpenRouter, so review is a different
-# vendor from the local worker and the reviewer's route is pinned in
-# role_presets rather than left to /preset.
-[ai.profiles.personal.presets.openrouter-review.tiers]
-big = ["openrouter/openai/gpt-6.2-astra:xhigh"]
-medium = ["openrouter/openai/gpt-6.2-astra:medium"]
-oracle = ["openrouter/openai/gpt-6.2-astra:xhigh"]
-small = ["openrouter/openai/gpt-6.2-astra:low"]
-
 [ai.profiles.personal.providers]
 anthropic = ["claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5"]
 deepseek = ["deepseek-v4-pro", "deepseek-flash"]
@@ -59,10 +50,16 @@ opencode-go = ["gpt-6-luna", "glm-5.3", "glm-5.3-flash", "kimi-k3.1-pro", "qwen3
 opencode-zen = ["claude-opus-5-5", "claude-sonnet-5-5", "kimi-k3.1-pro", "glm-5.3", "deepseek-v4.1-flash"]
 openrouter = ["anthropic/claude-opus-5.5", "openai/gpt-6.2-astra", "openai/gpt-6.2-sol", "z-ai/glm-5.3", "google/gemini-4-neon", "deepseek/deepseek-v4.1-flash", "openai/gpt-6-luna"]
 
-# A pinned role takes its preset's route in every /preset entry, so the reviewer
-# cannot be moved onto the workers' model.
-[ai.profiles.personal.role_presets]
-reviewer = "openrouter-review"
+# A pinned role names its own route — one "provider/model:thinking" spec — so
+# /preset and the profile default can never move it onto the workers' model
+# (R13). Home review is a frontier model through OpenRouter, a different vendor
+# from the local worker.
+#
+# A pin is a pi route. A Claude role session keeps the claude_preset tier for its
+# role instead, because a Claude session runs the Anthropic subscription and
+# cannot take a Copilot or OpenRouter route.
+[ai.profiles.personal.role_routes]
+reviewer = "openrouter/openai/gpt-6.2-astra:xhigh"
 
 [ai.profiles.personal.serving.infer01]
 base_url = "http://infer01:8080/v1"
@@ -129,22 +126,6 @@ medium = ["github-copilot/gpt-6.1-terra:medium"]
 oracle = ["github-copilot/gpt-6.2-sol:xhigh"]
 small = ["github-copilot/gpt-6-luna:low"]
 
-# Work pi orchestrator (the Copilot fallback for the Cursor orchestrator): the
-# seat's cheaper frontier model at top effort, its own preset so it is pinned.
-[ai.profiles.work.presets.copilot-orchestrator.tiers]
-big = ["github-copilot/gpt-6.1-terra:high"]
-medium = ["github-copilot/gpt-6.1-terra:medium"]
-oracle = ["github-copilot/gpt-6.1-terra:high"]
-small = ["github-copilot/gpt-6.1-terra:low"]
-
-# Work reviewer: sol, the family the terra workers do not run, so a review is
-# never the worker's own model grading itself.
-[ai.profiles.work.presets.copilot-review.tiers]
-big = ["github-copilot/gpt-6.2-sol:xhigh"]
-medium = ["github-copilot/gpt-6.2-sol:medium"]
-oracle = ["github-copilot/gpt-6.2-sol:xhigh"]
-small = ["github-copilot/gpt-6.2-sol:low"]
-
 # pi_only: only pi has a cursor provider (the route is a pi extension that owns its
 # own auth), so a preset marked pi_only is skipped wherever there is no cursor route.
 [ai.profiles.work.presets.cursor]
@@ -177,11 +158,18 @@ small = ["cursor/composer-2.5:off"]
 cursor = ["composer-2.5", "grok-4.7", "grok-4.7-500k"]
 github-copilot = ["gpt-6.2-sol", "gpt-6.1-terra", "gemini-3.8-flash", "claude-sonnet-5.5", "gpt-6-luna"]
 
-# A pinned role takes its preset's route in every /preset entry, so the reviewer
-# stays on its own model family and the fallback orchestrator on terra.
-[ai.profiles.work.role_presets]
-orchestrator = "copilot-orchestrator"
-reviewer = "copilot-review"
+# A pinned role names its own route — one "provider/model:thinking" spec — so
+# /preset and the profile default can never move it onto the workers' model
+# (R13). The orchestrator is the Copilot fallback for the Cursor orchestrator, on
+# terra at top effort; the reviewer is sol, the family the terra workers do not
+# run, so a review is never the worker's own model grading itself.
+#
+# A pin is a pi route. A Claude role session keeps the claude_preset tier for its
+# role instead, because a Claude session runs the Anthropic subscription and
+# cannot take a Copilot or OpenRouter route.
+[ai.profiles.work.role_routes]
+orchestrator = "github-copilot/gpt-6.1-terra:high"
+reviewer = "github-copilot/gpt-6.2-sol:xhigh"
 
 [ai.profiles.work.serving.local]
 default_model = "qwen3.5-9b"

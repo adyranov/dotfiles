@@ -4,21 +4,22 @@
   orchestrator route is the route /preset switches the main session to. The
   claude_only OAuth lane is skipped:
   third-party clients must never replay it. A role named in the profile's
-  role_presets takes that preset's route in every entry, so a pinned role cannot
-  be moved by /preset. */ -}}
+  role_routes carries its own pinned route in every entry: the route is a property
+  of the role, so /preset cannot move it onto the workers' model. An unpinned role
+  takes the route of the preset being rendered. */ -}}
 {{- $prof := index .ai.profiles .host.profile -}}
 {{- $providers := .ai.providers -}}
-{{- $rolePins := get $prof "role_presets" | default dict -}}
+{{- $roleRoutes := get $prof "role_routes" | default dict -}}
 {{- $routesByPreset := dict -}}
 {{- range $name, $preset := $prof.presets -}}
 {{-   if get $preset "claude_only" | default false -}}{{- continue -}}{{- end -}}
 {{-   $routes := dict -}}
 {{-   range $role, $rd := $.ai.roles -}}
-{{-     $source := $preset -}}
-{{-     with get $rolePins $role -}}
-{{-       $source = index $prof.presets . -}}
+{{-     $spec := get $roleRoutes $role -}}
+{{-     if not $spec -}}
+{{-       $spec = first (index $preset.tiers $rd.tier) -}}
 {{-     end -}}
-{{-     $r := includeTemplate "base/ai/parse-route" (dict "spec" (first (index $source.tiers $rd.tier)) "providers" $providers) | mustFromJson -}}
+{{-     $r := includeTemplate "base/ai/parse-route" (dict "spec" $spec "providers" $providers) | mustFromJson -}}
 {{-     $_ := set $routes $role (printf "%s/%s:%s" $r.pi_provider $r.model $r.thinking) -}}
 {{-   end -}}
 {{-   $_ := set $routesByPreset $name $routes -}}
