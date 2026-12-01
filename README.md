@@ -41,7 +41,7 @@ Setup notes:
 
 - Requires chezmoi 2.73.0 or newer (`.chezmoiversion`).
 - Non-interactive runs enable all toolchains and agents. Control them with `WITH_<NAME>=1`, `WITHOUT_<NAME>=1`, or `WITHOUT_TOOLCHAINS=1` (for example `WITHOUT_RUST=1`).
-- Some toolchains pull in others: `kubernetes` enables `docker`, `ai` enables `node` and `python`, and any agent enables `ai`.
+- Some toolchains pull in others: `kubernetes` enables `docker`, `ai` enables `node` and `python`, `paseo` enables `ai`, and any agent enables `ai`.
 - The "Restricted Environment" prompt marks hosts without sudo or installer access.
 - Intel macOS uses MacPorts; install it first on non-interactive or restricted hosts.
 - An existing Colima VM must be recreated (`colima delete && colima start`) to pick up Colima template changes.
@@ -49,8 +49,8 @@ Setup notes:
 Declarative data lives in flat TOML files under `home/.chezmoidata/`:
 
 - `ai/models.toml` — providers, serving endpoints (`local`, `infer01`), and ordered `"provider/model:thinking"` presets
-- `ai/roles.toml` — shared orchestrator + worker roster (`explorer`, `researcher`, `worker`, `reviewer`)
-- `ai/mcp.toml`, `ai/libraries.toml`, `ai/sandbox.toml`, `ai/agents/*.toml` — MCP servers, skills, nono overlays, per-harness settings
+- `ai/roles.toml` — the role table (`orchestrator`, `explorer`, `researcher`, `worker`, `reviewer`): tier, tools, skills, model route and prompt per role
+- `ai/mcp.toml`, `ai/libraries.toml`, `ai/sandbox.toml`, `ai/agents/*.toml`, `ai/paseo.toml` — MCP servers, the skill library, nono overlays and tiers, per-harness settings, Paseo's curated harness/role pairs
 - `brew.toml`, `editors.toml`, `repositories.toml`, `base/packages/*.toml` — packages, editor extensions, and Linux APT/DNF repos
 
 ## AI Coding Stack
@@ -60,16 +60,19 @@ Launch any enabled harness through the unified sandboxed wrapper:
 ```sh
 agent claude   # alias: agent cc  (Claude Code; ~/.config/claude)
 agent pi       # Pi; ~/.config/pi/agent
+agent cursor   # cursor-agent; work profile only; ~/.cursor
 ```
 
 - **Sandboxing**: `agent <harness>` runs interactive sessions under **nono**. On macOS, every Claude Code session not launched via `agent` (including terminal `claude`) uses Claude's built-in sandbox, which still allows unsandboxed commands, so it is weaker containment than nono. Linux containers (`host.type == "ephemeral"`) rely on the container itself.
 - **Launcher limits**: `agent` refuses `$HOME`, `/`, and paths outside a git worktree. `--no-sandbox` keeps DCG but passes real credentials. `agent <harness> -w [name]` runs the session in a launcher-managed git worktree at `../<repo>.wt/NAME` on branch `wt/NAME`, so no harness gets a native worktree flag.
+- **Default agent**: every harness starts as a working agent — read, edit, write, shell — with the short conduct core at `~/.config/agents/AGENTS.md` and a small default skill list. Its only native helper is a read-only explorer.
+- **Roles and tiers**: `agent <harness> --role <role>` starts one role session (`orchestrator`, `explorer`, `researcher`, `worker`, `reviewer`) under its own nono tier, and `agent exec --tier orchestrator|worker|readonly -- <command>` runs a plain command in a tier. A role session runs in a linked worktree and never in the primary checkout.
+- **Paseo (opt-in)**: `WITH_PASEO=1` installs Paseo, the only multi-agent control plane here. Every session and terminal it starts goes through the launcher, wrapped in a tier, and only orchestrator sessions see Paseo's own tools.
 - **SSH reach**: `agent-ssh <host> [host...]` runs in your terminal, opens or reuses an SSH control master per host, and prints only the socket paths; pasting a path into an agent session gives that session that host. `agent-ssh --list` shows every host currently shared, `agent-ssh --close <host>` revokes one, `agent-ssh --close --all` stops everything, and an untouched master expires after its `ControlPersist` window (10m by default).
-- **Pi hands-on session**: `agent pi` starts manager-mode (no `edit`/`write`); run `pi --tools +edit,+write` when a session must edit files (`+name` adds to the default selection; plain names would replace it).
 - **Pi presets**: `/preset <name>` switches the session's model and thinking level and applies that preset's per-role routes to later subagent launches that name no model.
 - **Agent keys**: DeepSeek, OpenRouter, `opencode-zen`/`opencode-go`, Brave Search, and GitHub keys are plain env vars inherited by `agent` (the wrapper never loads secrets). Suggested layout: `~/src/.envrc` for LLM/Brave keys (agent-only, spend-capped) and `~/src/<org>/.envrc` with `source_up` plus a fine-grained per-org `GITHUB_TOKEN` (90-day expiry, no admin/secrets/gists); keep secrets out of repo-level `.envrc`. Orca/T3 must pass these vars from their own config or start from a direnv-loaded shell. nono strips them and agents see phantoms.
-- **Destructive-command guard**: **DCG** (`dcg`) guards commands and file writes in both harnesses. Approve exceptions with `dcg allow <rule> --reason …`.
-- **Shared contract**: `~/.config/agents/AGENTS.md`, `~/.config/agents/skills/`, `roles.toml`, and `mcp.toml` stay uniform across both harnesses. Subscription Opus runs only in Claude Code.
+- **Destructive-command guard**: **DCG** (`dcg`) guards commands and file writes in pi and Claude, and Cursor's shell commands through a `beforeShellExecution` hook. Approve exceptions with `dcg allow <rule> --reason …`.
+- **Shared contract**: `~/.config/agents/AGENTS.md`, the skill library at `~/.local/share/agents/skills/`, `roles.toml`, and `mcp.toml` stay uniform across the harnesses; each one is wired to that library explicitly. Subscription Opus runs only in Claude Code.
 - **Claude migration**: with the `claude` toolchain on, apply moves `~/.claude` into `~/.config/claude` (state to `~/.local/state/claude`, plugins to `~/.local/share/claude/plugins`) and leaves `~/.claude` as a symlink. It aborts if `~/.claude/skills` or `~/.claude/CLAUDE.md` (or the `~/.config/claude` equivalents) are real files.
 - **Engram memory daemon**: supervised automatically on agent launches (`ENGRAM_PORT`, default `7437`).
 
@@ -165,6 +168,7 @@ Install Manager Legend:
 
 | Tool | Description | Install | macOS | Ubuntu | Fedora | Arch |
 | --- | --- | --- | --- | --- | --- | --- |
+| [agent-browser](https://github.com/vercel-labs/agent-browser) | Browser automation CLI for agents | `mise ✅` | ✅ | ✅ | ✅ | ✅ |
 | [codegraph](https://github.com/colbymchenry/codegraph) | Code knowledge graph MCP server | `mise ✅` | ✅ | ✅ | ✅ | ✅ |
 | [Engram](https://github.com/Gentleman-Programming/engram) | Agent memory and MCP server | `mise ✅` | ✅ | ✅ | ✅ | ✅ |
 | [Hugging Face CLI](https://huggingface.co/docs/huggingface_hub) | Model download and repository CLI | `mise ✅` | ✅ | ✅ | ✅ | ✅ |
@@ -200,6 +204,12 @@ Install Manager Legend:
 | [Docker Compose](https://docs.docker.com/compose) | Multi-container app orchestration | `system` | ✅ | ✅ | ✅ | ✅ |
 | [lazydocker](https://github.com/jesseduffield/lazydocker) | Terminal UI for Docker | `mise ✅` | ✅ | ✅ | ✅ | ✅ |
 | [Lima](https://lima-vm.io) | Linux virtual machines | `mise ✅` | ✅ | ❌ | ❌ | ❌ |
+
+### Cursor
+
+| Tool | Description | Install | macOS | Ubuntu | Fedora | Arch |
+| --- | --- | --- | --- | --- | --- | --- |
+| [Cursor CLI](https://cursor.com/docs/cli) | Cursor agent CLI | `external` | ✅ | ✅ | ✅ | ✅ |
 
 ### ✨ Extras
 
@@ -256,6 +266,12 @@ Install Manager Legend:
 | --- | --- | --- | --- | --- | --- | --- |
 | [Bun](https://bun.com) | Fast JS runtime and bundler | `mise ✅` | ✅ | ✅ | ✅ | ✅ |
 | [Node.js](https://nodejs.org) | JS runtime with npm | `mise ✅` | ✅ | ✅ | ✅ | ✅ |
+
+### Paseo
+
+| Tool | Description | Install | macOS | Ubuntu | Fedora | Arch |
+| --- | --- | --- | --- | --- | --- | --- |
+| [Paseo CLI](https://paseo.sh) | Multi-agent control plane for coding agents | `mise ✅` (macOS: `cask`) | ✅ | ✅ | ✅ | ✅ |
 
 ### 🥧 Pi
 

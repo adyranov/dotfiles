@@ -46,11 +46,13 @@ walkTarget() {
     jq -c --arg os "${id}" --arg arch "${arch}" '{os:$os, arch:$arch, list:.}'
 }
 
-# Brewfile for darwin arm64 under one profile (prints cask/mas lines).
+# Brewfile for darwin under one profile and one arch (prints cask/mas lines).
+# The arch matters: a cask gated to arm64 in the data is absent from the amd64
+# render, so the README cannot credit it to Intel.
 brewfileFor() {
-  local override
-  override="$(jq -cn --arg p "$1" \
-    '{host:{arch:"arm64",profile:$p,distro:{family:"darwin",id:"darwin"}}}')"
+  local profile="$1" arch="$2" override
+  override="$(jq -cn --arg p "${profile}" --arg a "${arch}" \
+    '{host:{arch:$a,profile:$p,distro:{family:"darwin",id:"darwin"}}}')"
   renderTemplate "${override}" '{{ includeTemplate "os/darwin/brewfile" . }}'
 }
 
@@ -89,11 +91,14 @@ def install($g):
   | .c = (if .m == ({ubuntu: "apt", fedora: "dnf", archlinux: "pacman"}[.os]
       // (if .arch == "arm64" then "brew" else "macports" end)) then "system" else .m end) ]
 | . as $all
-# A personal-brewfile cask named like a tool is the darwin/arm64 install of that tool.
-| ([$all | group_by(.id)[]
-    | select(.[0].id as $i | ($cask_ids | index($i)) != null
-      and (any(.[]; .os == "darwin" and .arch == "arm64") | not))
-    | .[0] + {os: "darwin", arch: "arm64", m: "cask", c: "cask"}]) as $syn
+# A personal-brewfile cask named like a tool is the darwin install of that tool
+# on the arch whose brewfile emits it ($cask_ids is arm64, $cask_ids_amd64 Intel).
+| [{arm64: $cask_ids, amd64: $cask_ids_amd64} | to_entries[]
+    | .key as $da | .value as $ids
+    | ($all | group_by(.id)[]
+      | select(.[0].id as $i | ($ids | index($i)) != null
+        and (any(.[]; .os == "darwin" and .arch == $da) | not))
+      | .[0] + {os: "darwin", arch: $da, m: "cask", c: "cask"})] as $syn
 | ($all + $syn)
 | group_by(.id) | map(. as $g | {
     id: .[0].id, toolchain: .[0].toolchain,
@@ -175,13 +180,15 @@ collectBrew() {
 
 renderBlock() {
   writeConfig "${TMP_DIR}/chezmoi.yaml"
-  local t family id arch personal cask_ids
-  personal="$(brewfileFor personal)"
+  local t family id arch personal cask_ids cask_ids_amd64
+  personal="$(brewfileFor personal arm64)"
   cask_ids="$(caskLines <<<"${personal}" | jq -Rnc '[inputs]')"
+  cask_ids_amd64="$(caskLines <<<"$(brewfileFor personal amd64)" | jq -Rnc '[inputs]')"
   for t in ${TARGETS}; do
     IFS=/ read -r family id arch <<<"${t}"
     walkTarget "${family}" "${id}" "${arch}"
-  done | jq -s --argjson cask_ids "${cask_ids}" "${JQ_TOOLS}" >"${TMP_DIR}/tools.json"
+  done | jq -s --argjson cask_ids "${cask_ids}" --argjson cask_ids_amd64 "${cask_ids_amd64}" \
+    "${JQ_TOOLS}" >"${TMP_DIR}/tools.json"
   collectBrew "${personal}" "$(jq -c 'map(.id)' "${TMP_DIR}/tools.json")" >"${TMP_DIR}/brew.json"
   jq '.casks' "${TMP_DIR}/brew.json" >"${TMP_DIR}/casks.json"
   jq '.mas' "${TMP_DIR}/brew.json" >"${TMP_DIR}/mas.json"
