@@ -13,7 +13,7 @@ bats_require_minimum_version 1.5.0
 
   if toolchain_enabled claude; then
     assert_symlink_resolves "$HOME/.config/claude/CLAUDE.md" "$HOME/.config/agents/AGENTS.md"
-    # KTD3: the skills folder holds one link per default skill, each into the
+    # The skills folder holds one link per default skill, each into the
     # unreferenced library; no harness auto-discovers the library itself.
     local skill
     while read -r skill; do
@@ -120,7 +120,7 @@ PY
   '
   [ "$status" -eq 0 ] || fail "guard-core ReDoS timing guard failed: $output"
 
-  # DCG_BYPASS=1 in hook env cannot weaken dcg (U8/R11)
+  # DCG_BYPASS=1 in hook env cannot weaken dcg
   if command -v dcg >/dev/null 2>&1; then
     run bash -c 'printf %s "$1" | env DCG_BYPASS=1 node "$2"' _ '{"tool_name":"Bash","tool_input":{"command":"rm -rf ~"}}' "$hook"
     [ "$status" -eq 2 ] || fail "DCG_BYPASS=1 weakened guard (exit $status, want 2)"
@@ -202,9 +202,10 @@ PY
   run "$bin" nonexistent-agent --help
   [ "$status" -ne 0 ] || fail "expected unknown agent subcommand to fail"
 
-  # KTD10: cursor signs in through the file credential store — the token stays in
-  # ~/.cursor/auth.json, no config-dir variable redirects it, and nothing prints a
-  # secret (a CURSOR_API_KEY route is the documented fallback, not an export).
+  # Cursor signs in through the file credential store — the token stays in
+  # ~/.config/cursor-agent/auth.json, no config-dir variable redirects it, and
+  # nothing prints a secret (a CURSOR_API_KEY route is the documented fallback, not
+  # an export).
   run env AGENT_HOST_ROOT="$fake_home" "$bin" cursor --print-env
   [ "$status" -eq 0 ] || fail "agent cursor --print-env failed: $output"
   printf '%s\n' "$output" | grep -Fqx 'export AGENT_CLI_CREDENTIAL_STORE="file"' \
@@ -873,7 +874,7 @@ STUB
   export NONO_ARGV="$argv" NONO_CALLS="$calls" ENGRAM_CALLS="$eng"
 
   # A throwaway repo plus one linked worktree: a role session refuses the
-  # primary checkout, where the git dir is the common dir (R25).
+  # primary checkout, where the git dir is the common dir.
   git -C "$repo" init -q -b main
   git -C "$repo" config user.email test@example.com
   git -C "$repo" config user.name test
@@ -884,7 +885,7 @@ STUB
 
   # The fixture host: the stub dir leads PATH, so no case can reach the host's
   # real nono, engram or harnesses, and launchd_path reaches that dir only
-  # through the launcher's own bootstrap (KTD15).
+  # through the launcher's own bootstrap.
   launch() {
     env -u AGENT_SANDBOX HOME="$home" PATH="$stub:$PATH" XDG_CONFIG_HOME="$cfg" \
       XDG_DATA_HOME="$data" XDG_STATE_HOME="$home/.local/state" ENGRAM_PORT=59436 "$bin" "$@"
@@ -901,7 +902,7 @@ STUB
   argval() { awk -v want="$1" 'prev == want { print; exit } { prev = $0 }' "$2"; }
   runs() { grep -c '' "$1" 2>/dev/null || true; }
 
-  # 1. pi worker: the worker tier, then the role's own argv in KTD2 order, with
+  # 1. pi worker: the worker tier, then the role's own argv in the listed order, with
   #    Paseo's appended --mode last and nothing on stdout before the harness.
   cd "$lane"
   run --separate-stderr launch pi --role worker --mode rpc
@@ -942,9 +943,9 @@ $(cat "$harness")"
 $(cat "$harness")"
   [ "$(grep -c -Fx -- --settings "$harness")" = 1 ] || fail "claude reviewer holds more than one --settings: $(cat "$harness")"
 
-  # 2b. cursor orchestrator: the only tier Cursor renders (R12), with the
+  # 2b. cursor orchestrator: the only tier Cursor renders, with the
   #     workspace-trust flag and nothing else — the role prompt arrives through
-  #     the Paseo agent profile, and its skills stay at the default list (KTD2).
+  #     the Paseo agent profile, and its skills stay at the default list.
   run --separate-stderr launch cursor --role orchestrator acp
   [ "$status" -eq 0 ] || fail "cursor orchestrator role launch failed: $stderr"
   [ -z "$output" ] || fail "a cursor role launch wrote to stdout before the harness: $output"
@@ -965,7 +966,7 @@ $(cat "$harness")"
   [ "$(runs "$calls")" = "$before" ] || fail "a refused cursor role launch still exec'd nono"
 
   # 3. a default claude launch keeps the DCG settings file and takes no
-  #    permission mode (R29: only a role session bypasses prompts).
+  #    permission mode (only a role session bypasses prompts).
   run --separate-stderr launch claude
   [ "$status" -eq 0 ] || fail "default claude launch failed: $stderr"
   harness_argv claude
@@ -1025,7 +1026,7 @@ $(cat "$harness")"
   [ "$status" -ne 0 ] || fail "agent exec accepted an unknown tier: $output"
   [[ "$stderr" == *"unknown tier"* ]] || fail "expected an unknown-tier refusal: $stderr"
 
-  # 6. launchd's PATH (KTD15): the bootstrap adds ~/.local/bin, so the role
+  # 6. launchd's PATH: the bootstrap adds ~/.local/bin, so the role
   #    path finds nono and jq from the stub dir alone, and the exec path runs the
   #    stub nono itself. A whole role launch cannot run here: on that PATH the
   #    host's real curl shadows the stub and nothing answers the engram probe.
@@ -1039,7 +1040,7 @@ $(cat "$harness")"
   [ "$(argval --profile "$argv")" = pi-readonly ] || fail "the bootstrap did not reach nono: $stderr"
   [ "$(runs "$calls")" = "$((before + 1))" ] || fail "the bootstrap found no nono to exec"
 
-  # 7. KTD4 manifest: a default or orchestrator launch checks the managed files,
+  # 7. Manifest check: a default or orchestrator launch checks the managed files,
   #    a mismatch refuses and names the file, and a worker never reads it.
   local manifest="$data/agents/managed.sha256" target="$cfg/agents/roles.json"
   if command -v sha256sum >/dev/null 2>&1; then
@@ -1112,7 +1113,7 @@ exit 0
     [ -n "$cmd_path" ] && ln -sf "$cmd_path" "$stub/$cmd_name"
   done
 
-  # A role session runs in a linked worktree, never the primary checkout (R25).
+  # A role session runs in a linked worktree, never the primary checkout.
   git -C "$repo" init -q -b main
   git -C "$repo" config user.email test@example.com
   git -C "$repo" config user.name test
@@ -1295,7 +1296,7 @@ exit 0
     || fail "rendered pi profile grants the retired claude-bridge path"
 }
 
-# Role-tier live probes (KTD4). The git cases — a worker commit in a linked
+# Role-tier live probes. The git cases — a worker commit in a linked
 # worktree, refusal to write the repo's .git/hooks and .git/config, refusal to
 # replace a worktree's .git file, and the orchestrator's merge and push — live
 # with the launcher, which owns that narrow git grant; a static tier profile
@@ -1330,7 +1331,7 @@ JS
   [ "$status" -ne 0 ] || fail "the readonly tier wrote its cwd: $output"
   [ ! -e "$probe/created.txt" ] || fail "the readonly tier created a file in its cwd"
 
-  # KTD16/R16/AE4: the daemon port is the orchestrator's alone.
+  # The daemon port is the orchestrator's alone.
   run bash -c 'cd "$1" && "$2" 30 env XDG_RUNTIME_DIR="$3" NONO_NO_SAVE_PROMPT=1 nono run --profile pi-worker --allow-cwd -- node port.js 6767' \
     _ "$probe" "$tout" "$runtime_dir"
   [[ "$output" == *"port-denied"* ]] || fail "the worker tier reached the daemon port: $output"
@@ -2146,7 +2147,7 @@ import sys, tomllib
 print(" ".join(tomllib.load(open(sys.argv[1], "rb"))["ai"]["profiles"]))
 PY
 )"
-  # pi keeps one subagent file (the explorer, KTD13); the other roles' extension
+  # pi keeps one subagent file (the explorer); the other roles' extension
   # lists reach their sessions through the launcher, so they are checked from the
   # rendered role table below instead of a file that no longer exists.
   workers="$(cd "$REPO_ROOT/home/private_dot_config/exact_pi/exact_agent/exact_agents" && printf '%s\n' *.md.tmpl | sed 's/\.md\.tmpl$//')"
