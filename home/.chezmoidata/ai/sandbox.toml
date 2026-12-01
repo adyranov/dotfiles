@@ -99,7 +99,39 @@ allow = [
 # default ~/.claude.lock, not the relocated ~/.config/claude.lock.
 allow_file = ["~/.config/claude.lock"]
 pack = "nolabs-ai/claude"
-read = ["~/.config/agents", "~/.config/claude-powerline", "~/.config/dcg", "~/.config/ponytail", "~/.local/share/claude", "~/Library/Application Support/dcg"]
+read = ["~/.config/agents", "~/.config/claude-powerline", "~/.config/dcg", "~/.config/ponytail", "~/.local/share/agents", "~/.local/share/claude", "~/Library/Application Support/dcg"]
+
+[ai.sandbox.agents.cursor]
+# No `nolabs-ai/cursor` pack exists, so the profile extends nono's built-in
+# `default` (the conservative base) and names the groups a shell harness needs
+# itself: the same runtime and git set `nolabs-ai/claude` grants, minus the
+# Claude-only, VS Code and nix entries Cursor never touches. `~/.cursor` is read
+# only, so a session cannot plant the hooks.json that DCG runs (the same goal as
+# Claude's config-root protection), while the CLI's own cache and state stay
+# writable. A session that must write inside ~/.cursor (auth refresh) is the
+# residual: widen one subpath, never the whole root.
+allow = ["~/.cache/cursor", "~/.local/state/cursor"]
+groups = [
+  { name = "user_caches_macos", when = "macos" },
+  { name = "linux_sysfs_read", when = "linux" },
+  "git_config",
+  "node_runtime",
+  "python_runtime",
+  "rust_runtime",
+  "unlink_protection"
+]
+# Cursor's egress hosts live on the agent, not as an ai.sandbox.allow_domain
+# group, so they reach cursor profiles alone; no other harness can talk to them.
+# Recorded from the CLI's own traffic, not guessed (ai-stack.md R7): add the
+# narrowest host a denial names, never the *.cursor.sh wildcard.
+allow_domain = [
+  "api2.cursor.sh", # agent API: turns, tool stream, telemetry
+  "api3.cursor.sh", # the same API on the newer endpoint the CLI prefers
+  "api.cursor.com", # account, seat and session endpoints
+  "repo42.cursor.sh" # codebase index and semantic search
+]
+pack = "default"
+read = ["~/.config/agents", "~/.config/dcg", "~/.cursor", "~/.local/share/agents", "~/Library/Application Support/dcg"]
 
 [ai.sandbox.agents.pi]
 allow = [
@@ -125,7 +157,7 @@ allow = [
 # verify them before launch, the way the guard-tamper check already does.
 deny = ["~/.claude", "~/.claude.json", "~/.config/claude", "~/.config/claude/.claude.json"]
 pack = "nolabs-ai/pi"
-read = ["~/.config/agents", "~/.config/dcg", "~/.config/ponytail", "~/Library/Application Support/dcg"]
+read = ["~/.config/agents", "~/.config/dcg", "~/.config/ponytail", "~/.local/share/agents", "~/Library/Application Support/dcg"]
 
 # Egress allowlist, grouped for review; the render flattens every group. A
 # non-empty allowlist turns on proxy filtering: unlisted hosts are refused.
@@ -396,7 +428,7 @@ upstream = "https://api.exa.ai"
 
 [ai.sandbox.credentials.github]
 # gh reads GH_TOKEN before GITHUB_TOKEN, so the phantom lands in GH_TOKEN.
-agents = ["claude", "pi"]
+agents = ["claude", "cursor", "pi"]
 credential_format = "Bearer {}"
 credential_key = "env://GITHUB_TOKEN"
 env_var = "GH_TOKEN"
@@ -408,7 +440,7 @@ upstream = "https://api.github.com"
 # git wants x-access-token:<token>, so the launcher derives GITHUB_GIT_CREDENTIAL.
 # In the sandbox git gets the phantom GH_TOKEN via the `!gh auth git-credential`
 # helper. Branch protection comes from GitHub rulesets, not this proxy.
-agents = ["claude", "pi"]
+agents = ["claude", "cursor", "pi"]
 credential_key = "env://GITHUB_GIT_CREDENTIAL"
 inject_mode = "basic_auth"
 upstream = "https://github.com"
@@ -449,3 +481,46 @@ GIT_CONFIG_NOSYSTEM = "1"
 NPM_CONFIG_CACHE = "~/.cache/sandbox-npm"
 PREK_HOME = "~/.cache/sandbox-prek"
 UV_CACHE_DIR = "~/.cache/sandbox-uv"
+
+# Role tiers (KTD4): `<harness>-<tier>` nono profiles rendered by the same
+# template as the default `<harness>` profile. A tier is opt-in — the default
+# profile renders exactly as before — and only a role launch selects one.
+#
+# A tier is a privilege boundary for the cwd, the localhost ports and the
+# credential routes, and nothing else. The harness config root stays read-write
+# in every tier: both harnesses rewrite files there during a normal session (pi
+# rewrites settings.json on /model, /theme and the first run after an upgrade;
+# Claude rewrites .claude.json), so a read-only root stops a role session from
+# starting, and nono grants are a union anyway — the pack's $HOME/.pi and
+# $HOME/.claude allows cannot be narrowed by a child entry. KTD4's fallback is
+# therefore the selected branch: the launcher verifies the managed,
+# never-rewritten inputs against a manifest before a default or orchestrator
+# launch (docs/agents/ai-stack.md, "Config write-protection").
+#
+# A tier's `credentials` names the routes only that tier may hold; every other
+# tier of that agent keeps the agent's remaining routes (a worker still needs its
+# model-provider phantoms). `open_port` adds to the base and local-model ports.
+# `pack = true` records that a tier still extends the upstream harness pack and
+# narrows nothing but those two fields.
+#
+# Git has no tier field on purpose. A repository's hooks and config are kept
+# unwritable by granting the git common dir narrowly from the launcher (objects,
+# refs, logs, worktrees/<id>), never by a deny here: `filesystem.deny` denies
+# reads too, so it cannot mean "read the .git pointer file, do not write it", and
+# a deny overlapping the read-write cwd is a hard start failure on Linux. A
+# worktree `.git` pointer rewrite stays an accepted residual (docs/agents/ai-stack.md).
+[ai.sandbox.tiers.orchestrator]
+# The only tier with the Paseo daemon port and the GitHub routes (KTD16).
+credentials = ["github", "github_git"]
+open_port = [6767]
+pack = true
+workdir = "readwrite"
+
+[ai.sandbox.tiers.readonly]
+# nono spells workdir read-only as "read"; "readonly" is not a valid access value.
+pack = true
+workdir = "read"
+
+[ai.sandbox.tiers.worker]
+pack = true
+workdir = "readwrite"
