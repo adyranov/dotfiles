@@ -1,8 +1,16 @@
 [ai.libraries.repositories]
+agent-browser = { ref = "f70fe8d918b364ad735d5535c853893d15d32cdb", repo = "vercel-labs/agent-browser" }
 compound-engineering = { ref = "main", repo = "EveryInc/compound-engineering-plugin" }
 engram = { ref = "main", repo = "Gentleman-Programming/engram" }
 karpathy = { ref = "main", repo = "multica-ai/andrej-karpathy-skills" }
+mattpocock = { ref = "fe3b143d813e0d9f0b22531e4e4c5f239745d643", repo = "mattpocock/skills" }
+paseo = { ref = "24a2e8f07c6c44bc327ac8e01de270c0fd21080e", repo = "getpaseo/paseo" }
 ponytail = { ref = "main", repo = "DietrichGebert/ponytail" }
+
+[ai.libraries.skills.agent-browser]
+include = ["agent-browser"]
+prefix = "skills"
+repository = "agent-browser"
 
 [ai.libraries.skills.compound-engineering]
 include = [
@@ -37,6 +45,16 @@ repository = "compound-engineering"
 [ai.libraries.skills.karpathy]
 include = ["karpathy-guidelines"]
 repository = "karpathy"
+
+[ai.libraries.skills.mattpocock]
+include = ["grill-me", "grilling"]
+prefix = "skills/productivity"
+repository = "mattpocock"
+
+[ai.libraries.skills.paseo]
+include = ["paseo"]
+prefix = "skills"
+repository = "paseo"
 
 [ai.libraries.skills.ponytail]
 include = ["ponytail"]
