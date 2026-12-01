@@ -1,0 +1,7 @@
+[ai.agents.cursor]
+# Config root ~/.cursor: the CLI's fixed home for hooks, skills and the file
+# credential store. Cursor reads ~/.cursor/skills/<name>/SKILL.md and offers no
+# per-session filter, so this list is the whole wiring (KTD3) and a role session
+# sees exactly the same set as a default one (KTD2). `paseo` stays off it: that
+# skill belongs to the orchestrator role, which Cursor cannot scope.
+skills = ["karpathy-guidelines", "ponytail", "agent-browser", "grilling", "grill-me", "ce-brainstorm", "ce-plan", "ce-work", "ce-code-review", "ce-commit-push-pr"]

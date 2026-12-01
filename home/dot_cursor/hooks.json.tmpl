@@ -1,0 +1,26 @@
+{{- /* Cursor's user-level hooks: the DCG shell guard for `agent cursor` sessions.
+
+  Catalog fields: `version` and hooks.beforeShellExecution[].command. Cursor sends
+  {command, cwd, sandbox} to the command on stdin and reads {permission} from its
+  stdout, and only "deny" is enforced on the pinned build — so the hook answers
+  allow or deny and never `ask` (cursor-guard.mjs).
+
+  node is resolved to an absolute path here, because Cursor spawns hooks with no
+  useful PATH: the mise install wins, and the launchd-visible default is the
+  fallback. A missing guard file or node makes the hook unable to answer, which is
+  why the launcher's guardrail check refuses to start a session whose
+  ~/.config/dcg/guard-core.mjs is gone (cursor-guard.mjs imports it, and one apply
+  renders both).
+
+  UNVERIFIED on this build: a user-level ~/.cursor/hooks.json may not load at all
+  (the U1 probe record names a CLI 2026.11.05 loading bug). Nothing else depends on
+  it: if it does not load, Cursor's shell commands simply run unguarded in the
+  nono sandbox, exactly as they would with no hook. Re-check on the pinned build
+  before trusting the guard, and keep the file deny-only either way. */ -}}
+{{- $home := trimSuffix "/" .chezmoi.homeDir -}}
+{{- $node := lookPath "node" -}}
+{{- if not $node -}}{{- $node = printf "%s/.local/share/mise/installs/node/lts/bin/node" $home -}}{{- end -}}
+{{- dict
+  "version" 1
+  "hooks" (dict "beforeShellExecution" (list (dict "command" (printf "%s %s/.config/dcg/cursor-guard.mjs" $node $home))))
+  | toPrettyJson -}}
