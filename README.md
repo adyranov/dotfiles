@@ -212,7 +212,7 @@ Install Manager Legend:
 
 | Tool | Description | Install | macOS | Ubuntu | Fedora | Arch |
 | --- | --- | --- | --- | --- | --- | --- |
-| [Cursor CLI](https://cursor.com/docs/cli) | Cursor agent CLI | `external` | ✅ | ✅ | ✅ | ✅ |
+| [Cursor CLI](https://cursor.com/docs/cli) | Cursor agent CLI | `external` | ✅ | ❌ | ❌ | ❌ |
 
 ### ✨ Extras
 
