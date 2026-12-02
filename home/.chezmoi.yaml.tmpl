@@ -20,6 +20,9 @@
 {{- if hasKey $data.host "restricted" -}}
   {{- $restricted = index $data.host "restricted" -}}
 {{- end -}}
+{{- if hasKey $data.host "paseo_listen" -}}
+  {{- $paseoListen = index $data.host "paseo_listen" -}}
+{{- end -}}
 
 {{- /* -------------------- OS / Distro -------------------- */ -}}
 {{- $distro := dict "family" .chezmoi.os "id" (get .chezmoi.osRelease "id" | default .chezmoi.os) -}}
@@ -183,6 +186,16 @@
   {{- writeToStdout "🤖 Running in a non-interactive environment.\n" -}}
 {{- end -}}
 
+{{- /* An enabled umbrella must reach the agent selection below, which resolves
+       each agent from the ai umbrella: a bare opt-in WITH_PASEO with no
+       toolchains would otherwise leave every agent off. */ -}}
+{{- if and (get $toolchainsEnabled "paseo") (not (get $toolchainsEnabled "ai")) -}}
+  {{- /* Every Paseo provider command names the launcher, which only the ai
+         umbrella wires. */ -}}
+  {{- $_ := set $toolchainsEnabled "ai" true -}}
+  {{- writeToStdout "🤖 Enabled ai umbrella (required by paseo).\n" -}}
+{{- end -}}
+
 {{- /* -------------------- AI agent toolchains (nested under ai) -------------------- */ -}}
 {{- $agentIcons := dict
     "pi"     "🥧"
@@ -242,13 +255,6 @@
 {{- if and $anyAgentOn (not (get $toolchainsEnabled "ai")) -}}
   {{- $_ := set $toolchainsEnabled "ai" true -}}
   {{- writeToStdout "🤖 Enabled ai umbrella (required by an enabled agent).\n" -}}
-{{- end -}}
-
-{{- if and (get $toolchainsEnabled "paseo") (not (get $toolchainsEnabled "ai")) -}}
-  {{- /* Every Paseo provider command names the launcher, which only the ai
-         umbrella wires. */ -}}
-  {{- $_ := set $toolchainsEnabled "ai" true -}}
-  {{- writeToStdout "🤖 Enabled ai umbrella (required by paseo).\n" -}}
 {{- end -}}
 
 {{- if and (get $toolchainsEnabled "kubernetes") (not (get $toolchainsEnabled "docker")) -}}
