@@ -17,9 +17,11 @@ UNAME_S=$(uname -s)
 # engram or the harness binary. An entry already on PATH keeps its place, so an
 # existing order survives. Scoped to those two paths on purpose: a default launch
 # must not gain directories that containers, restricted-PATH hosts and the
-# launcher's own refusal tests rely on being absent.
+# launcher's own refusal tests rely on being absent. Every entry is prepended, so
+# the list is lowest rank first and the mise shims end up ahead of the system
+# package dirs.
 path_bootstrap() {
-  for __dir in "$HOME/.local/share/mise/shims" "$HOME/.local/bin" /opt/homebrew/bin /usr/local/bin /opt/local/bin; do
+  for __dir in /opt/local/bin /usr/local/bin /opt/homebrew/bin "$HOME/.local/bin" "$HOME/.local/share/mise/shims"; do
     [ -d "$__dir" ] || continue
     case ":${PATH:-}:" in
     *":$__dir:"*) ;;
@@ -102,9 +104,30 @@ die() {
 }
 dim() { printf '   %s%s%s\n' "${_DI}" "$*" "${_NO}" >&2; }
 
+# Shared by every sandboxed launch, a harness session and an `agent exec` wrap
+# alike: a wrapped command must be marked and shaped exactly like a session, or
+# suites keying off AGENT_SANDBOX see a host shell inside the sandbox.
+agent_env_hygiene() {
+  # Agents never get a tmux server (no socket dir in the sandbox in any
+  # direction); unsetting keeps an inherited host-session marker out of the env.
+  unset TMUX
+
+  # Runner-context marker: suites gate live probes on it (loud skips
+  # in-sandbox); host shells stay marker-free and run for real.
+  export AGENT_SANDBOX=1
+
+  # Denials stay silent EPERM (agents report them): nono's post-run "Review
+  # denied paths" selector is the only prompt UI; also blocks saved-grant drift.
+  export NONO_NO_SAVE_PROMPT=1
+
+  # nono rejects a set-but-empty XDG_RUNTIME_DIR (some GUI-spawned shells
+  # export one); unset is fine.
+  [ -n "${XDG_RUNTIME_DIR:-}" ] || unset XDG_RUNTIME_DIR
+}
+
 # What Paseo's terminal and command wraps run: no agent starts here, so
-# there is no engram supervision, no DCG guard, no guardrail check and no agent
-# env exports — the command and a tier of pi's sandbox, nothing else. Handled
+# there is no engram supervision, no DCG guard and no guardrail check — the
+# command, a tier of pi's sandbox and the agent env hygiene, nothing else. Handled
 # before pwd_guard and the agent paths, and diagnostics stay on stderr so the
 # wrapped command owns stdout.
 exec_tier() {
@@ -137,14 +160,16 @@ exec_tier() {
   path_bootstrap
   command -v nono >/dev/null 2>&1 ||
     die "agent exec: nono not found on PATH: a wrapped command never runs unsandboxed"
+  agent_env_hygiene
   tier_exec "pi-$__tier" "${XDG_STATE_HOME:-$HOME/.local/state}/nono/pi-$__tier.log" "$@"
 }
 
 # The role and exec paths replace the default path's whole-common-dir grant with
-# the narrow git set: objects, refs and logs plus this session's own
-# gitdir are granted, so git still commits from a linked worktree, while
+# the narrow git set: objects, refs and logs, plus this session's own gitdir when
+# it is a linked worktree's. Git still commits from a lane, while
 # <common>/hooks and <common>/config stay ungranted and a planted hook or config
-# never runs on the host. Each entry only when it exists.
+# never runs on the host. A -readonly tier reads that set instead of writing it.
+# Each entry only when it exists.
 tier_exec() {
   __profile=$1
   __log=$2
@@ -152,14 +177,28 @@ tier_exec() {
   mkdir -p "${__log%/*}"
   dim "Launch: nono run --profile $__profile --allow-cwd -- $1 ..."
   dim "Log:    $__log"
+  case "$__profile" in
+  *-readonly) __grant=--read ;;
+  *) __grant=--allow ;;
+  esac
   __common=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || __common=''
   __gitdir=$(git rev-parse --absolute-git-dir 2>/dev/null) || __gitdir=''
-  if [ -d "$__gitdir" ]; then set -- --allow "$__gitdir" "$@"; fi
-  if [ -n "$__common" ] && [ -d "$__common/logs" ]; then set -- --allow "$__common/logs" "$@"; fi
-  if [ -n "$__common" ] && [ -d "$__common/refs" ]; then set -- --allow "$__common/refs" "$@"; fi
-  if [ -n "$__common" ] && [ -d "$__common/objects" ]; then set -- --allow "$__common/objects" "$@"; fi
+  # nono stops option parsing at the first `--`, so the separator goes in before
+  # the grants are prepended: every grant lands in front of it, the command stays
+  # behind it.
+  set -- -- "$@"
+  # Only a linked worktree keeps HEAD and the index in its own gitdir, so only
+  # there does that dir need the write. In a primary checkout the two resolve to
+  # the same directory and granting it would open .git/hooks and .git/config; the
+  # narrow set below plus --read covers git there.
+  if [ -d "$__gitdir" ] && [ "$__gitdir" != "$__common" ]; then
+    set -- "$__grant" "$__gitdir" "$@"
+  fi
+  if [ -n "$__common" ] && [ -d "$__common/logs" ]; then set -- "$__grant" "$__common/logs" "$@"; fi
+  if [ -n "$__common" ] && [ -d "$__common/refs" ]; then set -- "$__grant" "$__common/refs" "$@"; fi
+  if [ -n "$__common" ] && [ -d "$__common/objects" ]; then set -- "$__grant" "$__common/objects" "$@"; fi
   if [ -n "$__common" ] && [ -d "$__common" ]; then set -- --read "$__common" "$@"; fi
-  exec nono run --profile "$__profile" --allow-cwd --log-file "$__log" -- "$@"
+  exec nono run --profile "$__profile" --allow-cwd --log-file "$__log" "$@"
 }
 
 if [ "${LAUNCH_MODE:-}" = exec ]; then
@@ -568,6 +607,18 @@ pwd_guard
 
 set_runtime_env
 
+# Node for the guard self-tests: the mise install wins, because a guard spawned
+# by an app or a hook carries no useful PATH; `command -v` is the fallback. Prints
+# the resolved path, or returns 1 when nothing is executable.
+guard_node() {
+  __node_dir="${XDG_DATA_HOME:-$HOME/.local/share}/mise/installs/node"
+  __node="$__node_dir/lts/bin/node"
+  [ -x "$__node" ] || __node="$__node_dir/latest/bin/node"
+  [ -x "$__node" ] || __node=$(command -v node 2>/dev/null || true)
+  [ -x "$__node" ] || return 1
+  printf '%s\n' "$__node"
+}
+
 # Startup guardrail integrity check: all guard scripts and Claude's override
 # settings live in read-only ~/.config/dcg/. Verify they are intact and that
 # writable agent config files were not tampered with in a prior session.
@@ -578,11 +629,7 @@ verify_guardrails() {
 
   case "$AGENT_NAME" in
   claude)
-    __node_dir="${XDG_DATA_HOME:-$HOME/.local/share}/mise/installs/node"
-    __node="$__node_dir/lts/bin/node"
-    [ -x "$__node" ] || __node="$__node_dir/latest/bin/node"
-    [ -x "$__node" ] || __node=$(command -v node 2>/dev/null || true)
-    [ -x "$__node" ] ||
+    __node=$(guard_node) ||
       die "Guardrail runtime missing: node not found on PATH (required for claude-guard.mjs)"
     [ -r "$__dcg_dir/claude-guard.mjs" ] ||
       die "Guardrail missing: $__dcg_dir/claude-guard.mjs (run chezmoi apply)"
@@ -640,6 +687,23 @@ verify_guardrails() {
   pi)
     [ -r "$__dcg_dir/pi-guard.ts" ] ||
       die "Guardrail missing: $__dcg_dir/pi-guard.ts (run chezmoi apply)"
+    ;;
+  cursor)
+    __node=$(guard_node) ||
+      die "Guardrail runtime missing: node not found on PATH (required for cursor-guard.mjs)"
+    [ -r "$__dcg_dir/cursor-guard.mjs" ] ||
+      die "Guardrail missing: $__dcg_dir/cursor-guard.mjs (run chezmoi apply)"
+    # The hook file is what puts the guard in front of Cursor's shell commands; a
+    # missing one leaves every command unguarded inside the sandbox.
+    __hooks="$AGENT_CONFIG_DIR/hooks.json"
+    [ -r "$__hooks" ] ||
+      die "Guardrail config missing: $__hooks (run chezmoi apply ~/.config/cursor-agent/hooks.json)"
+    # Guard self-test: refuse to start if the hook cannot run a benign payload.
+    # The guard answers deny and still exits 0 on any internal error, so a
+    # non-zero exit is node failing to run the guard at all.
+    if ! printf '%s\n' '{"command":"echo dcg-selftest","cwd":"/tmp","sandbox":false}' | env -u NODE_OPTIONS "$__node" "$__dcg_dir/cursor-guard.mjs" >/dev/null 2>&1; then
+      die "Guardrail self-test failed: $__dcg_dir/cursor-guard.mjs errored on a benign payload"
+    fi
     ;;
   esac
 }
@@ -1109,31 +1173,19 @@ if [ -n "${TMUX_PANE:-}" ] && command -v tmux >/dev/null 2>&1; then
   tmux set-window-option -t "$TMUX_PANE" automatic-rename off 2>/dev/null || true
 fi
 
-# Agents never get a tmux server (no socket dir in the sandbox in any
-# direction); unsetting keeps an inherited host-session marker out of the env.
-unset TMUX
-
-# Runner-context marker: suites gate live probes on it (loud skips
-# in-sandbox); host shells stay marker-free and run for real.
-export AGENT_SANDBOX=1
-
-# Denials stay silent EPERM (agents report them): nono's post-run "Review
-# denied paths" selector is the only prompt UI; also blocks saved-grant drift.
-export NONO_NO_SAVE_PROMPT=1
-
-# nono rejects a set-but-empty XDG_RUNTIME_DIR (some GUI-spawned shells
-# export one); unset is fine.
-[ -n "${XDG_RUNTIME_DIR:-}" ] || unset XDG_RUNTIME_DIR
+agent_env_hygiene
 
 # nono's runtime logs go to a file: on stderr they print into the agent TUI.
 NONO_LOG="${XDG_STATE_HOME:-$HOME/.local/state}/nono/$NONO_PROFILE.log"
 mkdir -p "${NONO_LOG%/*}"
 
-# nono silently drops an allow entry whose path does not exist yet, so the pi
-# session root must exist before the sandbox starts (created here, unsandboxed).
-if [ "$AGENT_NAME" = pi ]; then
-  mkdir -p "$HOME/.local/state/pi/sessions"
-fi
+# nono silently drops an allow entry whose path does not exist yet, so the roots
+# a profile grants must exist before the sandbox starts (created here,
+# unsandboxed): pi's session root and the per-harness cache and state dirs.
+case "$AGENT_NAME" in
+pi) mkdir -p "$HOME/.local/state/pi/sessions" "$HOME/.cache/pi" ;;
+cursor) mkdir -p "$HOME/.cache/cursor" "$HOME/.local/state/cursor" ;;
+esac
 
 # --allow-cwd: pwd_guard already limited launches to a git worktree, and the
 # pack sets the cwd access level; without it nono blocks on a y/N prompt,

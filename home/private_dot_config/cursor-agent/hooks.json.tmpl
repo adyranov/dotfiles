@@ -5,12 +5,15 @@
   stdout, and only "deny" is enforced on the pinned build — so the hook answers
   allow or deny and never `ask` (cursor-guard.mjs).
 
-  node is resolved to an absolute path here, because Cursor spawns hooks with no
-  useful PATH: the mise install wins, and the launchd-visible default is the
-  fallback. A missing guard file or node makes the hook unable to answer, which is
-  why the launcher's guardrail check refuses to start a session whose
-  ~/.config/dcg/guard-core.mjs is gone (cursor-guard.mjs imports it, and one apply
-  renders both).
+  The command is a shell, not a node path baked at apply time, because Cursor
+  spawns hooks with no useful PATH and node moves: it is resolved when the hook
+  runs, the mise install first and `command -v node` as the fallback, so a mise
+  upgrade never leaves the hook pointing at a deleted binary. A missing node exits
+  2, which is the fail-closed answer. NODE_OPTIONS is dropped for the guard: an
+  inherited one (a debugger, a --require) breaks or hijacks a node hook. A missing
+  guard file or node makes the hook unable to answer, which is why the launcher's
+  guardrail check refuses to start a session whose ~/.config/dcg/guard-core.mjs is
+  gone (cursor-guard.mjs imports it, and one apply renders both).
 
   UNVERIFIED on this build: a user-level ~/.cursor/hooks.json may not load at all
   (a prior probe record names a CLI 2026.11.05 loading bug). Nothing else depends on
@@ -18,9 +21,8 @@
   nono sandbox, exactly as they would with no hook. Re-check on the pinned build
   before trusting the guard, and keep the file deny-only either way. */ -}}
 {{- $home := trimSuffix "/" .chezmoi.homeDir -}}
-{{- $node := lookPath "node" -}}
-{{- if not $node -}}{{- $node = printf "%s/.local/share/mise/installs/node/lts/bin/node" $home -}}{{- end -}}
+{{- $cmd := printf "sh -c 'd=\"%s/.local/share/mise/installs/node\"; n=\"$d/lts/bin/node\"; [ -x \"$n\" ] || n=\"$d/latest/bin/node\"; [ -x \"$n\" ] || n=\"$(command -v node || true)\"; [ -x \"$n\" ] || { echo \"Blocked by DCG: node missing\" >&2; exit 2; }; env -u NODE_OPTIONS \"$n\" \"%s/.config/dcg/cursor-guard.mjs\" || exit 2'" $home $home -}}
 {{- dict
   "version" 1
-  "hooks" (dict "beforeShellExecution" (list (dict "command" (printf "%s %s/.config/dcg/cursor-guard.mjs" $node $home))))
+  "hooks" (dict "beforeShellExecution" (list (dict "command" $cmd)))
   | toPrettyJson -}}
