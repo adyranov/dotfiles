@@ -25,7 +25,9 @@
 {{- if and (eq .host.distro.family "linux") (ne .host.type "wsl") -}}
 {{-   $address := trim (dig "host" "paseo_listen" "" $) -}}
 {{-   if ne $address "" -}}
-{{-     if hasPrefix "0.0.0.0" $address -}}
+{{- /* "::", "[::]" and a bare ":port" bind every interface too: any
+          colon-leading unbracketed address is an empty host plus a port. */ -}}
+{{-     if or (hasPrefix "0.0.0.0" $address) (hasPrefix "[::]" $address) (hasPrefix ":" $address) -}}
 {{-       fail (printf "paseo: host.paseo_listen is %q; the daemon must never bind all interfaces" $address) -}}
 {{-     end -}}
 {{-     if not (regexMatch `^\$2[aby]\$` (printf "%v" (dig "auth" "password" "" $daemon))) -}}
@@ -35,14 +37,21 @@
 {{-   end -}}
 {{- end -}}
 {{- $_ := set $daemon "listen" $listen -}}
-{{- $_ := set $daemon "relay" (merge (dig "relay" dict $daemon) (dict "enabled" false)) -}}
+{{- /* set, not merge: merge keeps the existing value, so a user-set
+    relay.enabled would outrank the managed false. */ -}}
+{{- $relay := dig "relay" dict $daemon -}}
+{{- $_ := set $relay "enabled" false -}}
+{{- $_ := set $daemon "relay" $relay -}}
 {{- /* 0.18.2's tool-injection key is daemon.mcp; there is no daemon.tools. Both
     keys are needed: `enabled` starts Paseo's MCP endpoint, `injectIntoAgents`
     is what hands it to a started agent (`setMcpBaseUrl`/`setPaseoToolsEnabled`),
     so an orchestrator that never receives it cannot start workers. The server
     defaults `injectIntoAgents` to true; it is set here because a default that
     gates the control plane is not a contract. */ -}}
-{{- $_ := set $daemon "mcp" (merge (dig "mcp" dict $daemon) (dict "enabled" true "injectIntoAgents" true)) -}}
+{{- $mcp := dig "mcp" dict $daemon -}}
+{{- $_ := set $mcp "enabled" true -}}
+{{- $_ := set $mcp "injectIntoAgents" true -}}
+{{- $_ := set $daemon "mcp" $mcp -}}
 
 {{- /* One provider and one profile per curated (agent, role) pair. Every built-in
     provider is disabled so no unwrapped launch path exists; `paseoTools` is set
@@ -100,7 +109,9 @@
 {{- $agents := dig "agents" dict $current | deepCopy -}}
 {{- $_ := set $agents "providers" $providers -}}
 {{- /* Paseo's bundled skills are never installed. */ -}}
-{{- $_ := set $agents "skills" (merge (dig "skills" dict $agents) (dict "selection" (dict "mode" "custom" "skills" list))) -}}
+{{- $skills := dig "skills" dict $agents -}}
+{{- $_ := set $skills "selection" (dict "mode" "custom" "skills" list) -}}
+{{- $_ := set $agents "skills" $skills -}}
 
 {{- $plugins := dig "plugins" dict $current | deepCopy -}}
 {{- $_ := set $plugins "sandbox-launch-wrap" (dict
