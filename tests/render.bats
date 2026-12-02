@@ -1680,13 +1680,18 @@ PY
   local cfg="$BATS_TEST_TMPDIR/config.toml"
   local legacy="$BATS_TEST_TMPDIR/legacy"
   local dir_a="$BATS_TEST_TMPDIR/dir-a.sh" dir_b="$BATS_TEST_TMPDIR/dir-b.sh" migrated="$BATS_TEST_TMPDIR/migrated.sh"
+  local cursor_home="$BATS_TEST_TMPDIR/cursor-home" cursor_on="$BATS_TEST_TMPDIR/cursor-on.sh" cursor_off="$BATS_TEST_TMPDIR/cursor-off.sh"
   mkdir -p "$legacy/.gnupg" "$legacy/.local/share/gnupg"
   # Scratch config because the plain `chezmoi --source` form also reads the real
   # ~/.config/chezmoi, which the sandbox denies. Only .chezmoi.homeDir and lstat
   # matter to this template, so no host data is needed.
   printf 'sourceDir = "%s/home"\n' "$REPO_ROOT" >"$cfg"
-  render_hints() {
-    HOME="$1" chezmoi --config "$cfg" --source "$REPO_ROOT" execute-template -f "$tmpl"
+  render_hints() { # $1 HOME, $2 optional override JSON
+    if [ -n "${2:-}" ]; then
+      HOME="$1" chezmoi --config "$cfg" --source "$REPO_ROOT" execute-template --override-data "$2" -f "$tmpl"
+    else
+      HOME="$1" chezmoi --config "$cfg" --source "$REPO_ROOT" execute-template -f "$tmpl"
+    fi
   }
   # Byte comparison without diffutils: the container CI images ship neither cmp nor
   # diff, but every one of them has cksum.
@@ -1720,6 +1725,52 @@ PY
   run env HOME="$legacy" XDG_DATA_HOME="$BATS_TEST_TMPDIR/xdg-data" XDG_CONFIG_HOME="$BATS_TEST_TMPDIR/xdg-config" sh "$migrated"
   [ "$status" -eq 0 ] || fail "rendered script exited $status: $output"
   [ -z "$output" ] || fail "migrated ~/.gnupg still prints a hint: $output"
+
+  # ~/.cursor with its XDG target already present: the apply creates .config/cursor-agent
+  # itself, so a present target never means the migration is done, and the merge hint
+  # must keep printing while the legacy dir is a real directory. Only the cursor
+  # toolchain puts .cursor in the watch list at all. XDG dirs are pinned inside the
+  # scratch home so the caller's own XDG_CONFIG_HOME cannot move the target away.
+  mkdir -p "$cursor_home/.cursor" "$cursor_home/.config/cursor-agent"
+  render_hints "$cursor_home" '{"toolchains":{"cursor":true}}' >"$cursor_on"
+  render_hints "$cursor_home" '{"toolchains":{"cursor":false}}' >"$cursor_off"
+  sh -n "$cursor_on"
+  grep -Fq '# state .cursor=dir cursor-agent=dir' "$cursor_on" \
+    || fail "cursor home state lines are wrong: $(grep '^# state .cursor' "$cursor_on")"
+  run env HOME="$cursor_home" XDG_DATA_HOME="$cursor_home/.local/share" XDG_CONFIG_HOME="$cursor_home/.config" sh "$cursor_on"
+  [ "$status" -eq 0 ] || fail "cursor render exited $status: $output"
+  [ "$(printf '%s\n' "$output" | grep -c 'XDG migration hint')" -eq 1 ] \
+    || fail "~/.cursor beside an existing target lost the merge hint: $output"
+  run env HOME="$cursor_home" XDG_DATA_HOME="$cursor_home/.local/share" XDG_CONFIG_HOME="$cursor_home/.config" sh "$cursor_off"
+  [ "$status" -eq 0 ] || fail "cursor-off render exited $status: $output"
+  [ -z "$output" ] || fail "the cursor hint printed with the toolchain off: $output"
+}
+
+# run_onchange_ re-runs a script when its rendered content changes, so the manifest
+# script's rerun header has to name everything that decides the manifest contents.
+# The enabled toolchains pick the plugins each role settings file enables, so a
+# toolchain toggle that leaves the header alone leaves a stale managed.sha256.
+@test "managed manifest rerun header changes when an LSP toolchain flips" {
+  local tmpl="$REPO_ROOT/home/.chezmoiscripts/common/run_onchange_after_56_agents-managed-manifest.sh.tmpl"
+  local cfg="$BATS_TEST_TMPDIR/config.toml" off on off2
+  off="$BATS_TEST_TMPDIR/header-off" on="$BATS_TEST_TMPDIR/header-on" off2="$BATS_TEST_TMPDIR/header-off2"
+  # Scratch config, as in the xdg hints test: the plain `chezmoi --source` form also
+  # reads the real ~/.config/chezmoi, which the sandbox denies.
+  printf 'sourceDir = "%s/home"\n' "$REPO_ROOT" >"$cfg"
+  # Only the leading header block, which is what the rerun key is built from.
+  manifest_header() {
+    chezmoi --config "$cfg" --source "$REPO_ROOT" execute-template --override-data "$1" -f "$tmpl" \
+      | awk '/^# Sources of the covered files/{on=1} on{ if (!/^#/) exit; print }'
+  }
+  manifest_header '{"toolchains":{"ai":true,"golang":false}}' >"$off"
+  manifest_header '{"toolchains":{"ai":true,"golang":true}}' >"$on"
+  manifest_header '{"toolchains":{"ai":true,"golang":false}}' >"$off2"
+  [ -s "$off" ] || fail "the manifest script rendered no rerun header"
+  # Byte comparison without diffutils: CI images ship neither cmp nor diff.
+  [ "$(cksum <"$off")" != "$(cksum <"$on")" ] \
+    || fail "toggling toolchains.golang leaves the rerun header identical, so the manifest would go stale"
+  [ "$(cksum <"$off")" = "$(cksum <"$off2")" ] \
+    || fail "two renders with nothing flipped differ, so every apply would re-run the manifest script"
 }
 
 @test "wildcard ssh defaults are named last so specific host blocks win" {
@@ -1940,20 +1991,41 @@ PY
     "relay": { "enabled": true, "url": "https://relay.example" },
     "mcp": { "enabled": false, "injectIntoAgents": false }
   },
-  "agents": { "skills": { "selection": { "mode": "all", "skills": ["ce-work"] } } },
+  "agents": {
+    "skills": { "selection": { "mode": "all", "skills": ["ce-work"] } },
+    "providers": {
+      "ghost-reviewer": { "command": ["/retired/ghost"], "enabled": true },
+      "pi-worker": { "command": ["/stale/pi", "--role", "worker"], "enabled": false }
+    }
+  },
+  "auth": { "token": "keep-me" },
   "uiSidebar": { "width": 320 }
 }
 JSON
-  render_modify_with_stdin "$plugin" "$(cat "$out/existing.json")" "$out/merged.json" \
-    '{"host":{"arch":"arm64","distro":{"family":"darwin","id":"darwin"},"profile":"personal","type":"laptop"},"toolchains":{"ai":true,"paseo":true}}' \
+  local mac='{"host":{"arch":"arm64","distro":{"family":"darwin","id":"darwin"},"profile":"personal","type":"laptop"},"toolchains":{"ai":true,"paseo":true}}'
+  render_modify_with_stdin "$plugin" "$(cat "$out/existing.json")" "$out/merged.json" "$mac" \
     || fail "the hostile render failed: $(cat "$out/merged.json")"
-  jq -e '
+  render_modify_with_stdin "$plugin" '{}' "$out/clean.json" "$mac" \
+    || fail "the empty-config render failed: $(cat "$out/clean.json")"
+  jq -e --arg home "$HOME" --slurpfile clean "$out/clean.json" '
     .daemon.relay.enabled == false
     and (.daemon.mcp | (.enabled == true and .injectIntoAgents == true))
     and (.agents.skills.selection == {mode: "custom", skills: []})
     and (.agents.providers | to_entries | map(select(.value.enabled)) | length) > 0
     and .daemon.auth.password == "$2b$12$existinghash"
     and .uiSidebar.width == 320
+    # agents.providers is a complete replacement: a stored provider the managed set
+    # does not name is a retired or hand-added entry and must not survive, and one
+    # that shadows a managed id must carry the managed entry, not the stored one.
+    # The provider set is then compared with the same render from an empty config,
+    # so "exactly the managed set" holds without repeating the roster here.
+    and (.agents.providers | has("ghost-reviewer") | not)
+    and (.agents.providers["pi-worker"].command[0] == ($home + "/.local/bin/agent"))
+    and (.agents.providers["pi-worker"].enabled == true)
+    and (.agents.providers == $clean[0].agents.providers)
+    # Everything unmanaged stays: the render sets the managed keys, it never replaces
+    # the file.
+    and .auth.token == "keep-me"
   ' "$out/merged.json" >/dev/null \
     || fail "the hostile config was not overridden on the managed keys, or a user key was lost: $(cat "$out/merged.json")"
 }
