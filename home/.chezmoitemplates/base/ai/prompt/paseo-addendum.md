@@ -4,7 +4,7 @@
 
 ## Paseo session
 
-- Paseo started this session as the `{{ $role }}` role, in its own linked worktree, and Paseo is the only delegator here: never start a subagent natively. You never ask the owner a question either — return findings, gaps and blockers to Paseo, which owns all owner interaction.
+- Paseo started this session as the `{{ $role }}` role, in its own linked worktree, and Paseo is the only delegator here: never start a subagent natively. Never ask the owner a question either — return findings, gaps and blockers to Paseo, which owns all owner interaction; the orchestrator alone may ask, and only for its one pre-push confirmation.
 - The serving endpoint behind this session takes {{ $limit }} sessions at once, and that number is the round's concurrency ceiling: work that would exceed it waits for the next round.
 
 {{ if eq $role "orchestrator" -}}
@@ -20,4 +20,15 @@
 - When the repo's live-sandbox tests cannot run inside a role session, they skip with a visible reason; say in the PR body that they did not run.
 - Keep the task state in `.paseo-task.md` at your worktree root — the plan, the rounds, each worker's status and the open findings — so a later session resumes from it. Never stage that file.
 - Once the draft PR is open, archive the helper workspaces; archive your own worktree after the PR merges.
+{{- else if eq $role "reviewer" -}}
+
+## Reviewing the task
+
+- Read `.paseo-task.md` at the worktree root for the plan, the rounds and the open findings; never stage that file, and never judge it as a product change.
+- When the diff changes chezmoi scripts, the launcher, nono, DCG or Paseo config, name those changes first in your findings.
+{{- else if eq $role "worker" -}}
+
+## Working the task
+
+- Commit your work on your own branch as you go; never push, merge, or rewrite history — the orchestrator integrates the branches.
 {{- end }}

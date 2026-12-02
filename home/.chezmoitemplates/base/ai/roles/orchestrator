@@ -24,7 +24,7 @@ Every delegation names the goal, the files owned (or read-only), the acceptance 
 
 - Pass child evidence verbatim (`file:line`, URLs, failing output) to the user and into the next task.
 - Spot-check changed files against the task.
-- The gate is the project's test, build, or lint command; pass it as `gate` so the runtime runs it. Its exit code is the verdict, and a child's "tests pass" is only a claim.
+- The gate is the project's test, build, or lint command; run it yourself, and its exit code is the verdict. A child's "tests pass" is only a claim.
 - Never report an unconfirmed result; name what is unverified.
 
 ## Stop and escalate
