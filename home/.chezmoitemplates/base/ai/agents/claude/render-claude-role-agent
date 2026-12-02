@@ -1,4 +1,5 @@
-{{- /* Native Claude Code subagent frontmatter + shared role body. Args: root, role. */ -}}
+{{- /* Native Claude Code subagent frontmatter + shared role body + Paseo addendum.
+    Args: root, role. */ -}}
 {{- $root := .root -}}
 {{- $role := .role -}}
 {{- $claude := $root.ai.agents.claude -}}
@@ -38,3 +39,5 @@ skills: {{ join ", " . }}
 ---
 
 {{ includeTemplate (printf "base/ai/roles/%s" $role) $root | trim }}
+
+{{ includeTemplate "base/ai/prompt/paseo-addendum.md" (dict "root" $root "role" $role) | trim }}

@@ -546,7 +546,6 @@ resolve_role() {
     die "unknown role \"$role\": known roles are $(jq -r '.roles | keys | join(", ")' "$CONFIG_HOME/agents/roles.json")"
   ROLE_SANDBOX=$(jq -r --arg r "$role" '.roles[$r].sandbox' "$CONFIG_HOME/agents/roles.json")
   ROLE_PROMPT=$(jq -r --arg r "$role" '.roles[$r].prompt' "$CONFIG_HOME/agents/roles.json")
-  ROLE_ADDENDUM=$(jq -r --arg r "$role" '.roles[$r].addendum' "$CONFIG_HOME/agents/roles.json")
   ROLE_TOOLS=$(jq -r --arg r "$role" '.roles[$r].tools | join(",")' "$CONFIG_HOME/agents/roles.json")
   ROLE_ROUTE=$(jq -r --arg r "$role" '.roles[$r] | "\(.provider) \(.model)"' "$CONFIG_HOME/agents/roles.json")
   ROLE_PROVIDER=${ROLE_ROUTE%% *}
@@ -971,14 +970,9 @@ EOF
       die "--role $role needs its role folder $__role_dir (run chezmoi apply)"
     [ -f "$__role_dir/settings.json" ] ||
       die "--role $role needs its settings file $__role_dir/settings.json (run chezmoi apply)"
-    # The role body is already in the agent file this launch selects with
-    # --agent, so only the Paseo addendum is appended: handing Claude the pi
-    # prompt would deliver the role text twice. The addendum lives in the pi role
-    # folder (roles.json), so a Claude host with the pi toolchain off has none:
-    # refuse instead of running a session without its Paseo duties.
-    [ -r "$ROLE_ADDENDUM" ] ||
-      die "--role $role needs its addendum file $ROLE_ADDENDUM (run chezmoi apply)"
-    set -- --append-system-prompt-file "$ROLE_ADDENDUM" "$@"
+    # The role body and the Paseo addendum both ride in the agent file --agent
+    # selects, so nothing is appended here: the pi prompt would deliver the role
+    # text twice, and an append flag would only repeat the addendum.
     set -- --permission-mode bypassPermissions "$@"
     set -- --disallowedTools Agent "$@"
     set -- --settings "$__role_dir/settings.json" "$@"

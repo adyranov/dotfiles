@@ -1057,14 +1057,14 @@ PY
     asky="$(jq -r '.roles[] | .tools[] | select(test("ask"; "i"))' "$out/roles-$prof.json")"
     [ -z "$asky" ] || fail "roles.json on $prof grants an ask-user tool: $asky"
 
-    # The launcher wires pi with the body-plus-addendum prompt, Claude with the addendum
-    # file alone beside its --agent body, and both paths stay inside the pi role dir.
+    # The launcher wires pi with the body-plus-addendum prompt, and a Claude role
+    # session takes the same two halves through its own --agent file, so roles.json
+    # names one prompt path per role and no addendum path at all.
     jq -e --arg home "$HOME" '
-      ([.roles[].addendum] | all(startswith($home + "/.config/pi/agent/roles/")))
-      and ([.roles[] | (.prompt | endswith(".md")) and (.addendum | endswith("-addendum.md")) ] | all)
-      and ([.roles[] | .prompt != .addendum] | all)
+      ([.roles[].prompt] | all(startswith($home + "/.config/pi/agent/roles/") and endswith(".md")))
+      and ([.roles[] | has("addendum") | not] | all)
     ' "$out/roles-$prof.json" >/dev/null \
-      || fail "roles.json on $prof does not carry a separate addendum path per role"
+      || fail "roles.json on $prof does not carry one prompt path and no addendum path per role"
 
     # The orchestrator writes memory, no other role does, and no role
     # repeats a tool it already lists.
@@ -1351,16 +1351,6 @@ PY
     grep -Fq 'never start a subagent natively' "$out/prompt-$role.md" \
       || fail "pi $role prompt lost the no-native-delegation rule"
     ! grep -Fq '## Skills' "$out/prompt-$role.md" || fail "pi $role prompt repeats the conduct core"
-
-    # The Claude addendum file is the same addendum and nothing else.
-    # A Claude role session already got the role body through --agent, so a body
-    # here would deliver the role text twice.
-    render_with_data "$REPO_ROOT/home/private_dot_config/exact_pi/exact_agent/exact_roles/${role}-addendum.md.tmpl" "$out/addendum-$role.md"
-    grep -Fq "Paseo started this session as the \`$role\` role" "$out/addendum-$role.md" \
-      || fail "the $role addendum file lost the Paseo session block"
-    if grep -Fq "$body" "$out/addendum-$role.md"; then
-      fail "the $role addendum file repeats the role body a Claude session already loaded"
-    fi
   done
 
   # The integration and owner duties are the orchestrator's alone.
@@ -1372,7 +1362,7 @@ PY
 }
 
 @test "rendered Claude role agent files load through --agent from the role folder" {
-  local out="$BATS_TEST_TMPDIR/paseo-role-agents" role
+  local out="$BATS_TEST_TMPDIR/paseo-role-agents" role body
   mkdir -p "$out"
   local roles
   roles="$(python3 -c 'import sys,tomllib; print(" ".join(sorted(tomllib.load(open(sys.argv[1],"rb"))["ai"]["roles"])))' "$REPO_ROOT/home/.chezmoidata/ai/roles.toml")"
@@ -1400,6 +1390,14 @@ PY
         tr ',' '\n' | sed 's/^ *//' | grep -qx 'AskUserQuestion'; then
       fail "the Claude orchestrator agent does not refuse AskUserQuestion"
     fi
+    # The agent file carries the role block and the Paseo addendum, which is why the
+    # launcher appends no prompt: each half must reach the session exactly once.
+    body="$(grep -m 1 -v -e '^[[:space:]]*$' -e '^{{-' "$REPO_ROOT/home/.chezmoitemplates/base/ai/roles/${role}")"
+    [ -n "$body" ] || fail "role block for $role has no prose"
+    [ "$(grep -cF -- "$body" "$out/agent-$role.md")" = 1 ] \
+      || fail "Claude $role agent does not carry its role block exactly once"
+    [ "$(grep -cF "Paseo started this session as the \`$role\` role" "$out/agent-$role.md")" = 1 ] \
+      || fail "Claude $role agent does not carry the Paseo addendum exactly once"
     # The role folder sees the library through one link; skillOverrides scopes it.
     render_with_data "$dir/symlink_skills.tmpl" "$out/link-$role"
     [ "$(cat "$out/link-$role")" = "$HOME/.local/share/agents/skills" ] \

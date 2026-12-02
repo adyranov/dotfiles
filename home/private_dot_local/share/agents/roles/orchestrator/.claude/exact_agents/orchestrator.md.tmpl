@@ -1,5 +1,7 @@
 {{- /* Claude Code orchestrator agent: the role file a `--role orchestrator` launch
-    hands Claude through `--agent`, plus `--add-dir` on the role folder. */ -}}
+    hands Claude through `--agent`, plus `--add-dir` on the role folder. Separate from
+    the shared role renderer because it denies the write and ask tools rather than
+    allowlisting them, and adds the Paseo pairs it can start. */ -}}
 {{- $claude := .ai.agents.claude -}}
 {{- $rd := .ai.roles.orchestrator -}}
 {{- $prof := index .ai.profiles .host.profile -}}
@@ -36,3 +38,5 @@ disallowedTools: Edit, Write, NotebookEdit, WebFetch, WebSearch, AskUserQuestion
 {{-     end }}
 {{-   end }}
 {{- end }}
+
+{{ includeTemplate "base/ai/prompt/paseo-addendum.md" (dict "root" . "role" "orchestrator") | trim }}

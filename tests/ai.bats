@@ -830,16 +830,13 @@ STUB
   printf 'worker role prompt\n' >"$cfg/pi/agent/roles/worker.md"
   printf 'reviewer role prompt\n' >"$cfg/pi/agent/roles/reviewer.md"
   printf 'orchestrator role prompt\n' >"$cfg/pi/agent/roles/orchestrator.md"
-  printf 'worker addendum\n' >"$cfg/pi/agent/roles/worker-addendum.md"
-  printf 'reviewer addendum\n' >"$cfg/pi/agent/roles/reviewer-addendum.md"
-  printf 'orchestrator addendum\n' >"$cfg/pi/agent/roles/orchestrator-addendum.md"
   printf '{"skillOverrides":{}}\n' >"$data/agents/roles/reviewer/settings.json"
   cat >"$cfg/agents/roles.json" <<JSON
 {
   "roles": {
-    "orchestrator": {"addendum": "$cfg/pi/agent/roles/orchestrator-addendum.md", "claude_plugins": [], "extensions": [], "model": "big:medium", "prompt": "$cfg/pi/agent/roles/orchestrator.md", "provider": "anthropic", "sandbox": "orchestrator", "skills": [], "tools": ["read", "bash"]},
-    "reviewer": {"addendum": "$cfg/pi/agent/roles/reviewer-addendum.md", "claude_plugins": ["engram"], "extensions": [], "model": "frontier:high", "prompt": "$cfg/pi/agent/roles/reviewer.md", "provider": "openrouter", "sandbox": "readonly", "skills": [], "tools": ["read", "grep"]},
-    "worker": {"addendum": "$cfg/pi/agent/roles/worker-addendum.md", "claude_plugins": ["engram"], "extensions": ["$exts/gentle-engram/index.ts", "$exts/pi-lens/dist/index.js"], "model": "medium:high", "prompt": "$cfg/pi/agent/roles/worker.md", "provider": "local", "sandbox": "worker", "skills": ["$skills/ce-work", "$skills/ce-debug"], "tools": ["read", "edit", "write", "bash"]}
+    "orchestrator": {"claude_plugins": [], "extensions": [], "model": "big:medium", "prompt": "$cfg/pi/agent/roles/orchestrator.md", "provider": "anthropic", "sandbox": "orchestrator", "skills": [], "tools": ["read", "bash"]},
+    "reviewer": {"claude_plugins": ["engram"], "extensions": [], "model": "frontier:high", "prompt": "$cfg/pi/agent/roles/reviewer.md", "provider": "openrouter", "sandbox": "readonly", "skills": [], "tools": ["read", "grep"]},
+    "worker": {"claude_plugins": ["engram"], "extensions": ["$exts/gentle-engram/index.ts", "$exts/pi-lens/dist/index.js"], "model": "medium:high", "prompt": "$cfg/pi/agent/roles/worker.md", "provider": "local", "sandbox": "worker", "skills": ["$skills/ce-work", "$skills/ce-debug"], "tools": ["read", "edit", "write", "bash"]}
   }
 }
 JSON
@@ -926,8 +923,8 @@ STUB
 $(cat "$harness")"
 
   # 2. claude reviewer: the readonly tier, one --settings (the role folder's),
-  #    and the role flags that scope its agents, tools and prompt. The appended
-  #    prompt is the addendum alone: --agent already carried the role body.
+  #    and the role flags that scope its agents, tools and permission mode. No
+  #    prompt flag at all: --agent carries the role body and the Paseo addendum.
   run --separate-stderr launch claude --role reviewer
   [ "$status" -eq 0 ] || fail "claude reviewer role launch failed: $stderr"
   [ "$(argval --profile "$argv")" = claude-readonly ] || fail "claude reviewer selected the wrong tier: $(cat "$argv")"
@@ -938,10 +935,12 @@ $(cat "$harness")"
   harness_argv claude
   want="$(printf '%s\n' claude --add-dir "$data/agents/roles/reviewer" --agent reviewer \
     --settings "$data/agents/roles/reviewer/settings.json" --disallowedTools Agent \
-    --permission-mode bypassPermissions --append-system-prompt-file "$cfg/pi/agent/roles/reviewer-addendum.md")"
+    --permission-mode bypassPermissions)"
   [ "$(cat "$harness")" = "$want" ] || fail "claude reviewer argv is wrong:
 $(cat "$harness")"
   [ "$(grep -c -Fx -- --settings "$harness")" = 1 ] || fail "claude reviewer holds more than one --settings: $(cat "$harness")"
+  ! grep -q -- '--append-system-prompt' "$harness" ||
+    fail "claude role launch appended a prompt the agent file already carries: $(cat "$harness")"
 
   # 2b. cursor orchestrator: the only tier Cursor renders, with the
   #     workspace-trust flag and nothing else — the role prompt arrives through
@@ -1067,31 +1066,28 @@ $(cat "$harness")"
   [ "$(runs "$calls")" = "$((before + 1))" ] || fail "a worker role launch did not exec nono"
 }
 
-# The Claude role argv carries --append-system-prompt-file at the addendum file
-# (the role body rides in the --agent file), and roles.json points it at the pi
-# role folder, so a Claude-plus-Paseo host with the pi toolchain off has no
-# addendum file: the launch must refuse and name the file, not start a session
-# without its Paseo duties.
-@test "agent launcher refuses a claude role launch whose addendum file is absent" {
+# The Claude role session reads its role body and its Paseo duties from the agent
+# file inside its role folder, so a Claude-plus-Paseo host that never rendered that
+# folder has neither: the launch must refuse and name the folder, not start a
+# session with no role text at all.
+@test "agent launcher refuses a claude role launch whose role folder is absent" {
   local bin="$REPO_ROOT/home/private_dot_local/exact_bin/executable_agent"
   local home="$BATS_TEST_TMPDIR/home" cfg="$BATS_TEST_TMPDIR/xdg" data="$BATS_TEST_TMPDIR/data"
   local repo="$BATS_TEST_TMPDIR/repo" lane="$BATS_TEST_TMPDIR/lane" stub="$BATS_TEST_TMPDIR/home/.local/bin"
   local argv="$BATS_TEST_TMPDIR/nono.argv" calls="$BATS_TEST_TMPDIR/nono.calls"
-  local addendum="$cfg/pi/agent/roles/reviewer-addendum.md" cmd_name cmd_path
-  mkdir -p "$cfg/dcg" "$cfg/claude" "$cfg/pi/agent/roles" "$cfg/agents" "$home" "$repo" "$stub" \
-    "$data/agents/roles/reviewer"
+  local role_dir="$data/agents/roles/reviewer" cmd_name cmd_path
+  mkdir -p "$cfg/dcg" "$cfg/claude" "$cfg/pi/agent/roles" "$cfg/agents" "$home" "$repo" "$stub"
 
-  # The role-launch fixture minus the addendum file: guards, role table and role
-  # settings all present, only $addendum never written.
+  # The role-launch fixture minus the role folder: guards and role table present,
+  # $role_dir never rendered, so no agent file and no role settings.
   printf '// core\n' >"$cfg/dcg/guard-core.mjs"
   printf '// guard\n' >"$cfg/dcg/claude-guard.mjs"
   printf '{}\n' >"$cfg/dcg/claude-settings.json"
   printf '{"hooks":{"PreToolUse":[{"hooks":[{"command":"node ~/.config/dcg/claude-guard.mjs"}]}]}}\n' >"$cfg/claude/settings.json"
-  printf '{"skillOverrides":{}}\n' >"$data/agents/roles/reviewer/settings.json"
   cat >"$cfg/agents/roles.json" <<JSON
 {
   "roles": {
-    "reviewer": {"addendum": "$addendum", "claude_plugins": [], "extensions": [], "model": "frontier:high", "prompt": "$cfg/pi/agent/roles/reviewer.md", "provider": "openrouter", "sandbox": "readonly", "skills": [], "tools": ["read", "grep"]}
+    "reviewer": {"claude_plugins": [], "extensions": [], "model": "frontier:high", "prompt": "$cfg/pi/agent/roles/reviewer.md", "provider": "openrouter", "sandbox": "readonly", "skills": [], "tools": ["read", "grep"]}
   }
 }
 JSON
@@ -1126,10 +1122,10 @@ exit 0
   run --separate-stderr env -u AGENT_SANDBOX HOME="$home" PATH="$stub:$PATH" XDG_CONFIG_HOME="$cfg" \
     XDG_DATA_HOME="$data" XDG_STATE_HOME="$home/.local/state" ENGRAM_PORT=59436 \
     "$bin" claude --role reviewer
-  [ "$status" -ne 0 ] || fail "a claude role launch accepted an absent addendum file: $output"
+  [ "$status" -ne 0 ] || fail "a claude role launch accepted an absent role folder: $output"
   [ -z "$output" ] || fail "a refusal wrote to stdout: $output"
-  [[ "$stderr" == *"--role reviewer needs its addendum file"* && "$stderr" == *"$addendum"* ]] ||
-    fail "the refusal must name the missing addendum file: $stderr"
+  [[ "$stderr" == *"--role reviewer needs its role folder"* && "$stderr" == *"$role_dir"* ]] ||
+    fail "the refusal must name the missing role folder: $stderr"
   [ ! -e "$calls" ] || fail "a refused claude role launch still exec'd nono"
 }
 

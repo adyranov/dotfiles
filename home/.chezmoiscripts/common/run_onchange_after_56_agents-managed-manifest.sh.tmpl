@@ -5,7 +5,7 @@
   after the files land, atomically, and leaves a correct manifest alone.
 
   Covered: only what an apply writes and no session rewrites — the role table
-  (`~/.config/agents/roles.json`), the pi role prompts and addenda, each role
+  (`~/.config/agents/roles.json`), the pi role prompts, each role
   folder's `settings.json`, and each role's `.claude/agents/<role>.md`. A
   harness's own settings file is excluded because the harness writes it during a
   session (Claude rewrites `~/.config/claude/settings.json` just as pi rewrites

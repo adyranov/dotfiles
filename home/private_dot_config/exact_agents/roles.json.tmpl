@@ -43,10 +43,9 @@
 {{-     end -}}
 {{-   end -}}
 {{- /* pi takes `prompt` (its role body plus the addendum, one file); a Claude role
-    session already received the role body through `--agent`, so it takes only the
-    addendum file, and the role text never arrives twice. */ -}}
+    session takes the same two halves through its own agent file, which `--agent`
+    loads, so neither harness receives the role text twice. */ -}}
 {{-   $_ := set $roles $role (dict
-    "addendum" (printf "%s/.config/pi/agent/roles/%s-addendum.md" $home $role)
     "claude_plugins" (get $rd "claude_plugins" | default list)
     "extensions" ($extensions | uniq)
     "model" (printf "%s:%s" $route.model $route.thinking)
