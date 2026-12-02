@@ -119,9 +119,14 @@
       "path" (printf "%s/.paseo/plugins/sandbox-launch-wrap" $home)
       "source" "directory") -}}
 
-{{- $merged := mergeOverwrite $current (dict
-      "agents" $agents
-      "daemon" $daemon
-      "plugins" $plugins
-      "pluginsEnabled" true) -}}
+{{- /* set, never mergeOverwrite: a nested merge keeps every key the managed tree
+  does not list, so a retired or hand-added provider, or any stale key under a
+  managed branch, would stay in the file forever. $agents, $daemon and $plugins
+  are rebuilt in full above, so each managed key is written whole and the rest of
+  the stored config is carried through untouched. */ -}}
+{{- $merged := deepCopy $current -}}
+{{- $_ := set $merged "agents" $agents -}}
+{{- $_ := set $merged "daemon" $daemon -}}
+{{- $_ := set $merged "plugins" $plugins -}}
+{{- $_ := set $merged "pluginsEnabled" true -}}
 {{- $merged | toPrettyJson -}}
