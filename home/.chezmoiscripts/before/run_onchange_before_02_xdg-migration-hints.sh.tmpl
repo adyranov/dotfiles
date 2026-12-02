@@ -14,6 +14,15 @@
   ".m2" ".local/share/maven"
   ".rustup" ".local/share/rustup"
 }}
+{{- /* The Cursor IDE creates ~/.cursor on a host that runs no cursor-agent, so
+  only the cursor toolchain makes that legacy dir worth a hint. */ -}}
+{{- if not (dig "toolchains" "cursor" false .) -}}
+{{-   $_ := unset $watch ".cursor" -}}
+{{- end -}}
+{{- /* An entry here merges instead of moving: the same apply creates its XDG
+  target, so a `mv` run after apply nests the legacy dir inside it and leaves the
+  managed root unwired. The value is what the printed hint says it preserves. */ -}}
+{{- $merge_keeps := dict ".cursor" "the credential file auth.json" }}
 {{- range $legacy, $target := $watch }}
 {{ $legacy_state := lstat (printf "%s/%s" $home $legacy) -}}
 {{ $target_state := lstat (printf "%s/%s" $home $target) -}}
@@ -27,15 +36,25 @@ config_home="${XDG_CONFIG_HOME:-$HOME/.config}"
 hint_if_legacy() {
   src="$1"
   dst="$2"
+  # A non-empty third argument marks an entry whose XDG target the apply creates
+  # alongside the hint, where a move would nest the legacy dir instead of
+  # migrating it: merge the contents in and drop the legacy dir.
+  keeps="${3:-}"
   if [ -d "$src" ] && [ ! -L "$src" ] && [ ! -e "$dst" ]; then
-    printf 'ℹ️  XDG migration hint: mv %s %s\n' "$src" "$dst"
+    if [ -n "$keeps" ]; then
+      printf 'ℹ️  XDG migration hint: mkdir -p %s && cp -a %s/. %s && rm -rf %s (merges the legacy contents into %s and preserves %s; a bare mv would nest %s inside it)\n' \
+        "$dst" "$src" "$dst" "$src" "$dst" "$keeps" "$src"
+    else
+      printf 'ℹ️  XDG migration hint: mv %s %s\n' "$src" "$dst"
+    fi
   fi
 }
 {{- range $legacy, $target := $watch }}
+{{- $keeps := dig $legacy "" $merge_keeps }}
 {{- if hasPrefix ".local/share/" $target }}
-hint_if_legacy "$HOME/{{ $legacy }}" "$data_home/{{ trimPrefix ".local/share/" $target }}"
+hint_if_legacy "$HOME/{{ $legacy }}" "$data_home/{{ trimPrefix ".local/share/" $target }}"{{ with $keeps }} "{{ . }}"{{ end }}
 {{- else if hasPrefix ".config/" $target }}
-hint_if_legacy "$HOME/{{ $legacy }}" "$config_home/{{ trimPrefix ".config/" $target }}"
+hint_if_legacy "$HOME/{{ $legacy }}" "$config_home/{{ trimPrefix ".config/" $target }}"{{ with $keeps }} "{{ . }}"{{ end }}
 {{- else }}
 {{- fail (printf "xdg hints: unsupported XDG target %s for %s" $target $legacy) }}
 {{- end }}

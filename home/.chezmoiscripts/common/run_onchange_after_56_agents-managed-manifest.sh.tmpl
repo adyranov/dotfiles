@@ -29,10 +29,35 @@
 {{- range (glob (joinPath .chezmoi.sourceDir "private_dot_local/share/agents/roles/*/.claude/exact_agents/*.md*") | sortAlpha) }}
 # role agent: {{ base . }} {{ include . | sha256sum }}
 {{- end }}
+{{- /* The covering templates render their bodies from these partials, and a
+  partial is invisible to the globs above: an edit here changes a covered file
+  without changing those hashes, so the script would not re-run and the manifest
+  would keep the old hash. Hash the whole shared tree — coarse on purpose, so a
+  new partial cannot hide from the header. The pi extension sources are the
+  inputs of the covered extension tree, hashed for the same reason. */ -}}
+{{- $aiPartials := joinPath .chezmoi.sourceDir ".chezmoitemplates/base/ai" -}}
+{{- range $f := (glob (printf "%s/**" $aiPartials) | sortAlpha) }}
+{{- if not (stat $f).isDir }}
+# ai partial: {{ trimPrefix (printf "%s/" $aiPartials) $f }} {{ include $f | sha256sum }}
+{{- end }}
+{{- end }}
+{{- $piExtensions := joinPath .chezmoi.sourceDir "private_dot_config/exact_pi/exact_agent/extensions" -}}
+{{- range $f := (glob (printf "%s/**" $piExtensions) | sortAlpha) }}
+{{- if not (stat $f).isDir }}
+# pi extension source: {{ trimPrefix (printf "%s/" $piExtensions) $f }} {{ include $f | sha256sum }}
+{{- end }}
+{{- end }}
+{{- /* Whether a covered file lands at all is decided by these two ignore files:
+  the first gates `.config/agents` and `.local/share/agents/roles/**`, the second
+  selects the pi extension tree. */ -}}
+{{- range $f := (list ".chezmoiignore.tmpl" "private_dot_config/exact_pi/exact_agent/.chezmoiignore") }}
+# ignore list: {{ $f }} {{ include (joinPath $.chezmoi.sourceDir $f) | sha256sum }}
+{{- end }}
 
 data_dir="${XDG_DATA_HOME:-$HOME/.local/share}/agents"
 config_home="${XDG_CONFIG_HOME:-$HOME/.config}"
 manifest="$data_dir/managed.sha256"
+pi_extensions="$config_home/pi/agent/extensions"
 
 # sha256sum where coreutils is installed, shasum on stock macOS; a host with
 # neither keeps no manifest, and the launcher then verifies nothing.
@@ -53,10 +78,17 @@ for f in \
   "$data_dir"/roles/*/.claude/agents/*.md; do
   if [ -f "$f" ]; then files+=("$f"); fi
 done
-# The pi extensions are a tree, not one level: every managed file under it.
+# The pi extensions are a tree, not one level: every managed file under it. That
+# tree is writable by a session and `sha256sum -c` only checks the files it
+# lists, so the hash lines cannot report a file added after the manifest was
+# written. The listing block below states the closed set instead: the launcher
+# compares `find "$pi_extensions" -type f | LC_ALL=C sort` against the
+# `# extensions-file ` lines and treats anything else as drift.
+extensions_listing=''
 while IFS= read -r f; do
   files+=("$f")
-done < <(find "$config_home/pi/agent/extensions" -type f 2>/dev/null | LC_ALL=C sort)
+  extensions_listing+="# extensions-file $f"$'\n'
+done < <(find "$pi_extensions" -type f 2>/dev/null | LC_ALL=C sort)
 
 # An empty line list would make `sha256sum -c` fail as malformed, and a manifest
 # is only useful when it covers something.
@@ -65,7 +97,10 @@ if [ "${#files[@]}" -eq 0 ]; then exit 0; fi
 mkdir -p "$data_dir"
 tmp="$(mktemp "$data_dir/.managed.sha256.XXXXXX")"
 trap 'rm -f "$tmp"' EXIT
-"${hash_cmd[@]}" "${files[@]}" >"$tmp"
+{
+  "${hash_cmd[@]}" "${files[@]}"
+  printf '# extensions-root %s\n%s' "$pi_extensions" "$extensions_listing"
+} >"$tmp"
 mv -f "$tmp" "$manifest"
 trap - EXIT
 {{- end }}
