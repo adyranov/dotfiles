@@ -125,14 +125,13 @@ groups = [
 ]
 # Cursor's egress hosts live on the agent, not as an ai.sandbox.allow_domain
 # group, so they reach cursor profiles alone; no other harness can talk to them.
-# Recorded from the CLI's own traffic, not guessed (ai-stack.md R7): add the
-# narrowest host a denial names, never the *.cursor.sh wildcard.
-allow_domain = [
-  "api2.cursor.sh", # agent API: turns, tool stream, telemetry
-  "api3.cursor.sh", # the same API on the newer endpoint the CLI prefers
-  "api.cursor.com", # account, seat and session endpoints
-  "repo42.cursor.sh" # codebase index and semantic search
-]
+# Cursor operates every subdomain of cursor.sh and cursor.com, so one wildcard per
+# namespace is the same trust decision as the apex (ai-stack.md R1): no third party
+# can obtain a matching hostname. An allow_domain grant is write as well as read,
+# so a wildcard buys reach to any Cursor-operated host and never to a stranger's —
+# and it is what survives the endpoint churn this CLI keeps up to, instead of
+# breaking the lane on the next rename.
+allow_domain = ["*.cursor.com", "*.cursor.sh"]
 pack = "default"
 read = ["~/.config/agents", "~/.config/dcg", "~/.config/cursor-agent", "~/.local/share/agents", "~/Library/Application Support/dcg"]
 

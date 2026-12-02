@@ -763,8 +763,10 @@ PY
   done
   # Multi-tenant apexes stay exact: a customer-owned subdomain under one of these
   # makes the wildcard an exfiltration destination (see ai-stack.md "Egress
-  # allowlist rules" R2). Vendor-owned apexes are wildcarded freely.
-  for agent in claude pi; do
+  # allowlist rules" R2). Vendor-owned apexes are wildcarded freely, and the cursor
+  # profile is the one that carries a vendor wildcard, so it is probed here too.
+  render_with_data "$REPO_ROOT/home/private_dot_config/nono/exact_profiles/cursor.json.tmpl" "$BATS_TEST_TMPDIR/intel-cursor.json" '{"host":{"arch":"amd64","distro":{"family":"darwin","id":"darwin"},"profile":"personal"}}'
+  for agent in claude pi cursor; do
     jq -e '(.network.allow_domain // []) as $d
       | ($d | map(select(test("^\\*\\.(amazonaws\\.com|googleapis\\.com|aliyuncs\\.com|cloudfront\\.net|workers\\.dev|vercel\\.app|blob\\.core\\.windows\\.net)$"))) | length) == 0' \
       "$BATS_TEST_TMPDIR/intel-${agent}.json" >/dev/null || fail "$agent: multi-tenant apex must not be wildcarded"
@@ -1280,7 +1282,7 @@ PY
     and ((.filesystem.allow // []) | index($home + "/.cache/cursor") != null)
     and ((.filesystem.allow // []) | index($home + "/.local/state/cursor") != null)
     and ((.filesystem.allow // []) | index($home + "/.config/cursor-agent") == null)
-    and ((.network.allow_domain // []) | (index("api2.cursor.sh") != null and index("api3.cursor.sh") != null and index("api.cursor.com") != null and index("repo42.cursor.sh") != null))
+    and ((.network.allow_domain // []) | (map(select(test("cursor\\.(sh|com)$"))) | sort) == ["*.cursor.com", "*.cursor.sh"])
     and (has("workdir") | not)
     and ((.network.open_port // []) | index(6767) == null)
   ' "$out/cursor.json" >/dev/null || fail "the cursor default profile is wrong"
