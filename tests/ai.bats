@@ -1080,6 +1080,46 @@ $(cat "$harness")"
   [ "$status" -eq 0 ] || fail "a worker role launch read the managed manifest: $stderr"
   [ "$(argval --profile "$argv")" = pi-worker ] || fail "a worker role launch lost its tier: $(cat "$argv")"
   [ "$(runs "$calls")" = "$((before + 1))" ] || fail "a worker role launch did not exec nono"
+
+  # 7b. The extensions tree is a closed set: one `# extensions-root` dir plus one
+  #     `# extensions-file` per recorded file. A matching listing launches, an
+  #     unlisted file and a listed file gone from disk each refuse and name the
+  #     path, and an older hash-only manifest verifies nothing and says nothing.
+  local ext_root="$exts" extra="$exts/planted.mjs"
+  local ext_a="$exts/gentle-engram/index.ts" ext_b="$exts/pi-lens/dist/index.js"
+  printf '// engram\n' >"$ext_a"
+  printf '// lens\n' >"$ext_b"
+  ext_manifest() {
+    {
+      printf '%s  %s\n' "$(digest "$target")" "$target"
+      printf '# extensions-root %s\n# extensions-file %s\n# extensions-file %s\n' "$ext_root" "$ext_a" "$ext_b"
+    } >"$manifest"
+  }
+
+  ext_manifest
+  run --separate-stderr launch pi
+  [ "$status" -eq 0 ] || fail "a launch refused a matching extensions listing: $stderr"
+
+  printf '// planted\n' >"$extra"
+  run --separate-stderr launch pi
+  [ "$status" -ne 0 ] || fail "a launch accepted an extension the manifest never lists: $output"
+  [[ "$stderr" == *"Managed config drift"* && "$stderr" == *"$extra"* ]] ||
+    fail "the extra-extension refusal must name the file: $stderr"
+
+  rm -f "$extra" "$ext_a"
+  ext_manifest
+  run --separate-stderr launch pi
+  [ "$status" -ne 0 ] || fail "a launch accepted a listed extension gone from disk: $output"
+  [[ "$stderr" == *"Managed config drift"* && "$stderr" == *"$ext_a"* ]] ||
+    fail "the missing-extension refusal must name the file: $stderr"
+
+  # An older manifest carries no listing: the tree is unchecked, so an extra file
+  # neither refuses the launch nor earns a word about itself.
+  printf '%s  %s\n' "$(digest "$target")" "$target" >"$manifest"
+  printf '// planted\n' >"$extra"
+  run --separate-stderr launch pi
+  [ "$status" -eq 0 ] || fail "an older hash-only manifest refused an extra extension file: $stderr"
+  [[ "$stderr" != *"$extra"* ]] || fail "an older manifest must say nothing about the tree: $stderr"
 }
 
 # The Claude role session reads its role body and its Paseo duties from the agent

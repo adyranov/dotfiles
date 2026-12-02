@@ -728,6 +728,31 @@ verify_agents_manifest() {
   fi
   [ -z "$__drift" ] ||
     die "Managed config drift: $(printf '%s\n' "$__out" | grep -m1 -E 'FAILED|failed' || printf '%s\n' "$__out" | head -n1) (restore with: chezmoi apply)"
+
+  # The hash check only proves the files it lists are intact: a file added to
+  # the writable extensions tree after apply passes it. The manifest closes
+  # that set instead: one `# extensions-file` line per recorded file under a
+  # `# extensions-root` dir. Compare the live `find` set against the recorded
+  # set in both directions (a fixed-string membership test; order is
+  # irrelevant); the first offender in either direction is drift. An older
+  # manifest carries no listing and verifies nothing here.
+  __ext_root=$(sed -n 's/^# extensions-root //p' "$__manifest" | head -n 1)
+  [ -n "$__ext_root" ] || return 0
+  __ext_recorded=$(sed -n 's/^# extensions-file //p' "$__manifest")
+  while IFS= read -r __ext_path; do
+    [ -n "$__ext_path" ] || continue
+    if printf '%s\n' "$__ext_recorded" | grep -Fxq "$__ext_path"; then continue; fi
+    die "Managed config drift: $__ext_path is not in $__manifest (restore with: chezmoi apply)"
+  done <<EOF
+$(find "$__ext_root" -type f 2>/dev/null || true)
+EOF
+  while IFS= read -r __ext_path; do
+    [ -n "$__ext_path" ] || continue
+    if [ -f "$__ext_path" ]; then continue; fi
+    die "Managed config drift: $__ext_path is listed in $__manifest but gone from disk (restore with: chezmoi apply)"
+  done <<EOF
+$__ext_recorded
+EOF
 }
 
 if [ -z "$role" ] || [ "${ROLE_SANDBOX:-}" = orchestrator ]; then
