@@ -1343,7 +1343,7 @@ PY
     render_with_data "$REPO_ROOT/home/private_dot_config/exact_pi/exact_agent/exact_roles/${role}.md.tmpl" "$out/prompt-$role.md"
     # Both halves come from the prompt library, so a block that stopped rendering
     # is visible here rather than only inside a session.
-    body="$(grep -m 1 -v -e '^[[:space:]]*$' -e '^{{-' "$REPO_ROOT/home/.chezmoitemplates/base/ai/prompt/role-${role}.md")"
+    body="$(grep -m 1 -v -e '^[[:space:]]*$' -e '^{{-' "$REPO_ROOT/home/.chezmoitemplates/base/ai/roles/${role}")"
     [ -n "$body" ] || fail "role block for $role has no prose"
     grep -Fq "$body" "$out/prompt-$role.md" || fail "pi $role prompt lost its role block"
     grep -Fq "Paseo started this session as the \`$role\` role" "$out/prompt-$role.md" \

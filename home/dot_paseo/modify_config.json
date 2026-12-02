@@ -87,7 +87,7 @@
 {{-       range $block := list "communication" "workflow" "safety" "verification" -}}
 {{-         $prompt = append $prompt (includeTemplate (printf "base/ai/prompt/conduct/%s.md" $block) $) -}}
 {{-       end -}}
-{{-       range $block := list (printf "base/ai/prompt/role-%s.md" $role) "base/ai/prompt/paseo-addendum.md" -}}
+{{-       range $block := list (printf "base/ai/roles/%s" $role) "base/ai/prompt/paseo-addendum.md" -}}
 {{-         $prompt = append $prompt (includeTemplate $block (dict "root" $ "role" $role)) -}}
 {{-       end -}}
 {{-       $_ := set $profile "systemPrompt" (join "\n\n" $prompt) -}}
