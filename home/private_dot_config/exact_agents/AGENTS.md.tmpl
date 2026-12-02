@@ -1,5 +1,6 @@
-{{- /* The global AGENTS.md holds only the conduct core. Role duties,
-    orchestration and the Paseo addendum live in the role prompts. */ -}}
+{{- /* The global AGENTS.md holds the conduct core plus the solo-work block, the
+    rules that hold with or without a role prompt. Role duties, orchestration and
+    the Paseo addendum live in the role prompts, which replace the solo block. */ -}}
 # Global Agent Instructions
 
 {{ includeTemplate "base/ai/prompt/conduct/communication.md" . | trim }}
@@ -9,3 +10,5 @@
 {{ includeTemplate "base/ai/prompt/conduct/safety.md" . | trim }}
 
 {{ includeTemplate "base/ai/prompt/conduct/verification.md" . | trim }}
+
+{{ includeTemplate "base/ai/prompt/solo.md" . | trim }}

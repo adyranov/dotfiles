@@ -942,10 +942,11 @@ PY
   local agents="$BATS_TEST_TMPDIR/agents.md"
   render_with_data "$REPO_ROOT/home/private_dot_config/exact_agents/AGENTS.md.tmpl" "$agents"
 
-  # The global file is the conduct core alone, and every block comes
-  # from the prompt library, so a block that stopped rendering is visible here.
+  # Every block comes from the prompt library, so a block that stopped rendering
+  # is visible here rather than only inside a session.
   local block rule
-  for block in "$REPO_ROOT"/home/.chezmoitemplates/base/ai/prompt/conduct/*.md; do
+  for block in "$REPO_ROOT"/home/.chezmoitemplates/base/ai/prompt/conduct/*.md \
+    "$REPO_ROOT"/home/.chezmoitemplates/base/ai/prompt/solo.md; do
     rule="$(grep -m 1 -e '^- ' "$block")"
     grep -Fq -e "$rule" "$agents" || fail "AGENTS.md missing the $(basename "$block" .md) block"
   done
@@ -979,6 +980,15 @@ TMPL
     grep -Fq "$phrase" "$orch" || fail "orchestrator addendum missing: $phrase"
     ! grep -Fq "$phrase" "$worker" || fail "worker addendum carries the orchestrator duty: $phrase"
   done
+
+  # The solo block covers a session with no role prompt, so it must not follow the
+  # role into its own prompt: there the role block and the addendum say what the
+  # session is for.
+  local orch_prompt="$BATS_TEST_TMPDIR/prompt-orchestrator.md"
+  render_with_data "$REPO_ROOT/home/private_dot_config/exact_pi/exact_agent/exact_roles/orchestrator.md.tmpl" "$orch_prompt"
+  grep -Fq 'Turn each request into a verified result' "$orch_prompt" \
+    || fail "the orchestrator prompt no longer says what the session is for"
+  ! grep -Fq '## Solo Work' "$orch_prompt" || fail "the orchestrator prompt carries the solo block a role prompt replaces"
 }
 
 @test "rendered roles.json hands the launcher every role's tier, route, skills and tools" {
