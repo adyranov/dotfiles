@@ -707,11 +707,24 @@ for row in pathlib.Path(manifest).read_text().splitlines():
     if missing:
         problems.append(f"{where}: {harness} tool set {rd['tools']!r} declares {missing}, frontmatter has {tools}")
     extra = [t for t in tools if t not in declared]
-    # Claude adds its MCP tools to the declared set and nothing else; every extra
-    # must name a server the role's own mcps grant.
-    stray = [t for t in extra if not t.startswith("mcp__") or t.split("__")[1] not in rd.get("mcps", [])]
-    if extra and (harness != "claude" or stray):
-        problems.append(f"{where}: tools outside the declared set and the role's mcps {rd.get('mcps', [])}: {stray or extra}")
+    if harness != "claude":
+        if extra:
+            problems.append(f"{where}: tools outside the declared {rd['tools']!r} set: {extra}")
+    else:
+        # Claude adds its MCP tools to the declared set and nothing else. Engram's
+        # grant is the role's own engram_tools list, so the server reaches a role
+        # whether or not mcps names it; every other server must be one mcps names.
+        engram_want = {f"mcp__engram__{t}" for t in rd.get("engram_tools") or []}
+        engram_have = {t for t in extra if t.startswith("mcp__engram__")}
+        if engram_have != engram_want:
+            problems.append(f"{where}: engram tools are {sorted(engram_have)}, roles.toml declares {sorted(engram_want)}")
+        servers = set(rd.get("mcps") or [])
+        if engram_want:
+            servers.add("engram")
+        stray = [t for t in extra if t.split("__")[1] not in servers if t.startswith("mcp__") and t.count("__") > 1]
+        stray += [t for t in extra if not t.startswith("mcp__") or t.count("__") < 2]
+        if stray:
+            problems.append(f"{where}: tools outside the declared set, the role's mcps {sorted(servers)} and its engram grant: {stray}")
     lowered = {t.lower() for t in tools}
     if rd["tools"] != "web" and lowered & WEB_NAMES:
         problems.append(f"{where}: non-web role carries {sorted(lowered & WEB_NAMES)}")
@@ -1049,8 +1062,22 @@ have = [s.split("/")[-1] for s in json.load(open(roles_path))["roles"]["orchestr
 if have != want:
     sys.exit(f"orchestrator skills are {have}; want the default list plus paseo: {want}")
 PY
-    jq -e '.roles.orchestrator.skills | map(endswith("/ce-bakeoff")) | any | not' "$out/roles-$prof.json" >/dev/null \
-      || fail "roles.json on $prof wires a CE skill the default list leaves unwired into the orchestrator"
+    # Every library skill outside the wired set stays unwired, not just the one
+    # named here first: the orchestrator delegates through Paseo, so a CE driver
+    # added to the library must not reach its list on its own.
+    python3 - "$REPO_ROOT" "$out/roles-$prof.json" <<'PY' || exit 1
+import json, sys, tomllib
+
+root, roles_path = sys.argv[1], sys.argv[2]
+ai = f"{root}/home/.chezmoidata/ai"
+libs = tomllib.load(open(f"{ai}/libraries.toml", "rb"))["ai"]["libraries"]["skills"]
+library = {s for lib in libs.values() for s in (lib.get("include") or [])}
+wired = set(tomllib.load(open(f"{ai}/agents/claude.toml", "rb"))["ai"]["agents"]["claude"]["skills"]) | {"paseo"}
+have = {s.split("/")[-1] for s in json.load(open(roles_path))["roles"]["orchestrator"]["skills"]}
+leaked = sorted((library - wired) & have)
+if leaked:
+    sys.exit(f"orchestrator skills wire library skills nothing declares daily: {leaked}")
+PY
 
     # No role's tool list reaches a tool that asks the owner a question. The
     # pi tool list is what the launcher hands --tools, so it is checked here.
@@ -1212,13 +1239,20 @@ PY
   local data_work='{"host":{"arch":"arm64","distro":{"family":"darwin","id":"darwin"},"interactive":true,"profile":"work","type":"laptop"},"toolchains":{"core":true,"ai":true,"cursor":true,"node":true}}'
   local data_personal='{"host":{"arch":"arm64","distro":{"family":"darwin","id":"darwin"},"interactive":true,"profile":"personal","type":"laptop"},"toolchains":{"core":true,"ai":true,"node":true}}'
 
-  # 1. The toolchain defaults to work alone, and WITH_CURSOR forces it.
-  chezmoi --source "$REPO_ROOT" execute-template --init -f "$REPO_ROOT/home/.chezmoi.yaml.tmpl" </dev/null >"$out/config-personal.yaml"
+  # 1. The toolchain defaults to work alone, and WITH_CURSOR forces it. These
+  # renders must not inherit the ambient toolchain switches, or the assertion
+  # would test the caller's environment instead of the profile rule.
+  env -u WITHOUT_TOOLCHAINS -u WITHOUT_AI -u WITHOUT_CURSOR chezmoi --source "$REPO_ROOT" execute-template --init -f "$REPO_ROOT/home/.chezmoi.yaml.tmpl" </dev/null >"$out/config-personal.yaml"
   grep -qx '    cursor: false' "$out/config-personal.yaml" || fail "a personal render enables the cursor toolchain"
-  chezmoi --source "$REPO_ROOT" execute-template --init --override-data '{"host":{"profile":"work"}}' -f "$REPO_ROOT/home/.chezmoi.yaml.tmpl" </dev/null >"$out/config-work.yaml"
+  env -u WITHOUT_TOOLCHAINS -u WITHOUT_AI -u WITHOUT_CURSOR chezmoi --source "$REPO_ROOT" execute-template --init --override-data '{"host":{"profile":"work"}}' -f "$REPO_ROOT/home/.chezmoi.yaml.tmpl" </dev/null >"$out/config-work.yaml"
   grep -qx '    cursor: true' "$out/config-work.yaml" || fail "a work render does not enable the cursor toolchain"
-  WITH_CURSOR=1 chezmoi --source "$REPO_ROOT" execute-template --init -f "$REPO_ROOT/home/.chezmoi.yaml.tmpl" </dev/null >"$out/config-forced.yaml"
+  env -u WITHOUT_TOOLCHAINS -u WITHOUT_AI -u WITHOUT_CURSOR WITH_CURSOR=1 chezmoi --source "$REPO_ROOT" execute-template --init -f "$REPO_ROOT/home/.chezmoi.yaml.tmpl" </dev/null >"$out/config-forced.yaml"
   grep -qx '    cursor: true' "$out/config-forced.yaml" || fail "WITH_CURSOR does not enable the toolchain"
+
+  # The container CI turns every toolchain off with WITHOUT_TOOLCHAINS=true, so a
+  # host with no toolchains enables no agent -- not even the work profile.
+  WITHOUT_TOOLCHAINS=true chezmoi --source "$REPO_ROOT" execute-template --init --override-data '{"host":{"profile":"work"}}' -f "$REPO_ROOT/home/.chezmoi.yaml.tmpl" </dev/null >"$out/config-no-toolchains.yaml"
+  grep -qx '    cursor: false' "$out/config-no-toolchains.yaml" || fail "WITHOUT_TOOLCHAINS=true still enables the cursor toolchain"
 
   # 2. The toolchain gates the config root, its compatibility symlink and the
   # two profiles, so a personal render manages none of them (they are absent from
@@ -1315,17 +1349,27 @@ PY
       || fail "cursor and $other default skill lists differ"
   done
 
-  # 6. The managed hook file: Cursor's beforeShellExecution entry, an absolute
-  # node path and the read-only guard, deny-only by construction.
+  # 6. The managed hook file: Cursor's beforeShellExecution entry, a shell that
+  # resolves node when the hook runs and the read-only guard under
+  # env -u NODE_OPTIONS, deny-only by construction.
   render_with_data "$REPO_ROOT/home/private_dot_config/cursor-agent/hooks.json.tmpl" "$out/hooks.json" "$data_work"
+  local hook_cmd
+  hook_cmd="$(jq -r '.hooks.beforeShellExecution[0].command' "$out/hooks.json")"
   jq -e '
     .version == 1
     and (.hooks.beforeShellExecution | length == 1)
-    and (.hooks.beforeShellExecution[0].command | startswith("/"))
-    and (.hooks.beforeShellExecution[0].command | endswith("/.config/dcg/cursor-guard.mjs"))
+    and (.hooks.beforeShellExecution[0].command | startswith("sh -c "))
   ' "$out/hooks.json" >/dev/null || fail "the cursor hooks file is wrong: $(cat "$out/hooks.json")"
-  [ "$(jq -r '.hooks.beforeShellExecution[0].command | split(" ")[0]' "$out/hooks.json")" = "$(command -v node)" ] \
-    || fail "the hook does not name node's absolute path"
+  grep -qF 'command -v node' <<<"$hook_cmd" \
+    || fail "the hook resolves no node at run time, so a mise upgrade deletes its interpreter: $hook_cmd"
+  grep -Eq 'env -u NODE_OPTIONS "[^"$]*\$n" "[^"]*/\.config/dcg/cursor-guard\.mjs"' <<<"$hook_cmd" \
+    || fail "the hook does not run cursor-guard.mjs on the resolved node with NODE_OPTIONS dropped: $hook_cmd"
+  # No node binary path baked at apply time: an absolute one points at a binary a
+  # mise upgrade deletes, and the guard would then never answer at all.
+  for baked in "$(command -v node)" "$HOME/.local/share/mise/installs/node/lts/bin/node" \
+    "$HOME/.local/share/mise/installs/node/latest/bin/node"; do
+    [[ "$hook_cmd" != *"$baked"* ]] || fail "the hook bakes the absolute node path $baked: $hook_cmd"
+  done
   node --check "$REPO_ROOT/home/private_dot_config/exact_dcg/cursor-guard.mjs"
   ! grep -qF 'answer("ask")' "$REPO_ROOT/home/private_dot_config/exact_dcg/cursor-guard.mjs" \
     || fail "cursor-guard answers ask, which Cursor does not enforce"
@@ -1644,12 +1688,15 @@ PY
   render_hints() {
     HOME="$1" chezmoi --config "$cfg" --source "$REPO_ROOT" execute-template -f "$tmpl"
   }
+  # Byte comparison without diffutils: the container CI images ship neither cmp nor
+  # diff, but every one of them has cksum.
+  identical_render() { [ "$(cksum <"$1")" = "$(cksum <"$2")" ]; }
 
   # run_onchange_ keys off the SHA-256 of the rendered script, so an unchanged
   # home must render byte-identically or every apply would re-run the script.
   render_hints "$legacy" >"$dir_a"
   render_hints "$legacy" >"$dir_b"
-  cmp -s "$dir_a" "$dir_b" || fail "two renders of the same home differ, so the script would re-run on every apply"
+  identical_render "$dir_a" "$dir_b" || fail "two renders of the same home differ, so the script would re-run on every apply"
   sh -n "$dir_a"
 
   # The hint itself must survive the gating: once for the legacy dir, and nothing
@@ -1666,7 +1713,7 @@ PY
   rm -rf "$legacy/.gnupg"
   ln -s .local/share/gnupg "$legacy/.gnupg"
   render_hints "$legacy" >"$migrated"
-  ! cmp -s "$dir_a" "$migrated" || fail "migrated ~/.gnupg symlink renders identically to the legacy directory"
+  ! identical_render "$dir_a" "$migrated" || fail "migrated ~/.gnupg symlink renders identically to the legacy directory"
   grep -Fq '# state .gnupg=dir ' "$dir_a" || fail "legacy directory not recorded as dir: $(grep '^# state .gnupg' "$dir_a")"
   grep -Fq '# state .gnupg=link ' "$migrated" || fail "migrated symlink not recorded as link: $(grep '^# state .gnupg' "$migrated")"
 
@@ -1710,9 +1757,11 @@ PY
 
   # Off by default on every host, and WITH_PASEO forces it on outside a
   # prompt. A toolchain that defaulted to on would install Paseo everywhere.
-  chezmoi --source "$REPO_ROOT" execute-template --init -f "$REPO_ROOT/home/.chezmoi.yaml.tmpl" </dev/null >"$out/config-off.yaml"
+  # These renders must not inherit the ambient capability or toolchain switches,
+  # or they would test the caller's environment instead of the default rule.
+  env -u WITH_PASEO -u WITHOUT_PASEO -u WITHOUT_TOOLCHAINS -u WITHOUT_AI chezmoi --source "$REPO_ROOT" execute-template --init -f "$REPO_ROOT/home/.chezmoi.yaml.tmpl" </dev/null >"$out/config-off.yaml"
   grep -qx '    paseo: false' "$out/config-off.yaml" || fail "a default render enables the paseo toolchain"
-  WITH_PASEO=1 chezmoi --source "$REPO_ROOT" execute-template --init -f "$REPO_ROOT/home/.chezmoi.yaml.tmpl" </dev/null >"$out/config-on.yaml"
+  env -u WITHOUT_PASEO -u WITHOUT_TOOLCHAINS -u WITHOUT_AI WITH_PASEO=1 chezmoi --source "$REPO_ROOT" execute-template --init -f "$REPO_ROOT/home/.chezmoi.yaml.tmpl" </dev/null >"$out/config-on.yaml"
   grep -qx '    paseo: true' "$out/config-on.yaml" || fail "WITH_PASEO does not enable the paseo toolchain"
   # The daemon's config always names the launcher, so the ai umbrella comes with it.
   grep -qx '    ai: true' "$out/config-on.yaml" || fail "the paseo toolchain does not bring the ai umbrella"
@@ -1806,6 +1855,7 @@ PY
       and ($root.daemon.listen == $listen)
       and ($root.daemon.relay.enabled == false)
       and ($root.daemon.mcp.enabled == true)
+      and ($root.daemon.mcp.injectIntoAgents == true)
       and ($root.agents.skills.selection == {mode: "custom", skills: []})
       and ($root.pluginsEnabled == true)
       and ($root.plugins["sandbox-launch-wrap"] ==
@@ -1860,14 +1910,52 @@ PY
     '{"host":{"arch":"amd64","distro":{"family":"linux","id":"ubuntu"},"paseo_listen":"","profile":"personal","type":"desktop"},"toolchains":{"ai":true,"paseo":true}}'
   check_paseo_config "$out/linux-empty.json" personal '127.0.0.1:6767'
 
-  # Each of these Linux renders must fail rather than expose the daemon.
-  render_modify_with_stdin "$plugin" "$(cat "$window")" "$out/linux-any.json" \
-    '{"host":{"arch":"amd64","distro":{"family":"linux","id":"ubuntu"},"paseo_listen":"0.0.0.0:6767","profile":"personal","type":"desktop"},"toolchains":{"ai":true,"paseo":true}}' 2>"$out/any.err" \
-    && fail "the Linux render accepted an all-interfaces listen address"
-  grep -Fq 'never bind all interfaces' "$out/any.err" || fail "the 0.0.0.0 failure does not explain itself: $(cat "$out/any.err")"
+  # Each of these Linux renders must fail rather than expose the daemon. "::",
+  # "[::]" and a bare ":port" are all an empty host plus a port, so they bind
+  # every interface exactly as 0.0.0.0 does.
+  local any_addr
+  for any_addr in '0.0.0.0:6767' '[::]:6767' '::' ':6767'; do
+    render_modify_with_stdin "$plugin" "$(cat "$window")" "$out/linux-any.json" \
+      "{\"host\":{\"arch\":\"amd64\",\"distro\":{\"family\":\"linux\",\"id\":\"ubuntu\"},\"paseo_listen\":\"$any_addr\",\"profile\":\"personal\",\"type\":\"desktop\"},\"toolchains\":{\"ai\":true,\"paseo\":true}}" 2>"$out/any.err" \
+      && fail "the Linux render accepted the all-interfaces listen address $any_addr"
+    grep -Fq 'never bind all interfaces' "$out/any.err" || fail "the $any_addr failure does not explain itself: $(cat "$out/any.err")"
+  done
   render_modify_with_stdin "$plugin" '{"daemon": {"listen": "127.0.0.1:6767"}}' "$out/linux-nohash.json" "$linux_ok" 2>"$out/nohash.err" \
     && fail "the Linux render accepted a config with no password hash"
   grep -Fq 'bcrypt hash' "$out/nohash.err" || fail "the password failure does not name the hash: $(cat "$out/nohash.err")"
+}
+
+# The three keys that gate the control plane are set, not merged: `merge` keeps
+# the value already in the file, so a config that turned the relay on or the tool
+# injection off would outrank the managed value and leave an orchestrator that
+# cannot start workers. Only these keys are managed, so everything else a user
+# put in the file has to survive.
+@test "paseo config overrides a hostile existing config on the managed keys alone" {
+  local out="$BATS_TEST_TMPDIR/paseo-hostile" plugin="$REPO_ROOT/home/dot_paseo/modify_config.json"
+  mkdir -p "$out"
+  cat >"$out/existing.json" <<'JSON'
+{
+  "daemon": {
+    "auth": { "password": "$2b$12$existinghash" },
+    "relay": { "enabled": true, "url": "https://relay.example" },
+    "mcp": { "enabled": false, "injectIntoAgents": false }
+  },
+  "agents": { "skills": { "selection": { "mode": "all", "skills": ["ce-work"] } } },
+  "uiSidebar": { "width": 320 }
+}
+JSON
+  render_modify_with_stdin "$plugin" "$(cat "$out/existing.json")" "$out/merged.json" \
+    '{"host":{"arch":"arm64","distro":{"family":"darwin","id":"darwin"},"profile":"personal","type":"laptop"},"toolchains":{"ai":true,"paseo":true}}' \
+    || fail "the hostile render failed: $(cat "$out/merged.json")"
+  jq -e '
+    .daemon.relay.enabled == false
+    and (.daemon.mcp | (.enabled == true and .injectIntoAgents == true))
+    and (.agents.skills.selection == {mode: "custom", skills: []})
+    and (.agents.providers | to_entries | map(select(.value.enabled)) | length) > 0
+    and .daemon.auth.password == "$2b$12$existinghash"
+    and .uiSidebar.width == 320
+  ' "$out/merged.json" >/dev/null \
+    || fail "the hostile config was not overridden on the managed keys, or a user key was lost: $(cat "$out/merged.json")"
 }
 
 @test "the paseo plugin manifest and server entry wrap terminals and setup scripts" {

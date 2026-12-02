@@ -827,6 +827,11 @@ STUB
   printf '// guard\n' >"$cfg/dcg/claude-guard.mjs"
   printf '{}\n' >"$cfg/dcg/claude-settings.json"
   printf '{"hooks":{"PreToolUse":[{"hooks":[{"command":"node ~/.config/dcg/claude-guard.mjs"}]}]}}\n' >"$cfg/claude/settings.json"
+  # Cursor's guardrail pair: the guard the hook runs, and the hook file that puts
+  # it in front of Cursor's shell commands.
+  mkdir -p "$cfg/cursor-agent"
+  printf '// cursor guard\n' >"$cfg/dcg/cursor-guard.mjs"
+  printf '%s\n' '{"version":1,"hooks":{"beforeShellExecution":[{"command":"sh -c n=$(command -v node) $XDG_CONFIG_HOME/dcg/cursor-guard.mjs"}]}}' >"$cfg/cursor-agent/hooks.json"
   printf 'worker role prompt\n' >"$cfg/pi/agent/roles/worker.md"
   printf 'reviewer role prompt\n' >"$cfg/pi/agent/roles/reviewer.md"
   printf 'orchestrator role prompt\n' >"$cfg/pi/agent/roles/orchestrator.md"
@@ -955,6 +960,17 @@ $(cat "$harness")"
   # Cursor's profile extends nono's built-in `default`, so no pack hint may name
   # a pack that does not exist.
   [[ "$stderr" != *"nono pack"* ]] || fail "cursor got a hint for a pack it has no: $stderr"
+
+  # A host whose cursor guard is gone refuses before nono: with no guard file the
+  # hook cannot answer, so every shell command Cursor runs would be unguarded.
+  mv "$cfg/dcg/cursor-guard.mjs" "$cfg/dcg/cursor-guard.mjs.hold"
+  before="$(runs "$calls")"
+  run --separate-stderr launch cursor --role orchestrator acp
+  mv "$cfg/dcg/cursor-guard.mjs.hold" "$cfg/dcg/cursor-guard.mjs"
+  [ "$status" -ne 0 ] || fail "cursor started with no cursor-guard.mjs: $output"
+  [[ "$stderr" == *"Guardrail missing"* && "$stderr" == *"cursor-guard.mjs"* ]] ||
+    fail "expected a missing-guard refusal naming the cursor guard: $stderr"
+  [ "$(runs "$calls")" = "$before" ] || fail "a cursor launch refused for its guard still exec'd nono"
 
   # A non-orchestrator tier is not rendered for cursor, so a role launch dies
   # before nono instead of starting a sandbox the profile cannot name.
@@ -2354,4 +2370,127 @@ agent_ssh_run() {
   agent_ssh_run --list
   [ "$status" -eq 0 ] || fail "--list on a missing directory exited $status: $stderr"
   [ -z "$output" ] || fail "--list printed a missing directory: $output"
+}
+
+# The exec path is what Paseo's terminal and command wraps run, and tier_exec is
+# the only place its git grants are built: every grant must sit in front of the
+# `--` that ends option parsing, a primary checkout must never get its whole .git
+# (its hooks and config would then be writable from inside the sandbox), and a
+# -readonly tier reads that set instead of writing it.
+@test "agent exec grants git's narrow set in front of the -- and never the whole .git" {
+  local bin="$REPO_ROOT/home/private_dot_local/exact_bin/executable_agent"
+  local home="$BATS_TEST_TMPDIR/home" cfg="$BATS_TEST_TMPDIR/xdg" stub="$BATS_TEST_TMPDIR/bin"
+  local repo="$BATS_TEST_TMPDIR/repo" lane="$BATS_TEST_TMPDIR/lane"
+  local argv="$BATS_TEST_TMPDIR/nono.argv" cmd_name cmd_path tier path grant common gitdir
+  mkdir -p "$stub" "$home" "$cfg" "$repo"
+
+  cat >"$stub/nono" <<'STUB'
+#!/bin/sh
+: >"$NONO_ARGV"
+for a in "$@"; do printf '%s\n' "$a" >>"$NONO_ARGV"; done
+STUB
+  chmod +x "$stub/nono"
+  for cmd_name in uname git jq node sh mkdir cat stat seq sed grep awk tr rm mktemp date readlink head tail sort find nohup env; do
+    cmd_path="$(command -v "$cmd_name" || true)"
+    [ -n "$cmd_path" ] && ln -sf "$cmd_path" "$stub/$cmd_name"
+  done
+  export NONO_ARGV="$argv"
+
+  git -C "$repo" init -q -b main
+  git -C "$repo" config user.email test@example.com
+  git -C "$repo" config user.name test
+  printf 'a\n' >"$repo/a.txt"
+  git -C "$repo" add -A
+  git -C "$repo" commit -qm init
+  git -C "$repo" worktree add -q "$lane" -b wt/lane HEAD
+  # git resolves the cwd, and on macOS a $TMPDIR path arrives as /private/var/...,
+  # so the expected paths are compared in the form git itself reports them.
+  repo="$(cd "$repo" && pwd -P)"
+  lane="$(cd "$lane" && pwd -P)"
+  common="$repo/.git"
+  gitdir="$(git -C "$lane" rev-parse --absolute-git-dir)"
+  [ "$gitdir" != "$common" ] || fail "the linked worktree has no gitdir of its own, so case (c) tests nothing"
+
+  run_tier() {
+    cd "$1"
+    run env -u AGENT_SANDBOX HOME="$home" PATH="$stub:$PATH" XDG_CONFIG_HOME="$cfg" \
+      XDG_STATE_HOME="$home/.local/state" XDG_DATA_HOME="$home/.local/share" \
+      ENGRAM_PORT=59436 "$bin" exec --tier "$2" -- sh -c true
+  }
+  # $1 grant flag, $2 path: the pair as it reached nono, read back from the argv.
+  granted() { awk -v g="$1" -v p="$2" 'prev == g && $0 == p { hit = 1 } { prev = $0 } END { exit !hit }' "$argv"; }
+  narrow() {
+    grant=$1
+    granted --read "$common" || fail "$2: git's common dir is not read-granted: $(cat "$argv")"
+    for path in objects refs logs; do
+      granted "$grant" "$common/$path" || fail "$2: $common/$path is not $grant-granted: $(cat "$argv")"
+    done
+    ! granted --allow "$common" ||
+      fail "$2: the whole common dir is writable, so a planted hook or config runs on the host: $(cat "$argv")"
+    ! granted --allow "$repo/.git" || fail "$2: the primary .git is writable: $(cat "$argv")"
+  }
+  # (a) every grant precedes the `--`: behind it nono would read a grant as the
+  # command and the wrapped command would never run.
+  grant_order() {
+    awk '$0 == "--" && sep == 0 { sep = NR } ($0 == "--allow" || $0 == "--read") && sep > 0 { bad = 1 } END { exit bad ? 1 : 0 }' "$argv" ||
+      fail "$1: a grant sits behind the -- and would be read as the command: $(cat "$argv")"
+    [ "$(awk 'seen { printf "%s ", $0 } $0 == "--" { seen = 1 }' "$argv")" = "sh -c true " ] ||
+      fail "$1: what sits behind the -- is not the wrapped command: $(cat "$argv")"
+  }
+
+  for tier in worker readonly; do
+    case $tier in
+    readonly) grant=--read ;;
+    *) grant=--allow ;;
+    esac
+
+    run_tier "$repo" "$tier"
+    [ "$status" -eq 0 ] || fail "agent exec --tier $tier in the primary checkout failed: $stderr"
+    grant_order "primary/$tier"
+    # (d) a -readonly tier turns every one of the narrow grants into --read, so
+    # nothing in the git set is writable from a read-only session.
+    narrow "$grant" "primary/$tier"
+    if [ "$tier" = readonly ]; then
+      ! grep -Fxq -- --allow "$argv" || fail "a -readonly tier still holds an --allow grant: $(cat "$argv")"
+    else
+      # (c) a primary checkout gets no separate gitdir grant: there its gitdir IS
+      # the common dir, and granting it opens .git/hooks and .git/config.
+      [ "$(grep -c -Fx -- "$common" "$argv")" = 1 ] ||
+        fail "primary/$tier names the common dir more than once, as a grant and as a write: $(cat "$argv")"
+    fi
+
+    run_tier "$lane" "$tier"
+    [ "$status" -eq 0 ] || fail "agent exec --tier $tier in a lane failed: $stderr"
+    grant_order "lane/$tier"
+    narrow "$grant" "lane/$tier"
+    granted "$grant" "$gitdir" ||
+      fail "lane/$tier: the linked worktree's own gitdir ($gitdir) is not $grant-granted, so it cannot commit: $(cat "$argv")"
+  done
+}
+
+# A wrapped command must look exactly like a session to anything reading its
+# environment, so it goes through the same hygiene: marked sandboxed, nono's save
+# prompt off, and no inherited host tmux marker. Proven through the stub's own
+# environment rather than by reading the launcher.
+@test "agent exec hands the wrapped command the agent env hygiene" {
+  local bin="$REPO_ROOT/home/private_dot_local/exact_bin/executable_agent"
+  local home="$BATS_TEST_TMPDIR/home" cfg="$BATS_TEST_TMPDIR/xdg" stub="$BATS_TEST_TMPDIR/bin"
+  local env_file="$BATS_TEST_TMPDIR/nono.env" cmd_name cmd_path
+  mkdir -p "$stub" "$home" "$cfg"
+  printf '#!/bin/sh\nenv >"%s"\n' "$env_file" >"$stub/nono"
+  chmod +x "$stub/nono"
+  for cmd_name in uname git jq node sh mkdir cat stat seq sed grep awk tr rm mktemp date readlink head tail sort find nohup env; do
+    cmd_path="$(command -v "$cmd_name" || true)"
+    [ -n "$cmd_path" ] && ln -sf "$cmd_path" "$stub/$cmd_name"
+  done
+
+  run env -u AGENT_SANDBOX -u NONO_NO_SAVE_PROMPT HOME="$home" PATH="$stub:$PATH" XDG_CONFIG_HOME="$cfg" TMUX='host-pane' \
+    XDG_STATE_HOME="$home/.local/state" XDG_DATA_HOME="$home/.local/share" ENGRAM_PORT=59436 \
+    "$bin" exec --tier worker -- sh -c true
+  [ "$status" -eq 0 ] || fail "agent exec --tier worker failed: $stderr"
+  grep -Fxq AGENT_SANDBOX=1 "$env_file" ||
+    fail "the wrapped command does not see AGENT_SANDBOX=1: $(grep -E '^(AGENT|NONO|TMUX)' "$env_file" || true)"
+  grep -Fxq NONO_NO_SAVE_PROMPT=1 "$env_file" ||
+    fail "the wrapped command does not see NONO_NO_SAVE_PROMPT=1: $(grep -E '^(AGENT|NONO|TMUX)' "$env_file" || true)"
+  ! grep -q '^TMUX=' "$env_file" || fail "the wrapped command inherited the host tmux marker: $(grep '^TMUX=' "$env_file")"
 }
