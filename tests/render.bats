@@ -253,15 +253,18 @@ print(json.dumps([f"{sys.argv[2]}/.local/share/agents/skills/{n}" for n in names
 
     render_with_data "$REPO_ROOT/home/private_dot_config/claude/modify_settings.json" "$out/claude.json" "$data"
     # No orchestrator agent and no subagent concurrency cap, so a plain
-    # session spawns only the built-in Explore helper.
+    # session keeps the built-in read-only helpers (Explore, Plan) and denies
+    # only the built-in agents that can write.
     jq -e '(has("agent") | not)
       and .disableAllHooks == false
       and (.hooks.PreToolUse | length > 0)
       and (.fallbackModel | type == "array")
       and (has("mcpServers") | not)
       and (.env | has("CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS") | not)
-      and (.permissions.deny | map(select(. == "Agent(general-purpose)" or . == "Agent(fork)" or . == "Agent(Plan)")) | length == 3)' "$out/claude.json" >/dev/null \
-      || fail "claude settings on $prof keep an orchestrator agent, a subagent cap, or an open built-in agent"
+      and (.permissions.deny | sort) == ["Agent(fork)", "Agent(general-purpose)"]
+      # Regression guard: this env var switches Explore off along with Plan.
+      and (.env | has("CLAUDE_CODE_DISABLE_EXPLORE_PLAN_AGENTS") | not)' "$out/claude.json" >/dev/null \
+      || fail "claude settings on $prof keep an orchestrator agent, a subagent cap, a disabled built-in helper, or a writable built-in agent"
 
     render_with_data "$REPO_ROOT/home/private_dot_config/claude/modify_private_dot_claude.json" "$out/claude-dot.json" "$data"
     jq -e '.mcpServers.codegraph.command == "codegraph" and .mcpServers.engram.command == "engram" and (.mcpServers | has("delegate") | not)' "$out/claude-dot.json" >/dev/null

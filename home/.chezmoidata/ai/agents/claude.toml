@@ -21,7 +21,6 @@ environment = [
 
 # settings.json env block. DO_NOT_TRACK=1 stays a global export (exports.d).
 [ai.agents.claude.env]
-CLAUDE_CODE_DISABLE_EXPLORE_PLAN_AGENTS = "1"
 DISABLE_AUTOUPDATER = "1"
 DISABLE_ERROR_REPORTING = "1"
 
@@ -56,9 +55,14 @@ default_mode = "auto"
 fallback_model = ["claude-sonnet-5-5"]
 isolate_peer_machines = true
 notif_channel = "ghostty"
-# A plain session gets the built-in Explore helper and nothing else, so
-# the three other built-in agents are denied.
-permissions_deny = ["Agent(general-purpose)", "Agent(fork)", "Agent(Plan)"]
+# Denies the built-in agents that can write: general-purpose edits files, and
+# fork clones the session with its own context and can edit. Both would put a
+# second writer on the same checkout as the control plane. The built-in
+# read-only helpers stay available (Explore to read around, Plan to think
+# before a task is handed off); a read-only helper cannot collide with the
+# control plane. CLAUDE_CODE_DISABLE_EXPLORE_PLAN_AGENTS is gone from env for
+# the same reason: it switched Explore off along with Plan.
+permissions_deny = ["Agent(general-purpose)", "Agent(fork)"]
 spinner_tips = false
 statusline_command = "claude-powerline"
 subagent_prompt_cache_ttl = "1h"
