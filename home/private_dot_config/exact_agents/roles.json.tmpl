@@ -42,6 +42,12 @@
 {{-       end -}}
 {{-     end -}}
 {{-   end -}}
+{{- /* Each declared MCP reaches pi as an mcp:<name> selector: the launcher loads
+        pi's built-in MCP server, and only a named server answers for this role. */ -}}
+{{-   $mcpTools := list -}}
+{{-   range $m := get $rd "mcps" | default list -}}
+{{-     $mcpTools = append $mcpTools (printf "mcp:%s" $m) -}}
+{{-   end -}}
 {{- /* pi takes `prompt` (its role body plus the addendum, one file); a Claude role
     session takes the same two halves through its own agent file, which `--agent`
     loads, so neither harness receives the role text twice. */ -}}
@@ -53,7 +59,7 @@
     "provider" $route.pi_provider
     "sandbox" $rd.sandbox
     "skills" $skills
-    "tools" (concat (index (index $.ai.tool_sets $rd.tools) "pi") (get $rd "engram_tools" | default list) | uniq))
+    "tools" (concat (index (index $.ai.tool_sets $rd.tools) "pi") (get $rd "engram_tools" | default list) $mcpTools | uniq))
 -}}
 {{- end -}}
 {{- dict "roles" $roles | toPrettyJson -}}

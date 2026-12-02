@@ -12,7 +12,7 @@ description = "Answers questions about local code by reading it; read-only, no s
 engram_tools = ["mem_search", "mem_context", "mem_get_observation"]
 mcps = ["codegraph"]
 permission = "research"
-pi_extensions = []
+pi_extensions = ["gentle-engram/index.ts"]
 sandbox = "readonly"
 skills = []
 tier = "small"
@@ -23,10 +23,10 @@ claude_plugins = ["engram", "gopls-lsp", "pyright-lsp", "rust-analyzer-lsp", "ty
 description = "Coordinates the session; delegates research, implementation, design, and review to the roster and reconciles results."
 engram_tools = ["mem_context", "mem_search", "mem_get_observation", "mem_timeline", "mem_save", "mem_update", "mem_suggest_topic_key"]
 permission = "interactive"
-# Empty on purpose: a role launch loads only this list, plus the extensions for
-# its resolved model provider, plus the DCG guard. The orchestrator needs none of
-# its own: it runs on a provider with no extension (the profile decides which).
-pi_extensions = []
+# A role launch loads only this list, plus the extensions for its resolved model
+# provider, plus the DCG guard. Engram's extension is the memory provider, so the
+# orchestrator names its own: it is the role that owns the memory writes.
+pi_extensions = ["gentle-engram/index.ts"]
 sandbox = "orchestrator"
 # The default list plus `paseo`: every other CE skill stays installed in
 # the library and unwired, because this role delegates through Paseo, not CE's
@@ -54,7 +54,7 @@ engram_tools = ["mem_search", "mem_context", "mem_get_observation"]
 mcps = []
 permission = "research"
 # The manifest entry is a directory, so the entry file is the dist dir itself.
-pi_extensions = ["pi-web-access/dist"]
+pi_extensions = ["pi-web-access/dist", "gentle-engram/index.ts"]
 sandbox = "readonly"
 skills = []
 tier = "small"
