@@ -1,10 +1,5 @@
 {{- $c := .ai.agents.claude -}}
 {{- $s := $c.settings -}}
-{{- $prof := index .ai.profiles .host.profile -}}
-{{- $presetName := dig "claude_preset" $c.preset $prof -}}
-{{- $limit := includeTemplate "base/ai/agents/resolve-subagent-limit" (dict "root" . "preset" $presetName) | int -}}
-{{- $env := merge (dict) $c.env -}}
-{{- $_ := set $env "CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS" (toString $limit) -}}
 {{- $enabled := dict -}}
 {{- range $p := $c.plugins.enabled -}}{{- $tc := get $p "toolchain" | default "" -}}{{- if or (not $tc) (get $.toolchains $tc) -}}{{- $_ := set $enabled (printf "%s@%s" $p.id $p.marketplace) true -}}{{- end -}}{{- end -}}
 {{- $mcp := dict -}}
@@ -27,7 +22,7 @@
 {{- dict
   "autoMode" (dict "allow" $c.auto_mode.allow "environment" (ternary $c.auto_mode.environment (list "$defaults") (eq .host.distro.family "darwin")))
   "enabledPlugins" $enabled
-  "env" $env
+  "env" $c.env
   "forbiddenKeys" (list "apiKeyHelper" "awsAuthRefresh" "awsCredentialExport" "disabledMcpjsonServers" "enableAllProjectMcpServers" "enabledMcpjsonServers" "fileSuggestion" "gcpAuthRefresh" "otelHeadersHelper" "proxyAuthHelper" "subagentStatusLine")
   "hooks" (dict "PreToolUse" (list (dict "hooks" (list (dict "command" $cmd "type" "command")) "matcher" "Bash|Monitor|Write|Edit|MultiEdit|NotebookEdit")))
   "marketplaces" (keys $c.plugins.marketplaces | sortAlpha)
