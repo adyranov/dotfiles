@@ -17,6 +17,8 @@
 
 # Sources of the covered files, so an apply that changes one regenerates the
 # manifest: {{ dig "host" "profile" "" . }} {{ .ai | toJson | sha256sum }}
+# The enabled toolchains pick the plugins each role settings file enables, so a
+# toggle changes a covered file without changing any hash above: {{ .toolchains | toJson | sha256sum }}
 {{- range (glob (joinPath .chezmoi.sourceDir "private_dot_config/exact_agents/roles.json.tmpl") | sortAlpha) }}
 # role table: {{ include . | sha256sum }}
 {{- end }}

@@ -40,7 +40,11 @@ hint_if_legacy() {
   # alongside the hint, where a move would nest the legacy dir instead of
   # migrating it: merge the contents in and drop the legacy dir.
   keeps="${3:-}"
-  if [ -d "$src" ] && [ ! -L "$src" ] && [ ! -e "$dst" ]; then
+  # A merge entry skips the target guard: the apply creates that target itself, so
+  # its presence says nothing about a finished migration and the hint must keep
+  # printing until the legacy dir is gone. A move keeps it; mv would nest the
+  # legacy dir once the target exists.
+  if [ -d "$src" ] && [ ! -L "$src" ] && { [ -n "$keeps" ] || [ ! -e "$dst" ]; }; then
     if [ -n "$keeps" ]; then
       printf 'ℹ️  XDG migration hint: mkdir -p %s && cp -a %s/. %s && rm -rf %s (merges the legacy contents into %s and preserves %s; a bare mv would nest %s inside it)\n' \
         "$dst" "$src" "$dst" "$src" "$dst" "$keeps" "$src"
