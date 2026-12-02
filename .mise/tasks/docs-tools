@@ -115,9 +115,10 @@ def install($g):
 readonly JQ_TITLES='
 def heading:
   ({core: "🛠 Common CLI", ai: "🤖 AI and Inference", claude: "🟠 Claude Code",
-    cloud: "☁️ Cloud", docker: "🐳 Containers", extra: "✨ Extras", golang: "🐹 Go",
+    cloud: "☁️ Cloud", cursor: "🖱️ Cursor", docker: "🐳 Containers", extra: "✨ Extras",
+    golang: "🐹 Go",
     iac: "🏗️ Infrastructure as Code", java: "☕ Java", kubernetes: "☸️ Kubernetes",
-    node: "🟢 Node.js", pi: "🥧 Pi",
+    node: "🟢 Node.js", paseo: "🎛️ Paseo", pi: "🥧 Pi",
     python: "🐍 Python", rust: "🦀 Rust"}[.]) // ((.[0:1] | ascii_upcase) + .[1:]);
 def esc: gsub("[|]"; "\\|");
 def link: if (.url // "") != "" then "[\(.display)](\(.url))" else .id end;

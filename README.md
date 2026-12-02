@@ -33,6 +33,8 @@ Prebuilt multi-arch images are published to GHCR and Docker Hub:
 | --- | --- |
 | `ai` | Shared AI routing, skills, nono/DCG guardrails, local LLM tools, SkyPilot (Lambda, RunPod, Vast) |
 | `claude`, `pi` | Individual AI coding harnesses (nested under `ai`) |
+| `cursor` | Cursor agent harness (`cursor-agent`, nested under `ai`): work profile only, since a Cursor session cannot be scoped to one role |
+| `paseo` | Opt-in Paseo multi-agent control plane (`WITH_PASEO=1`, enables `ai`): every session and terminal it starts goes through the launcher |
 | `cloud`, `docker`, `iac`, `kubernetes` | Cloud CLIs, Docker/Colima, OpenTofu/Terragrunt/sops, kubectl/helm/k9s (macOS Colima runs built-in k3s with Traefik) |
 | `golang`, `java`, `node`, `python`, `rust` | Language runtimes and tooling via `mise` |
 | `extra` | Optional desktop/media/utility packages |
@@ -71,7 +73,7 @@ agent cursor   # cursor-agent; work profile only; ~/.config/cursor-agent
 - **Paseo (opt-in)**: `WITH_PASEO=1` installs Paseo, the only multi-agent control plane here. Every session and terminal it starts goes through the launcher, wrapped in a tier, and only orchestrator sessions see Paseo's own tools.
 - **SSH reach**: `agent-ssh <host> [host...]` runs in your terminal, opens or reuses an SSH control master per host, and prints only the socket paths; pasting a path into an agent session gives that session that host. `agent-ssh --list` shows every host currently shared, `agent-ssh --close <host>` revokes one, `agent-ssh --close --all` stops everything, and an untouched master expires after its `ControlPersist` window (10m by default).
 - **Pi presets**: `/preset <name>` switches the session's model and thinking level and applies that preset's per-role routes to later subagent launches that name no model.
-- **Agent keys**: DeepSeek, OpenRouter, `opencode-zen`/`opencode-go`, Brave Search, and GitHub keys are plain env vars inherited by `agent` (the wrapper never loads secrets). Suggested layout: `~/src/.envrc` for LLM/Brave keys (agent-only, spend-capped) and `~/src/<org>/.envrc` with `source_up` plus a fine-grained per-org `GITHUB_TOKEN` (90-day expiry, no admin/secrets/gists); keep secrets out of repo-level `.envrc`. Orca/T3 must pass these vars from their own config or start from a direnv-loaded shell. nono strips them and agents see phantoms.
+- **Agent keys**: DeepSeek, OpenRouter, `opencode-zen`/`opencode-go`, Brave Search, and GitHub keys are plain env vars inherited by `agent` (the wrapper never loads secrets). Suggested layout: `~/src/.envrc` for LLM/Brave keys (agent-only, spend-capped) and `~/src/<org>/.envrc` with `source_up` plus a fine-grained per-org `GITHUB_TOKEN` (90-day expiry, no admin/secrets/gists); keep secrets out of repo-level `.envrc`. nono strips them and agents see phantoms.
 - **Destructive-command guard**: **DCG** (`dcg`) guards commands and file writes in pi and Claude, and Cursor's shell commands through a `beforeShellExecution` hook. Approve exceptions with `dcg allow <rule> --reason …`.
 - **Shared contract**: `~/.config/agents/AGENTS.md`, the skill library at `~/.local/share/agents/skills/`, `roles.toml`, and `mcp.toml` stay uniform across the harnesses; each one is wired to that library explicitly. Subscription Opus runs only in Claude Code.
 - **Claude migration**: with the `claude` toolchain on, apply moves `~/.claude` into `~/.config/claude` (state to `~/.local/state/claude`, plugins to `~/.local/share/claude/plugins`) and leaves `~/.claude` as a symlink. It aborts if `~/.claude/skills` or `~/.claude/CLAUDE.md` (or the `~/.config/claude` equivalents) are real files.
@@ -206,7 +208,7 @@ Install Manager Legend:
 | [lazydocker](https://github.com/jesseduffield/lazydocker) | Terminal UI for Docker | `mise ✅` | ✅ | ✅ | ✅ | ✅ |
 | [Lima](https://lima-vm.io) | Linux virtual machines | `mise ✅` | ✅ | ❌ | ❌ | ❌ |
 
-### Cursor
+### 🖱️ Cursor
 
 | Tool | Description | Install | macOS | Ubuntu | Fedora | Arch |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -268,7 +270,7 @@ Install Manager Legend:
 | [Bun](https://bun.com) | Fast JS runtime and bundler | `mise ✅` | ✅ | ✅ | ✅ | ✅ |
 | [Node.js](https://nodejs.org) | JS runtime with npm | `mise ✅` | ✅ | ✅ | ✅ | ✅ |
 
-### Paseo
+### 🎛️ Paseo
 
 | Tool | Description | Install | macOS | Ubuntu | Fedora | Arch |
 | --- | --- | --- | --- | --- | --- | --- |
