@@ -78,7 +78,6 @@ agent pi       # Pi; ~/.config/pi/agent
 - **`llm-serve [start|stop|restart|status|list|logs]`** — local OpenAI-compatible gateway on `127.0.0.1:8321` (`llamacpp` or `omlx`), reading `~/.config/local-llm/config.json`.
 - **`llm-pull`** — downloads configured HuggingFace weights and reports stale GGUF caches.
 - **`llm-bench [model ...]`** — native `llama-bench` / `mlx_lm` throughput benchmarks.
-- **`skyl [--job] <category/task> [flags]`** — launches static SkyPilot task YAMLs from `~/.config/skypilot/` (`--job` runs a managed job). Clouds: Lambda, RunPod, Vast; credentials via `uvx runpod config`, `VAST_AI_ACCOUNT_KEY`/`VAST_AI_API_KEY`, `LAMBDA_CLOUD_API_KEY`.
 
 ## Shell
 

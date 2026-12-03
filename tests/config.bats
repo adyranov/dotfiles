@@ -74,21 +74,16 @@ load 'helper'
     zsh -fn "$zconf"
   done
   [ "$zconf_count" -gt 0 ] || fail "no zsh conf.d modules found"
-  # These three targets are gated in home/.chezmoiignore.tmpl: _agent on any agent
-  # toolchain (base/helpers/any-agent-toolchain), skyl on .toolchains.ai, kubesess
-  # on .toolchains.kubernetes. Mirror those conditions; off means not applied.
-  local zsh_data ai_enabled kubernetes_enabled any_agent
+  # These two targets are gated in home/.chezmoiignore.tmpl: _agent on any agent
+  # toolchain (base/helpers/any-agent-toolchain), kubesess on
+  # .toolchains.kubernetes. Mirror those conditions; off means not applied.
+  local zsh_data kubernetes_enabled any_agent
   zsh_data="$(chezmoi --source "$REPO_ROOT" data)"
-  ai_enabled="$(printf '%s' "$zsh_data" | jq -r '.toolchains.ai // false')"
   kubernetes_enabled="$(printf '%s' "$zsh_data" | jq -r '.toolchains.kubernetes // false')"
   any_agent="$(printf '%s' "$zsh_data" | jq -r '[.toolchains.pi, .toolchains.claude] | any')"
   if [ "$any_agent" = "true" ]; then
     assert_file_exists "$HOME/.config/zsh/completions/_agent"
     zsh -fn "$HOME/.config/zsh/completions/_agent"
-  fi
-  if [ "$ai_enabled" = "true" ]; then
-    assert_file_exists "$HOME/.config/shell/functions.d/skyl"
-    zsh -fn "$HOME/.config/shell/functions.d/skyl"
   fi
   if [ "$kubernetes_enabled" = "true" ]; then
     assert_file_exists "$HOME/.config/shell/functions.d/kubesess"
