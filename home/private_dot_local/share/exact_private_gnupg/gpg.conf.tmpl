@@ -69,12 +69,6 @@ cert-digest-algo SHA512
 ## SHA512 as digest for symmetric ops
 s2k-digest-algo SHA512
 
-## AES256 as cipher for symmetric ops
-s2k-cipher-algo AES256
-
-## Selects how passphrases for symmetric encryption are mangled.
-s2k-mode 3
-
 ## Specify how many times the passphrases mangling for symmetric encryption is repeated.
 s2k-count 65011712
 
@@ -98,9 +92,6 @@ armor
 ## We want to force UTF-8 everywhere
 display-charset utf-8
 
-## when outputting certificates, view user IDs distinctly from keys:
-fixed-list-mode
-
 ## when listing certificates, also list fingerprint.
 with-fingerprint
 
@@ -113,10 +104,6 @@ keyid-format 0xlong
 
 ## Refuse to run if GnuPG cannot get secure memory.
 require-secmem
-
-## When verifying a signature made from a subkey, ensure that the cross
-## certification "back signature" on the subkey is present and valid
-require-cross-certification
 
 ## This experimental trust model combines TOFU with the Web of Trust.
 ## This is done by computing the trust level for each model and then taking the maximum trust level
