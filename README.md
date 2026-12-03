@@ -88,9 +88,46 @@ zsh (plain, no framework) with a starship prompt; bash shares the same exports, 
 - **Abbreviations** (zsh only): edit `~/.config/zsh/abbreviations` and reload; expansion runs on Space/Enter.
 - **Add a completion**: carapace covers most CLIs (`carapace --list`). If missing, add a spec YAML to `home/private_dot_config/carapace/exact_specs/` (loaded at runtime, e.g. `chezmoi.yaml`); for CLIs with no dynamic completion engine keep a small `#compdef` wrapper in `home/private_dot_config/exact_zsh/exact_completions/` (like `_doggo`).
 
-## Development & Architecture
+## Repository Layout
 
-- See [ARCHITECTURE.md](ARCHITECTURE.md) for the repository layout, apply pipeline, and test suite structure.
+`home/` is the source root (`.chezmoiroot`); everything else is repo-only.
+
+| Path | Contents |
+| --- | --- |
+| `home/.chezmoi.yaml.tmpl` | Host config template (detection, prompts, toolchains, `secrets.age`); rendered only by `chezmoi init` |
+| `home/.chezmoidata/` | Flat domain TOML (`ai/`, `brew.toml`, `editors.toml`, `repositories.toml`, `supply-chain.toml`) and layered package catalogs (`base/packages/`, `os/<distro>/packages.toml`) |
+| `home/.chezmoiexternals/` | External archives and repos (`fonts`, `themes`, `ai`, `zsh`) |
+| `home/.chezmoitemplates/` | Shared partials under `base/` and `os/<distro>/` |
+| `home/.chezmoiscripts/` | Ordered scripts: `before/` -> `common/` -> `os/<distro>/` -> `toolchains/` |
+| `home/.chezmoiignore.tmpl` | Per-host path gating |
+| `home/private_dot_config/` | XDG configs (`shell`, `zsh`, `bash`, `nvim`, `git`, `tmux`, `claude`, `pi`, `dcg`, `nono`, `local-llm`, ...) |
+| `home/private_dot_local/exact_bin/` | User CLIs: `agent`, `agent-ssh`, `llm-serve`, `llm-pull`, `llm-bench` |
+| `.mise.toml`, `.mise/tasks/` | Repo tasks (`apply`, `check`, `deploy`, `lint`, `test`, `update`, `purge`, `build-containers`, `docs-tools`) |
+| `tests/` | Repo-only Bats suites |
+| `containers/` | Multi-arch Dockerfiles published by `ci-docker.yaml` |
+
+Apply pipeline:
+
+```text
+home/.chezmoi.yaml.tmpl              -> ~/.config/chezmoi/chezmoi.yaml (chezmoi init only)
+.chezmoiscripts/os/<distro>/.init.sh -> read-source-state pre-hook
+.chezmoiscripts/before/              -> age key, OS bootstrap, package install
+home/* (files, modify_*, externals)  -> rendered configs, symlinks, externals
+.chezmoiscripts/common/              -> mise tools, helm plugins, editor extensions, bat cache, login shell, init cache
+.chezmoiscripts/os/<distro>/         -> OS defaults, LaunchAgents, CA bundle
+.chezmoiscripts/toolchains/          -> nono packs, omlx links, Java truststore
+```
+
+Test suites (`mise run test` runs them all):
+
+| Suite | Scope |
+| --- | --- |
+| `tests/render.bats` | Template rendering, non-interactive init, AI cross-refs, the OS/arch/profile render matrix |
+| `tests/packages.bats` | Applied package state, aggregate CLI smoke, Intel MacPorts vs ARM Homebrew routing |
+| `tests/ai.bats` | DCG guards, the `agent` launcher, rendered nono profiles, live sandbox probes |
+| `tests/pi-usage.bats` | The pi footer and usage extensions |
+| `tests/config.bats` | Applied XDG configs, git defaults, shell behavior, `chezmoi data` |
+
 - Common phases (`.mise.toml`, `.mise/tasks/`): `mise setup`, `mise check` (read-only), `mise deploy` (human-only: lint → apply → test), `mise update`, `mise purge` (human-only: deep cache purge, refused under `AGENT_SANDBOX`/CI); primitives: `mise lint`, `mise apply`, `mise test`.
 - `mise update` also runs routine cleanup via `topgrade`; removing undeclared packages is manual (`brew bundle cleanup --file=<Brewfile>` lists them; `port unsetrequested <name>`).
 - Run targeted tests: `mise run test -- tests/render.bats` or `mise run test -- --filter-tags suite:ai`.

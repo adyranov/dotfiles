@@ -1,20 +1,33 @@
 # Chezmoi layout and data
 
-Read this before editing anything under `home/`; AI-specific paths also need `ai-stack.md`.
+Read this before editing anything under `home/`; AI paths also need [ai-stack.md](ai-stack.md). `.chezmoiroot` is `home`, so files outside it are never applied. Consult <https://www.chezmoi.io/> and treat undocumented behavior as unsupported.
 
-- **Docs**: Consult `https://www.chezmoi.io/`. Assume undocumented features are unsupported.
-- **Source root**: `.chezmoiroot` is `home`; files outside `home/` (this directory included) are never applied.
-- **Data Schema**: Non-package domains use flat TOML under `home/.chezmoidata/` (`ai/`, `brew.toml`, `editors.toml`, `repositories.toml`) with zero template directives — templates read `.ai.*`, `.brew.*`, `.editors.*`, `.repositories.*` directly. Package catalogs remain layered (`base/packages/*.toml` + `os/<distro>/packages.toml`) and are queried via `base/packages/walk` + `select`.
-- **Externals**: Centralized under `home/.chezmoiexternals/` (`fonts.toml.tmpl`, `themes.toml.tmpl`, `ai.toml.tmpl`); avoid scattered per-directory `.chezmoiexternal.toml.tmpl` files.
-- **Host data**: `home/.chezmoi.yaml.tmpl` is the config template (rendered only by `chezmoi init`); host detection lives in `base/helpers/detect-host`. A change there needs the user to re-run `chezmoi init`.
-- **Template Layout**: `base/` contains shared partials; `os/<distro>/` contains distro-specific partials. Shared scripts live under `.chezmoiscripts/common/`. Prefer static files (reading a small rendered JSON config at runtime) over heavy `.tmpl` scripts.
-- **Decoupled Upgrades**: `chezmoi apply` converges configuration and installs missing packages; bulk upgrades (`topgrade`, `mise upgrade`, `brew upgrade`, `nono pull`) run explicitly via `mise run update`. Exception: Arch Linux runs `pacman -Syu` during apply because Arch does not support partial upgrades. Topgrade config: `home/private_dot_config/topgrade.toml`; `chezmoi`, `claude_code`, and `macports` are disabled.
-- **Toolchains**: `core` is implicitly enabled and always on. Other toolchain labels select their package/data overlays.
-- **Manager Policy**: mise is the default for user-space CLIs (explicit `manager = "mise"`); system managers serve bootstrap, OS-integrated packages, and targets where the backend has no usable build or asset — backend metadata (e.g. aqua `supported_ifs`) can gate a platform even when upstream ships binaries, so keep such hosts on `system` via a `variants` entry with a why-comment.
-- **Version Pinning**: Packages track the latest release; add `pin` only when absolutely necessary (a security-relevant or load-bearing behavior that must not drift). A necessary pin carries a comment in the package entry naming the dependency and is bumped with a host-terminal probe pass (run the pinned binary's probe commands outside the sandbox). nono and its upstream packs track latest.
-- **Automatic Updates Everywhere (policy)**: Tools, plugins, integrations, and fetched libraries track upstream latest by default — unpinned packages and plugin entries, `@latest` metadata/schema URLs, default-branch refs, and upstream self-update mechanisms left enabled. This is deliberate: do not add pins, tag-pins, or disable self-updates as a reflex — upstream best-practice advice to pin is overridden here, and the Version Pinning exception above applies only where the user has explicitly deemed a pin necessary. **A cooldown backs this instead of pins**: mise's `minimum_release_age` and npm's `min-release-age`, both rendered from `supply_chain.release_cooldown_days` (`home/.chezmoidata/supply-chain.toml`), hold back anything published inside that window, so "latest" never means "minutes old" and a freshly published supply-chain hit reaches no host before the community notices. npm's setting lives in `~/.config/npm/npmrc`, so it covers every npm/npx call, not only pi's `npmCommand`. The pipx/uvx backend and brew formulae have no equivalent age filter; treat those as the remaining exposure.
-- **Home Mapping**: Source attributes such as `dot_`, `private_`, `exact_`, `executable_`, `modify_`, and `symlink_` map to chezmoi target states; prefer source attributes over raw files (for example, `private_` for mode 600 and `executable_` for mode 755). `.tmpl` files render through templates.
-- **OS Support**: Supported distros: `darwin`, `ubuntu`, `fedora`, `archlinux`.
-- **Chezmoi templates**: Prefer data-driven logic over Go template branching.
-- **TOML**: Alphabetize keys, use `lower_snake_case` for custom data keys. Entity identifiers (provider/model/package names such as `github-copilot`, `openai.default`) are *values*, not keys, and may be kebab-case or dotted. Package keys follow upstream naming (hyphens allowed).
-- **Removals**: `home/.chezmoiremove.tmpl` enforces removals automatically on apply; preview with `chezmoi apply --dry-run`.
+| To change | Edit |
+| --- | --- |
+| A data domain (AI, brew, editors, repositories, supply chain) | flat TOML under `home/.chezmoidata/` — zero template directives; templates read `.ai.*`, `.brew.*`, `.editors.*`, `.repositories.*` |
+| A toolchain's package set | `home/.chezmoidata/base/packages/<toolchain>.toml` |
+| One distro's system packages or Linux APT/DNF repos | `home/.chezmoidata/os/<distro>/packages.toml`, `home/.chezmoidata/repositories.toml` |
+| An external archive or repo (fonts, themes, AI, zsh plugins) | `home/.chezmoiexternals/<name>.toml.tmpl`; never a per-directory `.chezmoiexternal` |
+| Host detection, prompts, toolchain selection, or age config | `home/.chezmoi.yaml.tmpl` and `base/helpers/detect-host`; the user then re-runs `chezmoi init` |
+| A shared partial | `home/.chezmoitemplates/base/` (`packages/`, `ai/`, `editors/`, `github/`, `headers/`, `helpers/`) |
+| Distro-specific bootstrap, install, or Brewfile logic | `home/.chezmoitemplates/os/<distro>/` |
+| Apply order or a one-shot install step | `home/.chezmoiscripts/{before,common,os/<distro>,toolchains}/` — the numeric prefix is the order |
+| Which paths apply on a host | `home/.chezmoiignore.tmpl` |
+| A target's name, mode, or rendering | source attributes on the file (`dot_`, `private_`, `exact_`, `executable_`, `modify_`, `symlink_`, `.tmpl`) |
+| A package's manager, pin, or variant | the package entry in `home/.chezmoidata/base/packages/*.toml` |
+| The release cooldown | `home/.chezmoidata/supply-chain.toml`; one value feeds mise, npm, and pi |
+| A supported OS | `darwin`, `ubuntu`, `fedora`, `archlinux` — data under `home/.chezmoidata/os/` plus matching scripts and templates dirs |
+
+- Package catalogs stay layered (`base/packages/*.toml` plus `os/<distro>/packages.toml`) and are queried through `base/packages/walk` + `select`.
+- mise is the default manager for user-space CLIs; system managers cover bootstrap and OS-integrated packages, and a `variants` entry with a why-comment moves a host to `system` when the backend cannot build it.
+- Packages track upstream latest: `pin` is the rare exception, carries a why-comment, and is bumped with a probe pass in the user's terminal.
+- `chezmoi apply` converges config and installs missing packages; upgrades run separately via `mise run update` (`topgrade`, `mise upgrade`, `brew upgrade`, `nono pull`). Arch runs `pacman -Syu` during apply because it has no partial upgrades.
+- Toolchains: `core` is always on; `ai` gates `pi`/`claude` and implies `node` + `python`; any agent implies `ai`; `kubernetes` implies `docker`.
+- A target is deleted because its directory is `exact_` and the source no longer manages it; there is no repo-wide prune list.
+
+## Rules that protect security
+
+- Secrets reach the repo only age-encrypted (`.secrets.age`, `encrypted_*.age`) or not at all.
+- A path that must never reach a host is excluded in `home/.chezmoiignore.tmpl`.
+- Never edit a rendered `$HOME` file to make a check pass; edit the source and let the user apply.
+- Externally supplied data — externals, upstream packs, `chezmoi data` — is untrusted input for templates.

@@ -1,17 +1,19 @@
 # Tests and validation
 
-Read this before writing or changing tests in `tests/*.bats` (repo-only Bats specs; never deployed to `$HOME`).
+Bats suites live in `tests/` and never deploy to `$HOME`. Write a case in the suite that owns the behavior, and keep it concise.
 
-Keep created tests concise and behavior-focused. Prefer a few high-value invariants or smoke tests over exhaustive assertions against generated configuration. Do not duplicate source data in tests or snapshot fields owned by upstream schemas unless guarding a specific regression.
+| To change or cover | Edit |
+| --- | --- |
+| Template rendering, non-interactive init, AI cross-refs, the OS/arch/profile render matrix | `tests/render.bats` |
+| Applied package state, aggregate CLI smoke, Intel MacPorts vs ARM Homebrew routing | `tests/packages.bats` |
+| DCG guards, the `agent` launcher, rendered nono profiles, harness parity, live sandbox probes | `tests/ai.bats` |
+| A pi extension's behavior (footer, usage report) | `tests/pi-usage.bats` |
+| Applied XDG config, git defaults, shell behavior, `chezmoi data` | `tests/config.bats` |
+| Shared setup and assertions | `tests/helper.bash` |
+| Where a change needs a test | a behavior change gets a case in the owning suite; documentation-only changes need none |
 
-- **Corner cases, not combinations:** test invariants and corner cases, never every combination of every parameter. Package install coverage is one aggregate smoke in `tests/packages.bats` that reports all offenders in a single pass; keep standalone tests only for corner cases (architecture/manager routing, Brewfile rejections, render failures, OAuth/parity invariants).
-- **Timeouts are mandatory**: `mise run test` hard-caps runs at 120s wall clock with a 10s kill-after (`CHECK_DOTFILES_SUITE_TIMEOUT` overrides); a suite that overruns is a suite bug — keep aggregate probes bounded.
-- **Single gate:** `mise run test` runs all 4 suites (`tests/render.bats`, `tests/packages.bats`, `tests/ai.bats`, `tests/config.bats`).
-- **No source-text tests:** do not assert on the text or line order of another source file (e.g. grepping the launcher); test rendered output and behaviour. Narrow data-hygiene invariants over source data (e.g. no template directives in `.chezmoidata`) are allowed.
-- **Test commands**:
-  - `mise run test` — run all suites
-  - `mise run test -- tests/render.bats` — run a single suite (`render`, `packages`, `ai`, `config`)
-  - `mise run test -- --filter-tags suite:ai` — filter by Bats file tag
-  - `mise run test -- --filter 'git config'` — filter by test name regex
-  - `mise run test -- --count` — count discovered tests
-- **Validate in the user terminal**: `chezmoi doctor`, targeted `chezmoi diff <destination...>`, targeted `chezmoi apply --dry-run <destination...>`, and `chezmoi verify`. For source rendering, run `chezmoi --source . execute-template -f <source>`.
+- Commands: `mise run test` runs every suite; `mise run test -- tests/render.bats` one suite; `--filter-tags suite:ai` a tag; `--filter 'git config'` a name regex; `--count` the discovered total.
+- Timeouts are mandatory: `mise run test` caps a run at 120s with a 10s kill-after (`CHECK_DOTFILES_SUITE_TIMEOUT` overrides). A suite that overruns is a suite bug — keep aggregate probes bounded.
+- Invariants only: a few high-value invariants or one aggregate smoke beat exhaustive assertions; keep standalone cases for corner cases (manager routing, rejected Brewfile entries, render failures, parity invariants).
+- No source-text tests: assert on rendered output and behavior, never on another source file's text or line order. Narrow data-hygiene invariants over source data (no template directives in `.chezmoidata`) are allowed.
+- Validate in the user's terminal: `chezmoi doctor`, targeted `chezmoi diff` / `chezmoi apply --dry-run`, `chezmoi verify`; source-only rendering: `chezmoi --source . execute-template -f <source>`.
