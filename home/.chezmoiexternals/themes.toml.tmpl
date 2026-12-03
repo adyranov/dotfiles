@@ -58,13 +58,6 @@
 
 {{ template "base/github/external" (dict
     "type"   "file"
-    "target" ".config/tmux/tmux.conf"
-    "repo"   "gpakosz/.tmux@master"
-    "source" ".tmux.conf"
-    "exact"  true) }}
-
-{{ template "base/github/external" (dict
-    "type"   "file"
     "target" ".config/yazi/theme.toml"
     "repo"   "catppuccin/yazi@main"
     "source" "themes/mocha/catppuccin-mocha-mauve.toml") }}

@@ -12,7 +12,43 @@ load 'helper'
   assert_file_exists "$HOME/.config/bash/bashrc"
   assert_file_exists "$HOME/.config/git/config"
   assert_file_exists "$HOME/.config/zsh/.zshrc"
-  assert_file_exists "$HOME/.config/tmux/tmux.conf.local"
+  assert_file_exists "$HOME/.config/tmux/tmux.conf"
+}
+
+@test "tmux config is framework-free and loads in an isolated server" {
+  local conf="$REPO_ROOT/home/private_dot_config/exact_tmux/tmux.conf"
+  assert_file_exists "$conf"
+  ! grep -rqiE --exclude-dir=.git 'gpakosz|tmux_conf_' "$REPO_ROOT/home" || fail "legacy tmux framework reference under home/"
+
+  command -v tmux >/dev/null 2>&1 || skip "tmux not installed"
+  local sock="ceconf-$$-$RANDOM"
+  run tmux -L "$sock" -f "$conf" new-session -d
+  local load_status="$status" load_output="$output"
+  tmux -L "$sock" list-windows >/dev/null 2>&1 || load_status=1
+  tmux -L "$sock" kill-server 2>/dev/null || true
+  [ "$load_status" -eq 0 ] || fail "tmux rejected $conf: $load_output"
+}
+
+@test "Nerd Font installs on desktop hosts only" {
+  run chezmoi --source "$REPO_ROOT" execute-template \
+    --override-data '{"host":{"arch":"arm64","distro":{"family":"darwin","id":"darwin","layers":["darwin"]},"interactive":true,"profile":"personal","restricted":false,"type":"desktop"}}' \
+    -f "$REPO_ROOT/home/private_dot_config/exact_brew/Brewfile.tmpl"
+  [ "$status" -eq 0 ] || fail "desktop Brewfile render failed: $output"
+  [[ "$output" == *'cask "font-meslo-lg-nerd-font"'* ]] || fail "desktop host is missing the Nerd Font cask"
+
+  run chezmoi --source "$REPO_ROOT" execute-template \
+    --override-data '{"host":{"arch":"arm64","distro":{"family":"darwin","id":"darwin","layers":["darwin"]},"type":"desktop","interactive":false}}' \
+    -f "$REPO_ROOT/home/private_dot_config/exact_brew/Brewfile.tmpl"
+  [ "$status" -eq 0 ] || fail "headless Brewfile render failed: $output"
+  [[ "$output" != *"font-meslo-lg-nerd-font"* ]] || fail "headless host must not install the Nerd Font"
+
+  # An interactive container is mode=interactive, so the mode axis alone let the
+  # font through; R50 forbids it whenever type is ephemeral.
+  run chezmoi --source "$REPO_ROOT" execute-template \
+    --override-data '{"host":{"arch":"amd64","distro":{"family":"linux","id":"archlinux","layers":["archlinux"]},"interactive":true,"profile":"personal","type":"ephemeral"}}' \
+    -f "$REPO_ROOT/home/.chezmoitemplates/os/archlinux/install"
+  [ "$status" -eq 0 ] || fail "ephemeral archlinux install render failed: $output"
+  [[ "$output" != *"ttf-meslo-nerd"* ]] || fail "ephemeral host must not install the Nerd Font"
 }
 
 @test "git config sets expected core defaults" {
