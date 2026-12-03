@@ -98,9 +98,9 @@ ehthumbs.db
 # Codegraph local artifacts
 .codegraph/
 
-# BEGIN Claude Code native worktrees (agent claude -w)
+# BEGIN Claude Code's own worktrees (created by Claude, not by the launcher)
 .claude/worktrees/
-# END Claude Code native worktrees
+# END Claude Code worktrees
 
 # skill-scan ledger (local)
 .skill-scan.json
