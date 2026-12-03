@@ -71,7 +71,7 @@ load 'helper'
   local has_abbr=0 expected_count=0
   if [ -r "$HOME/.config/zsh/conf.d/60-abbr.zsh" ]; then
     has_abbr=1
-    expected_count="$(grep -c '^abbr "' "$REPO_ROOT/home/private_dot_config/exact_zsh/private_abbreviations")"
+    expected_count="$(grep -cE '^[^#=]+=' "$REPO_ROOT/home/private_dot_config/exact_zsh/private_abbreviations")"
   fi
 
   local shell_cfg_out
@@ -101,6 +101,8 @@ load 'helper'
       print -r -- "count=${#_abbr_map}"
       print -r -- "gst=${_abbr_map[gst]:-}"
       print -r -- "czs=${_abbr_map[czs]:-}"
+      print -r -- "drm!=${_abbr_map[drm!]:-}"
+      print -r -- "kge=${_abbr_map[kge]:-}"
       print -r -- "x=${_abbr_map[x]:-}"
       print -r -- "legacy=$(( ${+_abbr_map[d64]} + ${+_abbr_map[e64]} + ${+_abbr_map[ef64]} ))"
       LBUFFER="gst"; RBUFFER=""; _abbr_expand_space; print -r -- "e1=$LBUFFER"
@@ -158,6 +160,8 @@ load 'helper'
     [[ "$shell_cfg_out" == *"count=$expected_count"* ]] || fail "expected $expected_count abbreviations: $shell_cfg_out"
     [[ "$shell_cfg_out" == *"gst=git status"* ]] || fail "expected gst -> git status: $shell_cfg_out"
     [[ "$shell_cfg_out" == *'czs=cd $(chezmoi source-path)'* ]] || fail "expected czs -> cd \$(chezmoi source-path): $shell_cfg_out"
+    [[ "$shell_cfg_out" == *'drm!=docker container rm -f'* ]] || fail "expected drm! -> docker container rm -f: $shell_cfg_out"
+    [[ "$shell_cfg_out" == *'kge=kubectl get events --sort-by=".lastTimestamp"'* ]] || fail "expected kge value containing = to load intact: $shell_cfg_out"
     [[ "$shell_cfg_out" == *"x=ouch decompress"* ]] || fail "expected x -> ouch decompress: $shell_cfg_out"
     [[ "$shell_cfg_out" == *"legacy=0"* ]] || fail "orphaned encode64 abbreviations still present: $shell_cfg_out"
     [[ "$shell_cfg_out" == *"e1=git status "* ]] || fail "Space did not expand gst: $shell_cfg_out"
@@ -170,7 +174,7 @@ load 'helper'
     [[ "$shell_cfg_out" == *"e8=time git status "* ]] || fail "Space did not expand time gst: $shell_cfg_out"
     [[ "$shell_cfg_out" == *"e9=! git status "* ]] || fail "Space did not expand ! gst: $shell_cfg_out"
     [[ "$shell_cfg_out" == *"e10=git gst "* ]] || fail "Space expanded git gst: $shell_cfg_out"
-    dupes="$(sed -n 's/^abbr "\([^"]*\)"=.*/\1/p' "$HOME/.config/zsh/abbreviations" | sort | uniq -d)"
+    dupes="$(grep -oE '^[^#=]+' "$HOME/.config/zsh/abbreviations" | sort | uniq -d)"
     [ -z "$dupes" ] || fail "duplicate abbreviation names found: $dupes"
   fi
 
