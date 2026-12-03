@@ -39,7 +39,7 @@ Use **mise tasks** (`mise run ...`).
 
 - Use `.editorconfig` for formatting. Respect `.gitattributes` line endings. `prek` enforces `toml-sort`, `check-toml`, `yamlfmt`, `yamllint`, `markdownlint-cli2`, `editorconfig-checker`, `typos`.
 - **Shell**: POSIX `#!/usr/bin/env sh` with `set -eu`; if Bash is needed, `#!/usr/bin/env bash` with `set -euo pipefail`. Constants in `UPPER_SNAKE_CASE`, locals in `lower_snake_case`, functions in `lowerCamelCase`. Prefer standard utilities (`awk`, `sed`, `grep`, `curl`).
-- **CI**: GitHub Actions live under `.github/workflows/`. Update the `dorny/paths-filter` configuration in `.github/workflows/ci.yaml` when adding new top-level paths that affect apply.
+- **CI**: GitHub Actions live under `.github/workflows/`. `ci.yaml` is the only entry point: pull requests run one Linux job (lint plus a core-only apply and `mise run test`, whose `tests/render.bats` carries the render matrix), the weekly schedule and `workflow_dispatch` run the host, container and WSL matrix, and pushes to `main` publish the container images. Add a workflow file to its `paths` lists when the new file affects apply.
 - **Secrets**: store with `age` encryption (`.secrets.age`) or exclude with `.chezmoiignore`.
 
 ## Commits

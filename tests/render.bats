@@ -182,7 +182,9 @@ EOF
   local rendered defaults
   defaults="$(python3 -c 'import sys, tomllib; print(" ".join(sorted(tomllib.load(open(sys.argv[1], "rb"))["defaults"]["toolchains"])))' "$REPO_ROOT/home/.chezmoidata/hosts.toml")"
   [ -n "$defaults" ] || fail "hosts.toml declares no default toolchains"
-  rendered="$(DOTFILES_MACHINE_ID="unregistered-machine" config_render)"
+  # TOOLCHAINS unset is a real unset, not an exported-but-empty variable: the
+  # latter is the core-only case, so clear it inside the render's subshell.
+  rendered="$(unset TOOLCHAINS; DOTFILES_MACHINE_ID="unregistered-machine" config_render)"
   printf '%s\n' "$rendered" | yq -e '
     .data.secrets.age == false and .data.gpg.sign == "" and .data.gpg.encrypt == ""
   ' >/dev/null || fail "free float must keep age and GPG ids off: $rendered"
@@ -364,7 +366,7 @@ PY
     # merges them verbatim, so an apply with nothing to merge yields exactly them.
     render_with_data "$REPO_ROOT/home/.chezmoitemplates/ai/pi/settings.$prof.json" "$out/pi-managed.json" "$data"
     render_with_data "$REPO_ROOT/home/private_dot_config/exact_pi/exact_agent/modify_settings.json" "$out/pi.json" "$data"
-    diff <(jq -S 'keys' "$out/pi-managed.json") <(jq -S 'keys' "$out/pi.json") >/dev/null \
+    [ "$(jq -S 'keys' "$out/pi-managed.json")" = "$(jq -S 'keys' "$out/pi.json")" ] \
       || fail "$prof pi render does not carry exactly the managed keys"
     jq -e '.defaultModel and .subagents.disableBuiltins == true and (.enabledModels | map(startswith("anthropic/")) | any | not)' "$out/pi.json" >/dev/null
     # Lean core: manager-mode main session, role-only packages that load no
@@ -953,7 +955,7 @@ PY
     # Empty stdin (no settings file yet) yields exactly the managed keys.
     render_modify_with_stdin "$REPO_ROOT/home/private_dot_config/claude/modify_settings.json" '' "$out/claude-empty.json" "$data"
     render_with_data "$REPO_ROOT/home/.chezmoitemplates/ai/claude/settings.json" "$out/claude-managed.json" "$data"
-    diff <(jq -S 'keys' "$out/claude-managed.json") <(jq -S 'keys' "$out/claude-empty.json") >/dev/null \
+    [ "$(jq -S 'keys' "$out/claude-managed.json")" = "$(jq -S 'keys' "$out/claude-empty.json")" ] \
       || fail "empty stdin did not yield exactly the Claude managed keys"
 
     # A user key survives, a stale managed value is replaced, a denied key is gone.
@@ -967,7 +969,7 @@ PY
     # The read-only DCG copy carries the same managed keys as the user's settings.
     render_with_data "$REPO_ROOT/home/private_dot_config/exact_dcg/claude-settings.json.tmpl" "$out/dcg-settings.json" "$data"
     render_with_data "$REPO_ROOT/home/private_dot_config/exact_dcg/claude-managed.json.tmpl" "$out/dcg-managed.json" "$data"
-    diff <(jq -S 'keys' "$out/claude-managed.json") <(jq -S 'keys' "$out/dcg-settings.json") >/dev/null \
+    [ "$(jq -S 'keys' "$out/claude-managed.json")" = "$(jq -S 'keys' "$out/dcg-settings.json")" ] \
       || fail "the DCG Claude copy does not hold the managed keys on $prof"
     jq -e 'has("forbiddenKeys") and has("mcpServers")' "$out/dcg-managed.json" >/dev/null \
       || fail "the DCG manifest lacks the keys the launcher compares"
@@ -975,7 +977,7 @@ PY
     # pi: every managed key replaces the runtime's, denied keys never survive.
     render_modify_with_stdin "$REPO_ROOT/home/private_dot_config/exact_pi/exact_agent/modify_settings.json" '' "$out/pi-empty.json" "$data"
     render_with_data "$REPO_ROOT/home/.chezmoitemplates/ai/pi/settings.$prof.json" "$out/pi-managed.json" "$data"
-    diff <(jq -S 'keys' "$out/pi-managed.json") <(jq -S 'keys' "$out/pi-empty.json") >/dev/null \
+    [ "$(jq -S 'keys' "$out/pi-managed.json")" = "$(jq -S 'keys' "$out/pi-empty.json")" ] \
       || fail "empty stdin did not yield exactly the pi managed keys on $prof"
 
     render_modify_with_stdin \
@@ -1004,7 +1006,7 @@ PY
 
   render_modify_with_stdin "$REPO_ROOT/home/private_dot_config/exact_pi/exact_agent/modify_private_auth.json" '' "$out/pi-auth-empty.json" '{"host":{"profile":"personal"}}'
   render_with_data "$REPO_ROOT/home/.chezmoitemplates/ai/pi/auth.personal.json" "$out/pi-auth-managed.json"
-  diff <(jq -S 'keys' "$out/pi-auth-managed.json") <(jq -S 'keys' "$out/pi-auth-empty.json") >/dev/null \
+  [ "$(jq -S 'keys' "$out/pi-auth-managed.json")" = "$(jq -S 'keys' "$out/pi-auth-empty.json")" ] \
     || fail "empty stdin did not yield exactly the managed auth providers"
 
   # pi-subagents: the concurrency pair is derived from the subagent limit, the
@@ -1024,7 +1026,7 @@ PY
   # Empty stdin (no settings.json yet) yields exactly the managed keys.
   render_modify_with_stdin "$src" '' "$out/empty.json"
   render_with_data "$REPO_ROOT/home/.chezmoitemplates/editors/settings.json" "$out/managed.json"
-  diff <(jq -S 'keys' "$out/managed.json") <(jq -S 'keys' "$out/empty.json") >/dev/null \
+  [ "$(jq -S 'keys' "$out/managed.json")" = "$(jq -S 'keys' "$out/empty.json")" ] \
     || fail "empty stdin did not yield exactly the managed keys"
 
   # User keys survive; a stale managed value is replaced.
@@ -1323,6 +1325,62 @@ EOF
     || fail "a Linux host lost the mise atuin: $walk"
 }
 
+@test "age-plugin-yubikey stays off darwin Intel, which needs the macports layer" {
+  local intel_cfg arm_cfg intel_ports_cfg ubuntu_cfg walk
+  # The upstream x86_64-darwin asset of the plugin is an arm64 binary, so the
+  # darwin layer excludes Intel and the macports layer re-enables it as the port.
+  intel_cfg="$BATS_TEST_TMPDIR/age-plugin-intel-chezmoi.yaml"
+  arm_cfg="$BATS_TEST_TMPDIR/age-plugin-arm-chezmoi.yaml"
+  intel_ports_cfg="$BATS_TEST_TMPDIR/age-plugin-intel-macports-chezmoi.yaml"
+  ubuntu_cfg="$BATS_TEST_TMPDIR/age-plugin-ubuntu-chezmoi.yaml"
+  mkdir -p "$BATS_TEST_TMPDIR/home"
+  write_fixture_config "$intel_cfg" amd64 '"darwin"'
+  write_fixture_config "$arm_cfg" arm64 '"darwin"'
+  write_fixture_config "$intel_ports_cfg" amd64 '"darwin", "macports"'
+  write_fixture_config "$ubuntu_cfg" amd64 '"ubuntu"' linux ubuntu
+
+  walk="$(chezmoi --config "$intel_cfg" --source "$REPO_ROOT" execute-template \
+    <<<'{{ includeTemplate "base/packages/walk" (dict "root" .) }}')"
+  printf '%s' "$walk" | jq -e 'map(select(.id == "age-plugin-yubikey")) | length == 0' >/dev/null \
+    || fail "an unregistered Intel macOS host still asks mise for age-plugin-yubikey: $walk"
+
+  walk="$(chezmoi --config "$arm_cfg" --source "$REPO_ROOT" execute-template \
+    <<<'{{ includeTemplate "base/packages/walk" (dict "root" .) }}')"
+  printf '%s' "$walk" | jq -e 'map(select(.id == "age-plugin-yubikey" and .manager == "mise")) | length == 1' >/dev/null \
+    || fail "an arm64 macOS host lost the mise age-plugin-yubikey: $walk"
+
+  walk="$(chezmoi --config "$intel_ports_cfg" --source "$REPO_ROOT" execute-template \
+    <<<'{{ includeTemplate "base/packages/walk" (dict "root" .) }}')"
+  printf '%s' "$walk" | jq -e 'map(select(.id == "age-plugin-yubikey" and .manager == "macports" and .pkg.package == "age-plugin-yubikey")) | length == 1' >/dev/null \
+    || fail "the Intel macports cell lost the age-plugin-yubikey port: $walk"
+
+  # The plugin is a darwin-layer entry (the Ubuntu host takes its smart-card
+  # support from apt), so the darwin gate cannot leak: Linux stays without it.
+  walk="$(chezmoi --config "$ubuntu_cfg" --source "$REPO_ROOT" execute-template \
+    <<<'{{ includeTemplate "base/packages/walk" (dict "root" .) }}')"
+  printf '%s' "$walk" | jq -e 'map(select(.id == "age-plugin-yubikey")) | length == 0' >/dev/null \
+    || fail "a Linux host gained an age-plugin-yubikey entry: $walk"
+}
+
+@test "the Ubuntu apt repos pin their arch so 26.04 never asks for an amd64v3 index" {
+  local arch out git_core docker
+  # 26.04 asks apt for an x86-64-v3 index the git-core PPA does not publish and
+  # aborts on that 404, so both repo lines pin an arch; git-core is amd64-only
+  # because it is an x86 PPA an arm host must not ask for.
+  for arch in amd64 arm64; do
+    out="$(chezmoi --source "$REPO_ROOT" execute-template \
+      --override-data "{\"host\":{\"arch\":\"$arch\",\"distro\":{\"family\":\"linux\",\"id\":\"ubuntu\",\"layers\":[\"ubuntu\"]}},\"toolchains\":{\"docker\":true}}" \
+      -f "$REPO_ROOT/home/.chezmoitemplates/os/ubuntu/bootstrap")"
+    git_core="$(printf '%s\n' "$out" | grep 'ppa.launchpadcontent.net/git-core' || true)"
+    docker="$(printf '%s\n' "$out" | grep 'download.docker.com/linux/ubuntu' || true)"
+    [ -n "$git_core" ] && [ -n "$docker" ] || fail "the Ubuntu bootstrap lost a repo on $arch: $out"
+    [[ "$git_core" == *'deb [arch=amd64] '* ]] \
+      || fail "the git-core PPA is not pinned to amd64 on $arch: $git_core"
+    [[ "$docker" == *'deb [arch='* ]] \
+      || fail "the Docker repo carries no arch pin on $arch: $docker"
+  done
+}
+
 @test "Claude gopls-lsp plugin is gated on toolchains.golang in settings and manifest" {
   local out="$BATS_TEST_TMPDIR/claude-go"
   mkdir -p "$out"
@@ -1443,7 +1501,8 @@ PY
   [ "$(printf '%s\n' "$builtins" | grep -c .)" -gt 40 ] || fail "could not parse mise built-ins"
   tasks="$(cd "$REPO_ROOT" && mise tasks ls --json | jq -r '.[].name' | sort -u)"
   [ -n "$tasks" ] || fail "no repo mise tasks found"
-  clash="$(comm -12 <(printf '%s\n' "$builtins") <(printf '%s\n' "$tasks"))"
+  # grep needs no shared collation; comm requires both inputs sorted the same way.
+  clash="$(grep -Fx -f <(printf '%s\n' "$builtins") <(printf '%s\n' "$tasks") || true)"
   [ -z "$clash" ] || fail "tasks shadowed by mise built-ins: $clash"
 }
 

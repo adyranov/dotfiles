@@ -102,7 +102,7 @@ zsh (plain, no framework) with a starship prompt; bash shares the same exports, 
 | `home/private_dot_local/exact_bin/` | User CLIs: `agent`, `agent-ssh`, `llm` |
 | `.mise.toml`, `.mise/tasks/` | Repo tasks (`apply`, `check`, `deploy`, `lint`, `test`, `update`, `purge`, `build-containers`, `docs-tools`) |
 | `tests/` | Repo-only Bats suites |
-| `containers/` | Multi-arch Dockerfiles published by `ci-docker.yaml` |
+| `containers/` | Multi-arch Dockerfiles; `main` builds, tests and publishes them to GHCR and Docker Hub (`ci-docker.yaml`) |
 
 Apply pipeline:
 
@@ -124,6 +124,9 @@ Test suites (`mise run test` runs them all):
 | `tests/packages.bats` | Applied package state, aggregate CLI smoke, Intel MacPorts vs ARM Homebrew routing |
 | `tests/ai.bats` | DCG guards, the `agent` launcher, rendered nono profiles, live sandbox probes |
 | `tests/pi-usage.bats` | The pi footer and usage extensions |
+| `tests/lean-preset.bats` | The pi `/preset` extension: session model/thinking switch, subagent routes, persisted choice |
+| `tests/llm.bats` | The `llm` command: engine selection, config, serve/stop/status/logs, pull, bench |
+| `tests/ci-annotate.bats` | The CI failure annotator: bats blocks and build logs become check-run annotations |
 | `tests/config.bats` | Applied XDG configs, git defaults, shell behavior, `chezmoi data` |
 
 - Common phases (`.mise.toml`, `.mise/tasks/`): `mise setup`, `mise check` (read-only), `mise deploy` (human-only: lint → apply → test), `mise update`, `mise purge` (human-only: deep cache purge, refused under `AGENT_SANDBOX`/CI); primitives: `mise lint`, `mise apply`, `mise test`.

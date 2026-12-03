@@ -1,7 +1,7 @@
 
 app_apt_repo() {
   local name="$1"
-  local key_url="$2"
+  local key_urls="$2"
   local repo_line="$3"
   local keyring_path="${4:-}"
   local list_file="/etc/apt/sources.list.d/${name}.list"
@@ -9,22 +9,22 @@ app_apt_repo() {
 
   sudo install -d -m 0755 "$(dirname "$key_file")"
 
-  if [ ! -s "$key_file" ]; then
-    echo "🔑 Importing signing key for ${name}"
-    local raw_tmp dearmored_tmp
+  # run_onchange: keys refresh when this rendered script changes, not on every apply.
+  echo "🔑 Importing signing key for ${name}"
+  local concat_tmp url raw_tmp
+  concat_tmp="$(mktemp)"
+  for url in $key_urls; do
     raw_tmp="$(mktemp)"
-    dearmored_tmp="$(mktemp)"
-    curl -fsSL "$key_url" -o "$raw_tmp"
+    curl -fsSL "$url" -o "$raw_tmp"
     if grep -q "BEGIN PGP PUBLIC KEY BLOCK" "$raw_tmp"; then
-      gpg --dearmor <"$raw_tmp" >"$dearmored_tmp"
-      sudo install -m 0644 "$dearmored_tmp" "$key_file"
+      gpg --dearmor <"$raw_tmp" >>"$concat_tmp"
     else
-      sudo install -m 0644 "$raw_tmp" "$key_file"
+      cat "$raw_tmp" >>"$concat_tmp"
     fi
-    rm -f "$raw_tmp" "$dearmored_tmp"
-  else
-    echo "✅ Signing key already present for ${name}, skipping"
-  fi
+    rm -f "$raw_tmp"
+  done
+  sudo install -m 0644 "$concat_tmp" "$key_file"
+  rm -f "$concat_tmp"
 
   if [ ! -f "$list_file" ] || ! grep -Fx "$repo_line" "$list_file" >/dev/null 2>&1; then
     echo "➕ Configuring APT repository: ${name}"
@@ -41,7 +41,9 @@ app_apt_repo() {
 {{- range $name, $repo := $toolchainRepos }}
 {{- $keyring := "" -}}
 {{- if hasKey $repo "keyring_path" }}{{- $keyring = index $repo "keyring_path" }}{{- end }}
-app_apt_repo "{{ $name }}" "{{ $repo.key_url }}" "{{ $repo.repo_line }}" {{ quote $keyring }}
+{{- $keys := "" -}}
+{{- if hasKey $repo "key_urls" }}{{- $keys = join " " (index $repo "key_urls") }}{{- else }}{{- $keys = index $repo "key_url" }}{{- end }}
+app_apt_repo "{{ $name }}" "{{ $keys }}" "{{ $repo.repo_line }}" {{ quote $keyring }}
 {{- end }}
 {{- end }}
 {{- end }}

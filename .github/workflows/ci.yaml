@@ -4,181 +4,132 @@ on:
   push:
     branches:
       - main
-    paths:
-      - "**"
-      - "!**.md"
-      - "home/**.md"
-      - "!LICENSE"
-      - "!.editorconfig"
-      - "!.gitattributes"
-      - "!.gitignore"
-      - "!.pre-commit-config.yaml"
-      - "!.github/renovate.json5"
-      - "!.github/workflows/**"
-      - ".github/workflows/ci.yaml"
-      - ".github/workflows/ci-host.yaml"
-      - ".github/workflows/ci-docker.yaml"
   pull_request:
     branches:
       - main
-    paths:
-      - "**"
-      - "!**.md"
-      - "home/**.md"
-      - "!LICENSE"
-      - "!.editorconfig"
-      - "!.gitattributes"
-      - "!.gitignore"
-      - "!.pre-commit-config.yaml"
-      - "!.github/renovate.json5"
-      - "!.github/workflows/**"
-      - ".github/workflows/ci.yaml"
-      - ".github/workflows/ci-host.yaml"
-      - ".github/workflows/ci-docker.yaml"
+  schedule:
+    - cron: 0 4 * * 0
   workflow_dispatch:
 concurrency:
   group: ci-${{ github.head_ref || github.ref }}
   cancel-in-progress: true
 jobs:
-  changes:
+  check:
+    name: Lint and test
     runs-on: ubuntu-26.04
-    timeout-minutes: 5
+    timeout-minutes: 40
     permissions:
       contents: read
-      pull-requests: read
-    outputs:
-      host-matrix: ${{ steps.set-outputs.outputs.host-matrix }}
-      docker-matrix: ${{ steps.set-outputs.outputs.docker-matrix }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Paths Filter
-        if: github.event_name != 'workflow_dispatch'
-        uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
-        id: filter
+      - name: Setup mise
+        uses: jdx/mise-action@90f833d396d0cc3674b631d2d225e306476c303a # v5.2.10
+      - name: Cache prek environments
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          token: ${{ secrets.GITHUB_TOKEN }}
-          base: ${{ github.event.pull_request.base.ref }}
-          filters: |
-            shared: &shared
-              - '.chezmoiroot'
-              - '.chezmoiversion'
-              - '.dockerignore'
-              - 'home/.chezmoi*'
-              - 'home/.chezmoidata/*.toml'
-              - 'home/.chezmoidata/ai/**'
-              - 'home/.chezmoidata/base/**'
-              - 'home/.chezmoiexternals/**'
-              - 'home/.chezmoiscripts/*'
-              - 'home/.chezmoiscripts/before/**'
-              - 'home/.chezmoiscripts/common/**'
-              - 'home/.chezmoiscripts/toolchains/**'
-              - 'home/.chezmoitemplates/base/**'
-              - 'home/*dot_*'
-              - 'home/*dot_*/**'
-              - 'tests/**'
-              - '.mise.toml'
-              - '.mise/tasks/**'
-              - 'install.sh'
-              - '.github/workflows/ci.yaml'
-            host-ubuntu:
-              - *shared
-              - 'home/.chezmoidata/os/ubuntu/**'
-              - 'home/.chezmoiscripts/os/ubuntu/**'
-              - 'home/.chezmoitemplates/os/ubuntu/**'
-              - '.github/workflows/ci-host.yaml'
-            host-macos:
-              - *shared
-              - 'home/.chezmoidata/os/darwin/**'
-              - 'home/.chezmoiscripts/os/darwin/**'
-              - 'home/.chezmoitemplates/os/darwin/**'
-              - 'home/private_Library/**'
-              - '.github/workflows/ci-host.yaml'
-            docker-archlinux:
-              - *shared
-              - 'home/.chezmoidata/os/archlinux/**'
-              - 'home/.chezmoiscripts/os/archlinux/**'
-              - 'home/.chezmoitemplates/os/archlinux/**'
-              - 'containers/archlinux/**'
-              - '.github/workflows/ci-docker.yaml'
-            docker-fedora:
-              - *shared
-              - 'home/.chezmoidata/os/fedora/**'
-              - 'home/.chezmoiscripts/os/fedora/**'
-              - 'home/.chezmoitemplates/os/fedora/**'
-              - 'containers/fedora/**'
-              - '.github/workflows/ci-docker.yaml'
-            docker-ubuntu:
-              - *shared
-              - 'home/.chezmoidata/os/ubuntu/**'
-              - 'home/.chezmoiscripts/os/ubuntu/**'
-              - 'home/.chezmoitemplates/os/ubuntu/**'
-              - 'containers/ubuntu/**'
-              - '.github/workflows/ci-docker.yaml'
-      - name: Set Outputs
-        id: set-outputs
+          path: ~/.local/share/prek
+          key: prek-${{ runner.os }}-${{ hashFiles('.pre-commit-config.yaml', '.mise.toml') }}
+          restore-keys: |
+            prek-${{ runner.os }}-
+      - name: Install zsh for syntax check
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends zsh
+      - name: Render mock chezmoi config
+        run: |
+          mkdir -p ~/.config/chezmoi
+          cat <<'EOF' > ~/.config/chezmoi/chezmoi.yaml
+          data:
+            brew:
+              path: "/home/linuxbrew/.linuxbrew/bin/brew"
+            personal:
+              email: "change.me@example.com"
+              name: "Change Me"
+            gpg:
+              sign: ""
+              encrypt: ""
+            host:
+              arch: "amd64"
+              distro:
+                family: "linux"
+                id: "ubuntu"
+                layers:
+                  - "ubuntu"
+              home: "${HOME}"
+              source: "${GITHUB_WORKSPACE}/home"
+              type: "desktop"
+              profile: "personal"
+              interactive: false
+              restricted: false
+              corporate_ca: false
+              llm_model: ""
+            secrets:
+              age: false
+            toolchains:
+              ai: true
+              claude: true
+              cloud: true
+              docker: true
+              extra: true
+              golang: true
+              iac: true
+              java: true
+              kubernetes: true
+              node: true
+              pi: true
+              python: true
+              rust: true
+          EOF
+          sed -i "s|\${HOME}|${HOME}|g; s|\${GITHUB_WORKSPACE}|${GITHUB_WORKSPACE}|g" ~/.config/chezmoi/chezmoi.yaml
+      - name: Run lint
+        run: mise run lint
+      - name: Install core packages and run the Bats suite
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          MISE_FETCH_REMOTE_VERSIONS_TIMEOUT: 60
+          MISE_HTTP_TIMEOUT: 60
+        run: |
+          set -o pipefail
+          {
+            TOOLCHAINS='' ./install.sh --data=false
+            zsh -lic 'mise trust && mise run test'
+          } 2>&1 | tee "$RUNNER_TEMP/suite.log"
+      - name: Annotate suite failures
+        if: failure()
         shell: bash
         run: |
-          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
-            {
-              echo 'host-matrix=["ubuntu-24.04","macos-26"]'
-              echo 'docker-matrix=["archlinux","fedora","ubuntu"]'
-            } >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-
-          CHANGES='${{ steps.filter.outputs.changes }}'
-
-          HOST_MATRIX="$(jq -c '
-            map(
-              if . == "host-ubuntu" then
-                ["ubuntu-24.04"]
-              elif . == "host-macos" then
-                ["macos-26"]
-              else
-                []
-              end
-            )
-            | add
-          ' <<< "$CHANGES")"
-          if [[ "$HOST_MATRIX" == "null" || -z "$HOST_MATRIX" ]]; then
-            HOST_MATRIX='[]'
-          fi
-
-          DOCKER_MATRIX="$(echo "${CHANGES}" | jq -c '[.[] | select(startswith("docker-"))] | map(ltrimstr("docker-"))')"
-          if [[ -z "${DOCKER_MATRIX}" || "${DOCKER_MATRIX}" == "null" || "${DOCKER_MATRIX}" == "[]" ]]; then
-            DOCKER_MATRIX='[]'
-          fi
-
-          {
-            echo "host-matrix=${HOST_MATRIX}"
-            echo "docker-matrix=${DOCKER_MATRIX}"
-          } >> "$GITHUB_OUTPUT"
+          [ -f "$RUNNER_TEMP/suite.log" ] || exit 0
+          sh .github/scripts/annotate-suite-failures.sh < "$RUNNER_TEMP/suite.log"
   host:
-    needs: [changes]
-    if: needs.changes.outputs.host-matrix != '[]'
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     permissions:
       contents: read
     uses: ./.github/workflows/ci-host.yaml
     with:
-      matrix: ${{ needs.changes.outputs.host-matrix }}
-      mode: smoke
+      mode: full
   docker:
-    needs: [changes]
-    if: needs.changes.outputs.docker-matrix != '[]'
+    # Publishing images before lint/tests pass would ship unscanned artifacts and
+    # deny security-scan.yaml a successful CI run to gate on.
+    needs: check
+    if: github.event_name != 'pull_request'
     permissions:
       contents: read
       id-token: write
       packages: write
     uses: ./.github/workflows/ci-docker.yaml
     with:
-      matrix: ${{ needs.changes.outputs.docker-matrix }}
+      publish: ${{ github.event_name == 'push' || github.event_name == 'schedule' }}
     secrets:
       DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
       DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+  wsl:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/ci-wsl.yaml
   ci-result:
     name: CI Result
-    needs: [changes, host, docker]
+    needs: [check, host, docker, wsl]
     if: always()
     runs-on: ubuntu-26.04
     timeout-minutes: 5
@@ -186,16 +137,11 @@ jobs:
       - name: Check CI result
         shell: bash
         run: |
-          case "${{ needs.changes.result }}" in
-            success) ;;
-            *) echo "changes job failed or was cancelled"; exit 1 ;;
-          esac
-
-          for result in "${{ needs.host.result }}" "${{ needs.docker.result }}"; do
+          for result in "${{ needs.check.result }}" "${{ needs.host.result }}" "${{ needs.docker.result }}" "${{ needs.wsl.result }}"; do
             case "$result" in
               success | skipped) ;;
-              *) echo "required CI job failed or was cancelled: $result"; exit 1 ;;
+              *) echo "CI job failed or was cancelled: $result"; exit 1 ;;
             esac
           done
 
-          echo "CI smoke gate passed."
+          echo "CI gate passed."

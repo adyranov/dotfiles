@@ -14,8 +14,6 @@ on:
         required: false
       DOCKERHUB_TOKEN:
         required: false
-  schedule:
-    - cron: 0 23 * * 6
   workflow_dispatch:
     inputs:
       publish:
@@ -43,16 +41,18 @@ jobs:
       - name: Prepare buildx
         run: docker buildx create --name dotfiles --driver docker-container --use
       - name: Build test stage and run container Bats suite
+        shell: bash
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          set -o pipefail
           docker buildx build \
             --target test \
             --cache-from type=gha,scope=${{ matrix.os }} \
             --cache-to type=gha,mode=max,scope=${{ matrix.os }} \
             --secret id=GIT_AUTH_TOKEN,env=GITHUB_TOKEN \
             -f containers/${{ matrix.os }}/Dockerfile \
-            .
+            . 2>&1 | tee "$RUNNER_TEMP/suite.log"
       - name: Build image and verify offline zsh and bash startup
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -69,6 +69,12 @@ jobs:
             zsh -ic '(( ${+_abbr_map[x]} )) && [[ -r "$ZDOTDIR/plugins/zsh-autosuggestions/zsh-autosuggestions.zsh" ]]'
           docker run --rm --network=none dotfiles-test:${{ matrix.os }} \
             bash -ic 'type cdi >/dev/null && alias ll >/dev/null && [[ "$(starship prompt)" == *"container"* ]]'
+      - name: Annotate suite failures
+        if: failure()
+        shell: bash
+        run: |
+          [ -f "$RUNNER_TEMP/suite.log" ] || exit 0
+          sh .github/scripts/annotate-suite-failures.sh < "$RUNNER_TEMP/suite.log"
   docker-build:
     needs: [docker-test]
     strategy:
@@ -82,7 +88,7 @@ jobs:
     uses: docker/github-builder/.github/workflows/build.yml@a31d2311da4d55e21b978c1c52bab82ba97d51ee # v1.19.0
     with:
       output: image
-      push: ${{ inputs.publish == true || (github.event_name == 'push' && github.ref_name == 'main') || (github.event_name == 'schedule' && github.workflow == 'CI Docker') }}
+      push: ${{ inputs.publish }}
       context: .
       file: containers/${{ matrix.os }}/Dockerfile
       platforms: linux/arm64,linux/amd64

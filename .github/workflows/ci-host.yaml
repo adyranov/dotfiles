@@ -5,7 +5,7 @@ on:
     inputs:
       matrix:
         type: string
-        default: '["ubuntu-24.04","ubuntu-24.04-arm","macos-26","macos-26-intel"]'
+        default: '["ubuntu-26.04","ubuntu-26.04-arm","macos-26","macos-26-intel"]'
       mode:
         type: string
         default: full
@@ -14,7 +14,7 @@ on:
       matrix:
         description: JSON runner matrix
         required: true
-        default: '["ubuntu-24.04","ubuntu-24.04-arm","macos-26","macos-26-intel"]'
+        default: '["ubuntu-26.04","ubuntu-26.04-arm","macos-26","macos-26-intel"]'
         type: string
       mode:
         description: Host validation depth
@@ -34,7 +34,7 @@ jobs:
       contents: read
     strategy:
       matrix:
-        os: ${{ fromJSON(inputs.matrix || '["ubuntu-24.04","ubuntu-24.04-arm","macos-26","macos-26-intel"]') }}
+        os: ${{ fromJSON(inputs.matrix || '["ubuntu-26.04","ubuntu-26.04-arm","macos-26","macos-26-intel"]') }}
       fail-fast: false
     timeout-minutes: ${{ inputs.mode == 'full' && 60 || 20 }}
     steps:
@@ -68,6 +68,7 @@ jobs:
           restore-keys: host-helm-${{ inputs.mode }}-${{ runner.os }}-${{ runner.arch }}-
       - name: Smoke install and test
         if: inputs.mode == 'smoke'
+        shell: bash
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           HOMEBREW_NO_AUTO_UPDATE: 1
@@ -75,10 +76,14 @@ jobs:
           MISE_FETCH_REMOTE_VERSIONS_TIMEOUT: 60
           MISE_HTTP_TIMEOUT: 60
         run: |
-          TOOLCHAINS='' ./install.sh --data=false
-          zsh -lic 'mise trust && mise run test'
+          set -o pipefail
+          {
+            TOOLCHAINS='' ./install.sh --data=false
+            zsh -lic 'mise trust && mise run test'
+          } 2>&1 | tee "$RUNNER_TEMP/suite.log"
       - name: Full install and test
         if: inputs.mode == 'full'
+        shell: bash
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           HOMEBREW_NO_AUTO_UPDATE: 1
@@ -86,12 +91,15 @@ jobs:
           MISE_FETCH_REMOTE_VERSIONS_TIMEOUT: 60
           MISE_HTTP_TIMEOUT: 60
         run: |
-          # Install core packages only
-          TOOLCHAINS='' ./install.sh --data=false
-          zsh -lic 'mise trust && mise run test -- tests/config.bats'
-          # Re-apply with all toolchains enabled
-          ./install.sh
-          zsh -lic 'CHECK_DOTFILES_SUITE_TIMEOUT=240 mise run test'
+          set -o pipefail
+          {
+            # Install core packages only
+            TOOLCHAINS='' ./install.sh --data=false
+            zsh -lic 'mise trust && mise run test -- tests/config.bats'
+            # Re-apply with all toolchains enabled
+            ./install.sh
+            zsh -lic 'CHECK_DOTFILES_SUITE_TIMEOUT=420 mise run test'
+          } 2>&1 | tee "$RUNNER_TEMP/suite.log"
       - name: Save Homebrew Cache
         if: success() && github.event_name != 'pull_request' && runner.os == 'macOS' && steps.restore-homebrew.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -114,3 +122,9 @@ jobs:
         with:
           path: ~/.local/share/helm/plugins
           key: ${{ steps.restore-helm.outputs.cache-primary-key }}
+      - name: Annotate suite failures
+        if: failure()
+        shell: bash
+        run: |
+          [ -f "$RUNNER_TEMP/suite.log" ] || exit 0
+          sh .github/scripts/annotate-suite-failures.sh < "$RUNNER_TEMP/suite.log"

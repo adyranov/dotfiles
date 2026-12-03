@@ -241,7 +241,9 @@ load 'helper'
 
 @test "interactive bash loads shared setup cleanly with zero stderr" {
   local err_out
-  err_out="$(TERM=vt100 bash -ic true 2>&1 >/dev/null | grep -vE "^bash: (cannot set terminal process group|no job control in this shell)|^stty: 'standard input'" || true)"
+  # stty here is a third-party init reacting to a non-TTY stdin, not repo output;
+  # util-linux quotes the device name on some releases and not on others.
+  err_out="$(TERM=vt100 bash -ic true 2>&1 >/dev/null | grep -vE "^bash: (cannot set terminal process group|no job control in this shell)|^stty: '?standard input'?:" || true)"
   [ -z "$err_out" ] || fail "bash -ic true wrote to stderr: $err_out"
   bash -ic 'type cdi >/dev/null && alias ll >/dev/null'
   if [ "${BASH_VERSINFO[0]:-0}" -ge 4 ] && command -v atuin >/dev/null 2>&1; then
