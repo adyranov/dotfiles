@@ -4,12 +4,12 @@ Read this before editing anything under `home/`; AI paths also need [ai-stack.md
 
 | To change | Edit |
 | --- | --- |
-| A data domain (AI, brew, editors, repositories, supply chain) | flat TOML under `home/.chezmoidata/` — zero template directives; templates read `.ai.*`, `.brew.*`, `.editors.*`, `.repositories.*` |
+| A data domain (AI, brew, repositories, supply chain) | flat TOML under `home/.chezmoidata/` — zero template directives; templates read `.ai.*`, `.brew.*`, `.repositories.*` |
 | A toolchain's package set | `home/.chezmoidata/base/packages/<toolchain>.toml` |
 | One distro's system packages or Linux APT/DNF repos | `home/.chezmoidata/os/<distro>/packages.toml`, `home/.chezmoidata/repositories.toml` |
 | An external archive or repo (fonts, themes, AI, zsh plugins) | `home/.chezmoiexternals/<name>.toml.tmpl`; never a per-directory `.chezmoiexternal` |
 | Host detection, prompts, toolchain selection, or age config | `home/.chezmoi.yaml.tmpl` and `base/helpers/detect-host`; the user then re-runs `chezmoi init` |
-| A shared partial | `home/.chezmoitemplates/base/` (`packages/`, `ai/`, `editors/`, `github/`, `headers/`, `helpers/`) |
+| A shared partial | `home/.chezmoitemplates/base/` (`packages/`, `ai/`, `github/`, `headers/`, `helpers/`); the VS Code/Cursor settings JSON and extension list are plain files under `home/.chezmoitemplates/editors/` |
 | Distro-specific bootstrap, install, or Brewfile logic | `home/.chezmoitemplates/os/<distro>/` |
 | A zsh abbreviation | `home/private_dot_config/exact_zsh/private_abbreviations` — plain `key=value`, loaded by `exact_conf.d/60-abbr.zsh` |
 | A tmux setting | `home/private_dot_config/exact_tmux/tmux.conf` — one plain config, no plugin manager |

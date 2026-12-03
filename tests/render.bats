@@ -723,6 +723,45 @@ PY
   jq -e '."custom-oauth".type == "oauth" and (has("anthropic") | not) and .deepseek.key == "$DEEPSEEK_API_KEY"' "$out/pi-auth.json" >/dev/null
 }
 
+@test "editor settings merge from one managed JSON and the extensions script lists that same plain list" {
+  local src="$REPO_ROOT/home/private_dot_config/Code/User/modify_settings.json"
+  local out="$BATS_TEST_TMPDIR/editors"
+  mkdir -p "$out"
+
+  # Empty stdin (no settings.json yet) yields exactly the managed keys.
+  render_modify_with_stdin "$src" '' "$out/empty.json"
+  render_with_data "$REPO_ROOT/home/.chezmoitemplates/editors/settings.json" "$out/managed.json"
+  diff <(jq -S 'keys' "$out/managed.json") <(jq -S 'keys' "$out/empty.json") >/dev/null \
+    || fail "empty stdin did not yield exactly the managed keys"
+
+  # User keys survive; a stale managed value is replaced.
+  render_modify_with_stdin "$src" '{"my.userKey": 1, "editor.fontSize": 99}' "$out/merge.json"
+  jq -e '."my.userKey" == 1 and ."editor.fontSize" == 14' "$out/merge.json" >/dev/null \
+    || fail "user key lost or managed key not enforced"
+
+  # settings.json is JSONC, so comments and trailing commas must parse.
+  render_modify_with_stdin "$src" '{
+  // keep me
+  "my.userKey": 1, /* inline */
+}' "$out/jsonc.json"
+  jq -e '."my.userKey" == 1 and ."editor.tabSize" == 2' "$out/jsonc.json" >/dev/null \
+    || fail "JSONC stdin with comments did not parse"
+
+  # Truncated JSONC must fail loudly rather than silently resetting user settings.
+  run bash -c 'printf "%s" "{\"my.userKey\": 1" | chezmoi --source "$1" execute-template --with-stdin -f "$2"' _ "$REPO_ROOT" "$src"
+  [ "$status" -ne 0 ] || fail "malformed JSONC stdin was accepted silently"
+  [[ "$output" == *fromJsonc* ]] || fail "malformed JSONC stdin failed outside fromJsonc: $output"
+
+  # One plain list feeds the script: every id is installed for both binaries.
+  render_with_data "$REPO_ROOT/home/.chezmoiscripts/common/run_onchange_after_36_install-editor-extensions.sh.tmpl" "$out/extensions.sh"
+  local ext
+  while IFS= read -r ext; do
+    case "$ext" in '' | '#'*) continue ;; esac
+    [ "$(grep -cF "\"$ext\"" "$out/extensions.sh")" -eq 2 ] \
+      || fail "extensions script does not install $ext for both code and cursor"
+  done <"$REPO_ROOT/home/.chezmoitemplates/editors/extensions"
+}
+
 @test "render matrix archives all OS/arch/profile cells cleanly and lists their managed paths" {
   local cfg="$BATS_TEST_TMPDIR/fixture-chezmoi.yaml"
   cat >"$cfg" <<EOF

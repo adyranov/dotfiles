@@ -1,6 +1,11 @@
 {{- includeTemplate "base/headers/script" (dict "root" .) }}
-{{- $vscode := .editors.vscode -}}
-# extensions hash: {{ $vscode.extensions | toJson | sha256sum }}
+{{- $extensions := list -}}
+{{- range splitList "\n" (includeTemplate "editors/extensions" .) -}}
+{{-   if and (trim .) (not (hasPrefix "#" (trim .))) -}}
+{{-     $extensions = append $extensions (trim .) -}}
+{{-   end -}}
+{{- end -}}
+# extensions hash: {{ $extensions | toJson | sha256sum }}
 
 install_extensions() {
   local binary="$1"
@@ -19,17 +24,12 @@ install_extensions() {
   fi
 }
 
-{{ range $name, $variant := $vscode.variants -}}
+{{ range $name := list "code" "cursor" -}}
 if command -v {{ $name }} >/dev/null 2>&1; then
   echo "Installing extensions for {{ $name }}..."
   install_extensions "{{ $name }}" \
-{{- range $vscode.extensions.common }}
+{{- range $extensions }}
     "{{ . }}" \
-{{- end }}
-{{- with index $vscode.extensions $name }}
-{{- range . }}
-    "{{ . }}" \
-{{- end }}
 {{- end }}
     # end
 else
