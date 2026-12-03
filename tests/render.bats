@@ -802,7 +802,7 @@ PY
   local agent out
   for agent in claude pi; do
     out="$BATS_TEST_TMPDIR/intel-${agent}.json"
-    render_with_data "$REPO_ROOT/home/private_dot_config/nono/exact_profiles/${agent}.json.tmpl" "$out" '{"host":{"arch":"amd64","distro":{"family":"darwin","id":"darwin"},"profile":"personal"}}'
+    render_with_data "$REPO_ROOT/home/private_dot_config/nono/exact_profiles/${agent}.json.tmpl" "$out" '{"host":{"arch":"amd64","distro":{"family":"darwin","id":"darwin","layers":["darwin","macports"]},"profile":"personal"}}'
     jq -e --arg a "$agent" '
       .meta.name == $a
       and (.extends | index("nolabs-ai/" + $a) != null)
@@ -1071,7 +1071,7 @@ EOF
         override="$(jq -cn \
           --arg family "$family" --arg id "$id" --arg arch "$arch" \
           --arg htype "$htype" --arg prof "$prof" \
-          '{host:{arch:$arch,distro:{family:$family,id:$id},profile:$prof,type:$htype}}')"
+          '{host:{arch:$arch,distro:{family:$family,id:$id,layers:[$id]},profile:$prof,type:$htype}}')"
         if ! out="$(chezmoi --config "$cfg" --source "$REPO_ROOT" --override-data "$override" \
           archive --exclude=externals --output /dev/null 2>&1)"; then
           printf 'archive failed for %s/%s/%s/%s: %s\n' "$id" "$arch" "$htype" "$prof" "$out" >"$err_f"
@@ -1092,13 +1092,173 @@ EOF
 
   # WSL excludes docker-ce while standard Ubuntu keeps it
   local wsl_pkgs ubuntu_pkgs
-  wsl_pkgs="$(chezmoi --config "$cfg" --source "$REPO_ROOT" --override-data '{"host":{"arch":"amd64","distro":{"family":"linux","id":"ubuntu"},"type":"wsl"}}' \
+  wsl_pkgs="$(chezmoi --config "$cfg" --source "$REPO_ROOT" --override-data '{"host":{"arch":"amd64","distro":{"family":"linux","id":"ubuntu","layers":["ubuntu"]},"type":"wsl"}}' \
     execute-template <<<'{{ includeTemplate "base/packages/collect-packages" (dict "root" . "manager" "system" "format" "install") }}')"
-  ubuntu_pkgs="$(chezmoi --config "$cfg" --source "$REPO_ROOT" --override-data '{"host":{"arch":"amd64","distro":{"family":"linux","id":"ubuntu"},"type":"desktop"}}' \
+  ubuntu_pkgs="$(chezmoi --config "$cfg" --source "$REPO_ROOT" --override-data '{"host":{"arch":"amd64","distro":{"family":"linux","id":"ubuntu","layers":["ubuntu"]},"type":"desktop"}}' \
     execute-template <<<'{{ includeTemplate "base/packages/collect-packages" (dict "root" . "manager" "system" "format" "install") }}')"
   ! printf '%s' "$wsl_pkgs" | grep -qw 'docker-ce' || fail "WSL system packages unexpectedly include docker-ce: $wsl_pkgs"
   printf '%s' "$ubuntu_pkgs" | grep -qw 'docker-ce' || fail "Ubuntu desktop system packages missing docker-ce: $ubuntu_pkgs"
 
+}
+
+# write_fixture_config OUT ARCH LAYERS [FAMILY [ID]] — family and id default to darwin.
+write_fixture_config() {
+  local out="$1" arch="$2" layers="$3" family="${4:-darwin}" id="${5:-darwin}"
+  cat >"$out" <<EOF
+# Purpose-built render config: a fixture host, never the applied chezmoi.yaml.
+destDir: "$BATS_TEST_TMPDIR/home"
+sourceDir: "$REPO_ROOT/home"
+data:
+  brew:
+    path: "/nonexistent/brew"
+  gpg:
+    encrypt: ""
+    sign: ""
+  host:
+    arch: "$arch"
+    distro:
+      family: "$family"
+      id: "$id"
+      layers: [$layers]
+    home: "$BATS_TEST_TMPDIR/home"
+    source: "$REPO_ROOT/home"
+    type: "laptop"
+    profile: "personal"
+    interactive: true
+    restricted: false
+    corporate_ca: false
+    llm_model: ""
+  personal:
+    email: "fixture@example.com"
+    name: "Fixture Test"
+    username: "fixture"
+  secrets:
+    age: false
+  toolchains:
+    docker: true
+    extra: true
+EOF
+}
+
+@test "the macports layer installs the Intel CLI set as ports and keeps the casks" {
+  local intel arm brewfile intel_cfg arm_cfg
+  # Intel macOS registers with the macports distro: darwin scripts, darwin then
+  # macports package layers. Both hosts render from purpose-built fixture configs,
+  # so neither the applied chezmoi.yaml nor --override-data merge order can
+  # change the answer. The toolchains are stated for the same reason: ykman lives
+  # in `extra` and the docker CLI set lives in `docker`.
+  intel_cfg="$BATS_TEST_TMPDIR/intel-chezmoi.yaml"
+  arm_cfg="$BATS_TEST_TMPDIR/arm-chezmoi.yaml"
+  mkdir -p "$BATS_TEST_TMPDIR/home"
+  write_fixture_config "$intel_cfg" amd64 '"darwin", "macports"'
+  write_fixture_config "$arm_cfg" arm64 '"darwin"'
+
+  intel="$(chezmoi --config "$intel_cfg" --source "$REPO_ROOT" execute-template \
+    <<<'{{ includeTemplate "base/packages/walk" (dict "root" .) }}')"
+  printf '%s' "$intel" | jq -e '
+    ([.[] | select(.manager == "macports") | {(.id): .pkg.package}] | add) as $ports
+    | ($ports["gnupg"] == "gnupg2" and $ports["openssh-client"] == "openssh +fido2"
+      and $ports["pinentry-mac"] == "pinentry-mac" and $ports["ykman"] == "yubikey-manager")' >/dev/null \
+    || fail "the macports layer does not install the Intel CLI set from ports: $intel"
+
+  brewfile="$(chezmoi --config "$intel_cfg" --source "$REPO_ROOT" execute-template \
+    <<<'{{ includeTemplate "os/darwin/brewfile" . }}')"
+  printf '%s' "$brewfile" | grep -q '^cask "' || fail "the macports cell lost its casks: $brewfile"
+
+  arm="$(chezmoi --config "$arm_cfg" --source "$REPO_ROOT" execute-template \
+    <<<'{{ includeTemplate "base/packages/walk" (dict "root" .) }}')"
+  # Same toolchains as the Intel cell, so "no macports" is not vacuously true.
+  printf '%s' "$arm" | jq -e '
+    ([.[] | select(.manager == "macports")] | length == 0)
+    and ([.[] | select(.id == "ykman" and .manager == "brew")] | length == 1)' >/dev/null \
+    || fail "an arm64 macOS host installed macports packages: $arm"
+}
+
+@test "a later package layer replaces the fields and the whole selector it sets" {
+  local walk
+  walk="$(chezmoi --source "$REPO_ROOT" execute-template \
+    --override-data '{"host":{"arch":"amd64","profile":"personal","interactive":true,"distro":{"family":"darwin","id":"darwin","layers":["darwin","macports"]}},"toolchains":{"cloud":true}}' \
+    <<<'{{ includeTemplate "base/packages/walk" (dict "root" .) }}')"
+  # A field the macports layer sets wins over the darwin layer's formula name.
+  printf '%s' "$walk" | jq -e '.[] | select(.id == "gnupg") | .manager == "macports" and .pkg.package == "gnupg2"' >/dev/null \
+    || fail "the macports layer did not replace the darwin gnupg fields: $walk"
+  # azure-cli's base entry includes os = ["linux"]; the macports include replaces
+  # that selector outright, so the darwin cell selects it.
+  printf '%s' "$walk" | jq -e '.[] | select(.id == "azure-cli") | .manager == "macports"' >/dev/null \
+    || fail "the macports include did not replace the base selector: $walk"
+}
+
+@test "delta resolves to mise except on darwin Intel, which needs the macports layer" {
+  local intel_cfg arm_cfg intel_ports_cfg ubuntu_cfg walk
+  # delta publishes no darwin/amd64 asset. The darwin layer excludes Intel so an
+  # unregistered Intel host skips the tool instead of asking mise for a build that
+  # does not exist, and the macports layer re-enables it as the port.
+  intel_cfg="$BATS_TEST_TMPDIR/delta-intel-chezmoi.yaml"
+  arm_cfg="$BATS_TEST_TMPDIR/delta-arm-chezmoi.yaml"
+  intel_ports_cfg="$BATS_TEST_TMPDIR/delta-intel-macports-chezmoi.yaml"
+  ubuntu_cfg="$BATS_TEST_TMPDIR/delta-ubuntu-chezmoi.yaml"
+  mkdir -p "$BATS_TEST_TMPDIR/home"
+  write_fixture_config "$intel_cfg" amd64 '"darwin"'
+  write_fixture_config "$arm_cfg" arm64 '"darwin"'
+  write_fixture_config "$intel_ports_cfg" amd64 '"darwin", "macports"'
+  write_fixture_config "$ubuntu_cfg" amd64 '"ubuntu"' linux ubuntu
+
+  walk="$(chezmoi --config "$intel_cfg" --source "$REPO_ROOT" execute-template \
+    <<<'{{ includeTemplate "base/packages/walk" (dict "root" .) }}')"
+  printf '%s' "$walk" | jq -e 'map(select(.id == "git-delta")) | length == 0' >/dev/null \
+    || fail "an unregistered Intel macOS host still asks mise for delta: $walk"
+
+  walk="$(chezmoi --config "$arm_cfg" --source "$REPO_ROOT" execute-template \
+    <<<'{{ includeTemplate "base/packages/walk" (dict "root" .) }}')"
+  printf '%s' "$walk" | jq -e 'map(select(.id == "git-delta" and .manager == "mise")) | length == 1' >/dev/null \
+    || fail "an arm64 macOS host lost the mise delta: $walk"
+
+  walk="$(chezmoi --config "$intel_ports_cfg" --source "$REPO_ROOT" execute-template \
+    <<<'{{ includeTemplate "base/packages/walk" (dict "root" .) }}')"
+  printf '%s' "$walk" | jq -e 'map(select(.id == "git-delta" and .manager == "macports" and .pkg.package == "git-delta")) | length == 1' >/dev/null \
+    || fail "the Intel macports cell lost the git-delta port: $walk"
+
+  # The darwin gate must not leak: Linux keeps the base entry.
+  walk="$(chezmoi --config "$ubuntu_cfg" --source "$REPO_ROOT" execute-template \
+    <<<'{{ includeTemplate "base/packages/walk" (dict "root" .) }}')"
+  printf '%s' "$walk" | jq -e 'map(select(.id == "git-delta" and .manager == "mise")) | length == 1' >/dev/null \
+    || fail "a Linux host lost the mise delta: $walk"
+}
+
+@test "atuin keeps the mise tool off darwin Intel, which needs the macports layer" {
+  local intel_cfg arm_cfg intel_ports_cfg ubuntu_cfg walk
+  # The aqua registry has no darwin/amd64 atuin, so the darwin layer excludes
+  # Intel and the macports layer re-enables it as the port.
+  intel_cfg="$BATS_TEST_TMPDIR/atuin-intel-chezmoi.yaml"
+  arm_cfg="$BATS_TEST_TMPDIR/atuin-arm-chezmoi.yaml"
+  intel_ports_cfg="$BATS_TEST_TMPDIR/atuin-intel-macports-chezmoi.yaml"
+  ubuntu_cfg="$BATS_TEST_TMPDIR/atuin-ubuntu-chezmoi.yaml"
+  mkdir -p "$BATS_TEST_TMPDIR/home"
+  write_fixture_config "$intel_cfg" amd64 '"darwin"'
+  write_fixture_config "$arm_cfg" arm64 '"darwin"'
+  write_fixture_config "$intel_ports_cfg" amd64 '"darwin", "macports"'
+  write_fixture_config "$ubuntu_cfg" amd64 '"ubuntu"' linux ubuntu
+
+  walk="$(chezmoi --config "$intel_cfg" --source "$REPO_ROOT" execute-template \
+    <<<'{{ includeTemplate "base/packages/walk" (dict "root" .) }}')"
+  printf '%s' "$walk" | jq -e 'map(select(.id == "atuin")) | length == 0' >/dev/null \
+    || fail "an unregistered Intel macOS host still asks mise for atuin: $walk"
+
+  walk="$(chezmoi --config "$arm_cfg" --source "$REPO_ROOT" execute-template \
+    <<<'{{ includeTemplate "base/packages/walk" (dict "root" .) }}')"
+  printf '%s' "$walk" | jq -e 'map(select(.id == "atuin" and .manager == "mise")) | length == 1' >/dev/null \
+    || fail "an arm64 macOS host lost the mise atuin: $walk"
+
+  walk="$(chezmoi --config "$intel_ports_cfg" --source "$REPO_ROOT" execute-template \
+    <<<'{{ includeTemplate "base/packages/walk" (dict "root" .) }}')"
+  printf '%s' "$walk" | jq -e 'map(select(.id == "atuin" and .manager == "macports")) | length == 1' >/dev/null \
+    || fail "the Intel macports cell lost the atuin port: $walk"
+
+  # The darwin gate must not leak: Linux keeps the base entry.
+  walk="$(chezmoi --config "$ubuntu_cfg" --source "$REPO_ROOT" execute-template \
+    <<<'{{ includeTemplate "base/packages/walk" (dict "root" .) }}')"
+  printf '%s' "$walk" | jq -e 'map(select(.id == "atuin" and .manager == "mise")) | length == 1' >/dev/null \
+    || fail "a Linux host lost the mise atuin: $walk"
 }
 
 @test "Claude gopls-lsp plugin is gated on toolchains.golang in settings and manifest" {

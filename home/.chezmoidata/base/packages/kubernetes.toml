@@ -6,11 +6,9 @@ kubecolor = { description = "Colorize kubectl output", manager = "mise", url = "
 # kubectl plugins as mise github binaries: kubectl and the k9s plugin resolve
 # them as kubectl-<name> on PATH.
 # The get-all binary is ketall's `get-all-<arch>-<os>`; rename_exe installs it
-# as kubectl-get_all. ketall publishes no linux-arm64 asset, so the variant
-# disables the plugin on linux arm64 (every other supported host enables it).
-kubectl-get-all = { description = "Dump all kubectl resources (ketall)", manager = "mise", url = "https://github.com/corneliusweig/ketall", mise_options = { rename_exe = "kubectl-get_all" }, package = "github:corneliusweig/ketall", platforms = { linux-x64 = { asset_pattern = "get-all-amd64-linux.tar.gz" }, macos-arm64 = { asset_pattern = "get-all-arm64-darwin.tar.gz" }, macos-x64 = { asset_pattern = "get-all-amd64-darwin.tar.gz" } }, variants = [
-  { disabled = true, include = { arch = ["arm64"], os = ["linux"] } }
-], version = "kubectl get-all --help" }
+# as kubectl-get_all. ketall publishes no linux-arm64 asset, and an arch-only
+# exclusion cannot say "linux", so the darwin layer clears it.
+kubectl-get-all = { description = "Dump all kubectl resources (ketall)", exclude = { arch = ["arm64"] }, manager = "mise", mise_options = { rename_exe = "kubectl-get_all" }, package = "github:corneliusweig/ketall", platforms = { linux-x64 = { asset_pattern = "get-all-amd64-linux.tar.gz" }, macos-arm64 = { asset_pattern = "get-all-arm64-darwin.tar.gz" }, macos-x64 = { asset_pattern = "get-all-amd64-darwin.tar.gz" } }, url = "https://github.com/corneliusweig/ketall", version = "kubectl get-all --help" }
 # kubectl-neat uses Go's flag package: `--version` is an unknown flag (exit 1);
 # the version lives in the `version` subcommand.
 kubectl-neat = { description = "Clean kubectl manifest output", manager = "mise", url = "https://github.com/itaysk/kubectl-neat", package = "github:itaysk/kubectl-neat", version = "kubectl-neat version" }

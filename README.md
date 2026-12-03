@@ -194,7 +194,7 @@ Install Manager Legend:
 | [tmux](https://github.com/tmux/tmux) | Terminal multiplexer | `system` | ✅ | ✅ | ✅ | ✅ |
 | [topgrade](https://github.com/topgrade-rs/topgrade) | System-wide upgrader | `mise ✅` | ✅ | ✅ | ✅ | ✅ |
 | [vivid](https://github.com/sharkdp/vivid) | LS_COLORS theme generator | `mise ✅` (Arch: `pacman`) | ✅ | ✅ | ✅ | ✅ |
-| [worktrunk](https://worktrunk.dev) | Git worktree manager for agent -w lanes | `mise ✅` | ✅ | ✅ | ✅ | ✅ |
+| [worktrunk](https://worktrunk.dev) | Git worktree manager for humans and agents | `mise ✅` | ✅ | ✅ | ✅ | ✅ |
 | [xh](https://github.com/ducaale/xh) | Friendly HTTP client | `mise ✅` (Arch: `pacman`) | ✅ | ✅ | ✅ | ✅ |
 | [Yazi](https://github.com/sxyazi/yazi) | Terminal file manager | `mise ✅` (Arch: `pacman`) | ✅ | ✅ | ✅ | ✅ |
 | [zoxide](https://github.com/ajeetdsouza/zoxide) | Smarter cd command | `mise ✅` | ✅ | ✅ | ✅ | ✅ |

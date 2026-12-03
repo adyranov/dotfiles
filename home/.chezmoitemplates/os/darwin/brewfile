@@ -10,18 +10,6 @@
 {{- if $brewPkgs -}}
 {{-   $brews = concat (splitList " " $brewPkgs) $brews -}}
 {{- end -}}
-{{- $allowedIntel := list "mas" "adyranov/tap/llama-cpp" -}}
-{{- if eq .host.arch "amd64" -}}
-{{-   $offending := list -}}
-{{-   range $brewName := $brews -}}
-{{-     if not (has $brewName $allowedIntel) -}}
-{{-       $offending = append $offending $brewName -}}
-{{-     end -}}
-{{-   end -}}
-{{-   if $offending -}}
-{{-     fail (printf "Intel macOS cannot install Homebrew formulae: %s" (join " " $offending)) -}}
-{{-   end -}}
-{{- end -}}
 {{- $caskMap := dict -}}
 {{- range $caskLayer := list $darwinBrew $profileBrew -}}
 {{-   range $name, $entry := (index $caskLayer "casks" | default dict) -}}
@@ -29,13 +17,7 @@
 {{-     if hasKey $caskMap $name -}}
 {{-       range $k, $v := index $caskMap $name -}}{{- $_ := set $merged $k $v -}}{{- end -}}
 {{-     end -}}
-{{-     range $k, $v := $entry -}}
-{{-       if has $k (list "include" "exclude") -}}
-{{-         $_ := set $merged $k (includeTemplate "base/packages/merge-selector" (dict "current" (index $merged $k | default dict) "spec" $v) | mustFromJson) -}}
-{{-       else -}}
-{{-         $_ := set $merged $k $v -}}
-{{-       end -}}
-{{-     end -}}
+{{-     range $k, $v := $entry -}}{{- $_ := set $merged $k $v -}}{{- end -}}
 {{-     $_ := set $caskMap $name $merged -}}
 {{-   end -}}
 {{- end -}}

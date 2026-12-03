@@ -1,43 +1,42 @@
+# macOS installs through Homebrew, so every entry names its manager. A host
+# layered with `macports` takes the CLI tools it cannot get from Homebrew there.
+
 [packages.os.darwin.ai]
-llamacpp = { bin = "llama-server", manager = "brew", package = "adyranov/tap/llama-cpp" }
-omlx = { description = "Local Apple Silicon inference", name = "oMLX", url = "https://github.com/jundot/omlx", exclude = { arch = ["amd64"] }, manager = "system", package = "jundot/omlx/omlx" }
+# The b* build pin belongs to the mise github backend on Linux; macOS takes
+# whatever the tap publishes, and the tap has no versioned formula.
+llamacpp = { bin = "llama-server", manager = "brew", package = "adyranov/tap/llama-cpp", pin = "" }
+omlx = { description = "Local Apple Silicon inference", exclude = { arch = ["amd64"] }, manager = "brew", name = "oMLX", package = "jundot/omlx/omlx", url = "https://github.com/jundot/omlx" }
 
 [packages.os.darwin.cloud]
 aws = { exclude = { mode = ["headless"] } }
 
 [packages.os.darwin.core]
-age-plugin-yubikey = { description = "YubiKey plugin for age encryption", url = "https://github.com/str4d/age-plugin-yubikey", manager = "mise", package = "github:str4d/age-plugin-yubikey", variants = [
-  # Upstream's x86_64-darwin release asset bundles an arm64 binary (v0.5.1), so
-  # mise cannot serve Intel; MacPorts builds the port natively.
-  { include = { arch = ["amd64"] }, manager = "system", package = "age-plugin-yubikey" }
-] }
-coreutils = { version = "grealpath --version" }
-gnupg = { variants = [
-  { include = { arch = ["amd64"] }, package = "gnupg2" },
-  { include = { arch = ["arm64"] }, manager = "brew", package = "gnupg" }
-] }
-mas = { description = "Mac App Store CLI", name = "mas", url = "https://github.com/mas-cli/mas", manager = "brew", version = "mas version" }
-openssh-client = { variants = [
-  { include = { arch = ["amd64"] }, package = "openssh +fido2" },
-  { include = { arch = ["arm64"] }, manager = "brew", package = "openssh" }
-] }
-pinentry-mac = { description = "GnuPG passphrase prompt for macOS", url = "https://github.com/GPGTools/pinentry", variants = [
-  { include = { arch = ["amd64"] }, package = "pinentry-mac", test = "test -x /Applications/MacPorts/pinentry-mac.app/Contents/MacOS/pinentry-mac" },
-  { include = { arch = ["arm64"] }, manager = "brew", package = "pinentry-mac", test = "command -v pinentry-mac" }
-] }
+age-plugin-yubikey = { description = "YubiKey plugin for age encryption", exclude = { arch = ["amd64"] }, manager = "mise", package = "github:str4d/age-plugin-yubikey", url = "https://github.com/str4d/age-plugin-yubikey" }
+atuin = { exclude = { arch = ["amd64"] } }
+btop = { manager = "brew" }
+coreutils = { manager = "brew", version = "grealpath --version" }
+curl = { manager = "brew" }
+git = { manager = "brew" }
+git-delta = { exclude = { arch = ["amd64"] } }
+gnupg = { manager = "brew", package = "gnupg" }
+mas = { description = "Mac App Store CLI", manager = "brew", name = "mas", url = "https://github.com/mas-cli/mas", version = "mas version" }
+openssh-client = { manager = "brew", package = "openssh" }
+pinentry-mac = { description = "GnuPG passphrase prompt for macOS", manager = "brew", package = "pinentry-mac", test = "command -v pinentry-mac", url = "https://github.com/GPGTools/pinentry" }
+tmux = { manager = "brew" }
 
 [packages.os.darwin.docker]
 colima = { description = "Container runtime VM for macOS", name = "Colima", url = "https://github.com/abiosoft/colima", manager = "mise", package = "aqua:abiosoft/colima" }
-# MacPorts patches docker to find its plugins, so the -plugin port names are Intel-only;
-# ARM keeps the canonical ids and the inherited docker CLI version probes.
-docker-buildx = { variants = [{ include = { arch = ["amd64"] }, package = "docker-buildx-plugin" }] }
-docker-compose = { variants = [{ include = { arch = ["amd64"] }, package = "docker-compose-plugin" }] }
+docker = { manager = "brew" }
+docker-buildx = { manager = "brew" }
+docker-compose = { manager = "brew" }
 lima = { description = "Linux virtual machines", name = "Lima", url = "https://lima-vm.io", manager = "mise", package = "aqua:lima-vm/lima", bin = "limactl" }
 
 [packages.os.darwin.extra]
-opensc = { bin = "opensc-tool", description = "Smart card middleware", name = "OpenSC", url = "https://github.com/OpenSC/OpenSC" }
-pam-u2f = { bin = "pamu2fcfg", description = "U2F PAM module", url = "https://github.com/Yubico/pam-u2f" }
-ykman = { description = "YubiKey configuration tool", name = "YubiKey Manager", url = "https://github.com/Yubico/yubikey-manager", variants = [
-  { include = { arch = ["amd64"] }, package = "yubikey-manager" },
-  { include = { arch = ["arm64"] }, manager = "brew", package = "ykman" }
-] }
+opensc = { bin = "opensc-tool", description = "Smart card middleware", name = "OpenSC", url = "https://github.com/OpenSC/OpenSC", manager = "brew" }
+pam-u2f = { bin = "pamu2fcfg", description = "U2F PAM module", url = "https://github.com/Yubico/pam-u2f", manager = "brew" }
+qrencode = { manager = "brew" }
+ykman = { description = "YubiKey configuration tool", manager = "brew", name = "YubiKey Manager", package = "ykman", url = "https://github.com/Yubico/yubikey-manager" }
+
+[packages.os.darwin.kubernetes]
+# ketall ships a darwin arm64 asset, so the base arm64 exclusion does not apply.
+kubectl-get-all = { exclude = {} }

@@ -1,22 +1,24 @@
 [packages.os.archlinux.core]
+# These name the pacman package explicitly: the base entries carry mise-only
+# package forms that pacman must not receive.
 atuin = { manager = "system" }
 difftastic = { manager = "system" }
-doggo = { manager = "system" }
-dust = { manager = "system" }
+doggo = { manager = "system", package = "doggo" }
+dust = { manager = "system", package = "dust" }
 eza = { manager = "system" }
-glow = { manager = "system" }
+glow = { manager = "system", package = "glow" }
 hyperfine = { manager = "system" }
-jnv = { manager = "system" }
+jnv = { manager = "system", package = "jnv" }
 lazygit = { manager = "system" }
 mkcert = { manager = "system" }
 openssh-client = { package = "openssh" }
-ouch = { manager = "system" }
+ouch = { manager = "system", package = "ouch" }
 rage = { manager = "system", package = "rage-encryption" }
 sd = { manager = "system" }
 ttf-meslo-nerd = { description = "Monospaced Nerd Font for terminals and editors", name = "Meslo LG Nerd Font", url = "https://github.com/ryanoasis/nerd-fonts", exclude = { mode = ["headless"], type = ["ephemeral"] }, manager = "system" }
 vivid = { manager = "system" }
-xh = { manager = "system" }
-yazi = { manager = "system" }
+xh = { manager = "system", package = "xh" }
+yazi = { manager = "system", package = "yazi" }
 
 [packages.os.archlinux.kubernetes]
 oc = { exclude = { arch = ["arm64"] } }

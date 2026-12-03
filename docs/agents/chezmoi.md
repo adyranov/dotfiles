@@ -20,12 +20,12 @@ Read this before editing anything under `home/`; AI paths also need [ai-stack.md
 | Apply order or a one-shot install step | `home/.chezmoiscripts/{before,common,os/<distro>,toolchains}/` — the numeric prefix is the order |
 | Which paths apply on a host | `home/.chezmoiignore.tmpl` |
 | A target's name, mode, or rendering | source attributes on the file (`dot_`, `private_`, `exact_`, `executable_`, `modify_`, `symlink_`, `.tmpl`) |
-| A package's manager, pin, or variant | the package entry in `home/.chezmoidata/base/packages/*.toml` |
+| A package's manager, pin, or selector | the package entry in `home/.chezmoidata/base/packages/*.toml` |
 | The release cooldown | `home/.chezmoidata/supply-chain.toml`; one value feeds mise, npm, and pi |
 | A supported OS | `darwin`, `ubuntu`, `fedora`, `archlinux` — data under `home/.chezmoidata/os/` plus matching scripts and templates dirs |
 
-- Package catalogs stay layered (`base/packages/*.toml` plus `os/<distro>/packages.toml`) and are queried through `base/packages/walk` + `select`.
-- mise is the default manager for user-space CLIs; system managers cover bootstrap and OS-integrated packages, and a `variants` entry with a why-comment moves a host to `system` when the backend cannot build it.
+- Package catalogs merge in layers — `base/packages/*.toml`, then `os/<family>`, then each `host.distro.layers` entry, then a profile — through `base/packages/walk` + `select`; a later layer replaces only the fields it sets, and an `include`/`exclude` it sets replaces the earlier selector whole.
+- mise is the default manager for user-space CLIs; `manager` is emitted as declared (`brew`, `macports`, `system`, …), so a platform that cannot install through mise declares its own manager in the layer that owns it — Intel macOS takes those ports from `os/macports/packages.toml`.
 - Packages track upstream latest: `pin` is the rare exception, carries a why-comment, and is bumped with a probe pass in the user's terminal.
 - `chezmoi apply` converges config and installs missing packages; upgrades run separately via `mise run update` (`topgrade`, `mise upgrade`, `brew upgrade`, `nono pull`). Arch runs `pacman -Syu` during apply because it has no partial upgrades.
 - A host registers under the key `mise run host-id` prints — the first 16 hex characters of sha256 of `dotfiles-host:` plus the OS machine id. A registered host applies its entry with no prompts, takes identity and GPG ids from `[owner]`, and turns age on; every other host runs free float, which prompts (or reads `TOOLCHAINS`: unset means the defaults, empty means core only) and leaves age and GPG ids off.

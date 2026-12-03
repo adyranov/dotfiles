@@ -24,7 +24,7 @@
 {{-   range $p := concat (index $s $k | default list) (index $a $k | default list) -}}
 {{-     $paths = append $paths (ternary (printf "%s/%s" $home (trimPrefix "~/" $p)) $p (hasPrefix "~/" $p)) -}}
 {{-   end -}}
-{{-   if and (eq $k "read") (eq $root.host.distro.family "darwin") (eq $root.host.arch "amd64") -}}
+{{-   if and (eq $k "read") (eq $root.host.distro.family "darwin") (has "macports" (get $root.host.distro "layers" | default list)) -}}
 {{-     $paths = append $paths "/opt/local" -}}
 {{-   end -}}
 {{-   if $paths -}}{{- $_ := set $fs $k ($paths | uniq | sortAlpha) -}}{{- end -}}
