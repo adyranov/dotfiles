@@ -6,7 +6,8 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 readonly ROOT_DIR
 readonly START_MARKER="<!-- tools:start -->"
 readonly END_MARKER="<!-- tools:end -->"
-readonly TARGETS="darwin/darwin/arm64 darwin/darwin/amd64 linux/ubuntu/amd64 linux/ubuntu/arm64 linux/fedora/amd64 linux/fedora/arm64 linux/archlinux/amd64 linux/archlinux/arm64"
+# family/distro/arch/layers, where layers mirrors [distros.<name>] in hosts.toml.
+readonly TARGETS="darwin/darwin/arm64/darwin darwin/darwin/amd64/darwin,macports linux/ubuntu/amd64/ubuntu linux/ubuntu/arm64/ubuntu linux/fedora/amd64/fedora linux/fedora/arm64/fedora linux/archlinux/amd64/archlinux linux/archlinux/arm64/archlinux"
 # Every toolchain with a base package file, so new toolchains show up automatically.
 TOOLCHAINS="$(find "${ROOT_DIR}/home/.chezmoidata/base/packages" -name '*.toml' ! -name core.toml -exec basename {} .toml \; | sort | tr '\n' ' ')"
 readonly TOOLCHAINS
@@ -39,9 +40,9 @@ renderTemplate() {
 }
 
 walkTarget() {
-  local family="$1" id="$2" arch="$3" override
-  override="$(jq -cn --arg f "${family}" --arg i "${id}" --arg a "${arch}" \
-    '{host:{arch:$a,distro:{family:$f,id:$i}}}')"
+  local family="$1" id="$2" arch="$3" layers="$4" override
+  override="$(jq -cn --arg f "${family}" --arg i "${id}" --arg a "${arch}" --arg l "${layers}" \
+    '{host:{arch:$a,distro:{family:$f,id:$i,layers:($l|split(","))}}}')"
   renderTemplate "${override}" '{{ includeTemplate "base/packages/walk" (dict "root" .) }}' |
     jq -c --arg os "${id}" --arg arch "${arch}" '{os:$os, arch:$arch, list:.}'
 }
@@ -175,12 +176,12 @@ collectBrew() {
 
 renderBlock() {
   writeConfig "${TMP_DIR}/chezmoi.yaml"
-  local t family id arch personal cask_ids
+  local t family id arch layers personal cask_ids
   personal="$(brewfileFor personal)"
   cask_ids="$(caskLines <<<"${personal}" | jq -Rnc '[inputs]')"
   for t in ${TARGETS}; do
-    IFS=/ read -r family id arch <<<"${t}"
-    walkTarget "${family}" "${id}" "${arch}"
+    IFS=/ read -r family id arch layers <<<"${t}"
+    walkTarget "${family}" "${id}" "${arch}" "${layers}"
   done | jq -s --argjson cask_ids "${cask_ids}" "${JQ_TOOLS}" >"${TMP_DIR}/tools.json"
   collectBrew "${personal}" "$(jq -c 'map(.id)' "${TMP_DIR}/tools.json")" >"${TMP_DIR}/brew.json"
   jq '.casks' "${TMP_DIR}/brew.json" >"${TMP_DIR}/casks.json"

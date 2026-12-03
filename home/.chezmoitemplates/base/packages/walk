@@ -1,36 +1,22 @@
 {{- /* base/packages/walk — Layered, filtered package iterator.
 
   Walks every enabled toolchain (core + any flags in `.toolchains` that are
-  true), and per package id resolves one logical entry from the base →
-  os.<distro> → profile.<profile> layers. Within each layer the entry's
-  explicit fields are applied first, then each `variants` entry whose own
-  include/exclude predicate matches the host, in declaration order; a later
-  applicable field wins. Fields are applied by key presence, so an explicit
-  `false` is honored, and no layer input is mutated. A variant's
-  include/exclude act only as its match predicate and never modify the
-  entry-level selection. Entry include/exclude merge axis-wise across layers
-  (base/packages/merge-selector): axes from earlier layers persist, an
-  explicit empty axis list clears an inherited axis, and an explicit empty
-  selector map clears it.
+  true) and per package id merges one logical entry from the layers in order:
+  `packages.base`, `packages.os.<host.distro.family>`, `packages.os.<layer>`
+  for every entry of `host.distro.layers` not already applied, then
+  `packages.profile.<profile>`. Every layer is optional, and a later layer
+  replaces only the fields it sets: an absent key inherits, and an `include`
+  or `exclude` replaces the earlier selector wholesale.
 
-  After layering, the entry's selection (`base/packages/select`) and
-  `disabled` state are evaluated: `disabled = true` filters; a supplied
-  non-boolean `disabled` (including the old tag lists) fails the render.
-  Variants may flip `disabled` (e.g. a base-layer `disabled = true`
-  re-enabled by a matching variant) and set the effective `toolchain` tag.
-
-  Then the effective manager is resolved: scalar `manager` defaults to
-  "system"; on Darwin only, "system" resolves to "macports" on `amd64` and
-  "brew" otherwise. Unsupported scalar manager values fail the render. Each
-  field application (entry fields, then each variant) gets an increasing
-  origin number, unbounded per layer; a manager set by a later application
-  discards a package name inherited from an earlier one, while a name
-  supplied by the changing application (or a later one) wins over that
-  reset. The result is emitted as JSON so callers can `mustFromJson` it.
+  The merged entry's selection runs through `base/packages/select`, `manager`
+  is emitted exactly as declared (default "system") and must be supported, and
+  a `toolchain` field overrides the tag of the toolchain that carries the
+  entry. The result is emitted as JSON so callers can `mustFromJson` it,
+  sorted by toolchain then id.
 
   Output shape:
     [
-      { "id": "btop", "pkg": { ...resolved TOML fields... }, "manager": "system", "toolchain": "core" },
+      { "id": "btop", "pkg": { ...merged TOML fields... }, "manager": "system", "toolchain": "core" },
       ...
     ]
 
@@ -38,7 +24,7 @@
     root — template data root (required).
 */ -}}
 {{- $root := .root -}}
-{{- $distroId := $root.host.distro.id -}}
+{{- $distro := $root.host.distro -}}
 
 {{- $enabledToolchains := list "core" -}}
 {{- range $toolName, $enabled := $root.toolchains -}}
@@ -46,81 +32,36 @@
 {{- end -}}
 
 {{- $profileKey := "" -}}{{- if hasKey $root.host "profile" -}}{{- $profileKey = $root.host.profile -}}{{- end -}}
-{{- $basePackages := index $root.packages "base" | default dict -}}
-{{- $osPackages := index (index $root.packages "os" | default dict) $distroId | default dict -}}
-{{- $profilePackages := index (index $root.packages "profile" | default dict) $profileKey | default dict -}}
+{{- $osPackages := index $root.packages "os" | default dict -}}
+{{- $layerMaps := list (index $root.packages "base" | default dict) -}}
+{{- $applied := list -}}
+{{- range $name := concat (list $distro.family) (get $distro "layers" | default (list $distro.id)) -}}
+{{-   if not (has $name $applied) -}}
+{{-     $applied = append $applied $name -}}
+{{-     $layerMaps = append $layerMaps (index $osPackages $name | default dict) -}}
+{{-   end -}}
+{{- end -}}
+{{- $layerMaps = append $layerMaps (index (index $root.packages "profile" | default dict) $profileKey | default dict) -}}
 
 {{- $validManagers := list "system" "brew" "macports" "mise" "helm" "external" -}}
-{{- $selectorKeys := list "include" "exclude" -}}
 {{- $result := list -}}
 {{- range $toolName := $enabledToolchains -}}
-{{-   $baseLayer := index $basePackages $toolName | default dict -}}
-{{-   $osLayer := index $osPackages $toolName | default dict -}}
-{{-   $profileLayer := index $profilePackages $toolName | default dict -}}
-{{-   $ids := sortAlpha (uniq (concat (keys $baseLayer) (keys $osLayer) (keys $profileLayer))) -}}
-{{-   range $id := $ids -}}
+{{-   $toolLayers := list -}}
+{{-   range $layer := $layerMaps -}}
+{{-     $toolLayers = append $toolLayers (index $layer $toolName | default dict) -}}
+{{-   end -}}
+{{-   $ids := list -}}
+{{-   range $toolLayer := $toolLayers -}}{{- $ids = concat $ids (keys $toolLayer) -}}{{- end -}}
+{{-   range $id := sortAlpha (uniq $ids) -}}
 {{-     $eff := dict -}}
-{{-     $origin := 0 -}}
-{{-     $mgrOrigin := 0 -}}
-{{-     $pkgOrigin := 0 -}}
-{{-     $baseMgr := "system" -}}
-{{-     $baseMgrOrigin := 0 -}}
-{{-     range $layerIdx, $layerEntry := (list (index $baseLayer $id | default dict) (index $osLayer $id | default dict) (index $profileLayer $id | default dict)) -}}
-{{-       if not (kindIs "map" $layerEntry) -}}
+{{-     range $toolLayer := $toolLayers -}}
+{{-       $entry := index $toolLayer $id | default dict -}}
+{{-       if not (kindIs "map" $entry) -}}
 {{-         fail (printf "package %s: layer entry must be a table" $id) -}}
 {{-       end -}}
-{{-       $origin = add $origin 1 -}}
-{{-       range $key := sortAlpha (keys $layerEntry) -}}
-{{-         if eq $key "variants" -}}{{- continue -}}{{- end -}}
-{{-         $value := index $layerEntry $key -}}
-{{-         if has $key $selectorKeys -}}
-{{-           if not (kindIs "map" $value) -}}
-{{-             fail (printf "package %s: selector %s must be a table of axis = [values]" $id $key) -}}
-{{-           end -}}
-{{-           $_ := set $eff $key (includeTemplate "base/packages/merge-selector" (dict "current" (index $eff $key | default dict) "spec" $value) | mustFromJson) -}}
-{{-         else -}}
-{{-           $_ := set $eff $key $value -}}
-{{-         end -}}
+{{-       range $key := keys $entry -}}
+{{-         $_ := set $eff $key (index $entry $key) -}}
 {{-       end -}}
-{{-       if hasKey $layerEntry "manager" -}}{{- $mgrOrigin = $origin -}}{{- end -}}
-{{-       if hasKey $layerEntry "package" -}}{{- $pkgOrigin = $origin -}}{{- end -}}
-{{-       if hasKey $layerEntry "variants" -}}
-{{-         $variants := index $layerEntry "variants" -}}
-{{-         if not (kindIs "slice" $variants) -}}
-{{-           fail (printf "package %s: variants must be a list of variant tables" $id) -}}
-{{-         end -}}
-{{-         range $variantIdx, $variant := $variants -}}
-{{-           if not (kindIs "map" $variant) -}}
-{{-             fail (printf "package %s: variant %d must be a table" $id (add $variantIdx 1)) -}}
-{{-           end -}}
-{{-           $origin = add $origin 1 -}}
-{{-           $vArgs := dict "root" $root -}}
-{{-           if hasKey $variant "include" -}}{{- $_ := set $vArgs "include" (index $variant "include") -}}{{- end -}}
-{{-           if hasKey $variant "exclude" -}}{{- $_ := set $vArgs "exclude" (index $variant "exclude") -}}{{- end -}}
-{{-           $selected := includeTemplate "base/packages/select" $vArgs -}}
-{{-           if eq $selected "true" -}}
-{{-             range $key := sortAlpha (keys $variant) -}}
-{{-               if not (has $key $selectorKeys) -}}
-{{-                 $_ := set $eff $key (index $variant $key) -}}
-{{-               end -}}
-{{-             end -}}
-{{-             if hasKey $variant "manager" -}}{{- $mgrOrigin = $origin -}}{{- end -}}
-{{-             if hasKey $variant "package" -}}{{- $pkgOrigin = $origin -}}{{- end -}}
-{{-           end -}}
-{{-         end -}}
-{{-       end -}}
-{{-       if eq $layerIdx 0 -}}
-{{-         $baseMgr = index $eff "manager" | default "system" -}}
-{{-         $baseMgrOrigin = $mgrOrigin -}}
-{{-       end -}}
-{{-     end -}}
-
-{{-     if hasKey $eff "disabled" -}}
-{{-       $disabled := index $eff "disabled" -}}
-{{-       if not (kindIs "bool" $disabled) -}}
-{{-         fail (printf "package %s: disabled must be a boolean; use include/exclude selectors for conditional selection" $id) -}}
-{{-       end -}}
-{{-       if $disabled -}}{{- continue -}}{{- end -}}
 {{-     end -}}
 
 {{-     $selArgs := dict "root" $root -}}
@@ -128,28 +69,9 @@
 {{-     if hasKey $eff "exclude" -}}{{- $_ := set $selArgs "exclude" (index $eff "exclude") -}}{{- end -}}
 {{-     if ne (includeTemplate "base/packages/select" $selArgs) "true" -}}{{- continue -}}{{- end -}}
 
-{{-     $pkgOut := $eff -}}
-{{-     if and (hasKey $eff "package") (gt $mgrOrigin $baseMgrOrigin) (ne (printf "%s" (index $eff "manager" | default "system")) $baseMgr) (lt $pkgOrigin $mgrOrigin) -}}
-{{/*
-    Manager changed by a later layer: discard the inherited provider name so
-    consumers fall back to the id.
-*/ -}}
-{{-       $pkgOut = dict -}}
-{{-       range $key := keys $eff -}}
-{{-         if ne $key "package" -}}{{- $_ := set $pkgOut $key (index $eff $key) -}}{{- end -}}
-{{-       end -}}
-{{-     end -}}
-
 {{-     $manager := printf "%s" (index $eff "manager" | default "system") -}}
 {{-     if not (has $manager $validManagers) -}}
 {{-       fail (printf "package %s: unsupported manager %q (expected one of: system, brew, macports, mise, helm, external)" $id $manager) -}}
-{{-     end -}}
-{{-     if and (eq $root.host.distro.family "darwin") (eq $manager "system") -}}
-{{-       if eq $root.host.arch "amd64" -}}
-{{-         $manager = "macports" -}}
-{{-       else -}}
-{{-         $manager = "brew" -}}
-{{-       end -}}
 {{-     end -}}
 
 {{-     $toolchain := $toolName -}}
@@ -161,7 +83,7 @@
 {{-       $toolchain = $tcVal -}}
 {{-     end -}}
 
-{{-     $result = append $result (dict "id" $id "pkg" $pkgOut "toolchain" $toolchain "manager" $manager) -}}
+{{-     $result = append $result (dict "id" $id "pkg" $eff "toolchain" $toolchain "manager" $manager) -}}
 {{-   end -}}
 {{- end -}}
 {{- $result | toJson -}}

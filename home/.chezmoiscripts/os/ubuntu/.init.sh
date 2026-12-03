@@ -17,7 +17,7 @@ retry() {
 
 if ! command -v curl >/dev/null 2>&1 || ! command -v git >/dev/null 2>&1 || ! command -v gpg >/dev/null 2>&1 || ! command -v bash >/dev/null 2>&1 || ! command -v unzip >/dev/null 2>&1 || ! command -v zsh >/dev/null 2>&1; then
   echo "📦 Installing prerequisites (bash, curl, gnupg, git, unzip, zsh)..."
-  sudo apt-get update -qq
+  sudo apt-get update -qq -o Acquire::Languages=none
   retry sudo apt-get install -y -qq bash curl gnupg git unzip zsh
   echo "  ✅ Prerequisites installed."
 fi

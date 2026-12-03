@@ -1,7 +1,7 @@
-{{- $macportsEnabled := and (eq .host.distro.family "darwin") (eq .host.arch "amd64") -}}
+{{- $macportsEnabled := and (eq .host.distro.family "darwin") (has "macports" (get .host.distro "layers" | default list)) -}}
 {{- $macportsPath := "/opt/local" -}}
 # Post-init bootstrap (before-phase): ensures Homebrew shellenv and the
-# Intel-only MacPorts package manager before package installation.
+# MacPorts package manager the macports layer needs.
 # Upgrades are decoupled into `mise run update`.
 
 eval "$({{ .brew.path }} shellenv)"

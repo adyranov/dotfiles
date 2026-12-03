@@ -1,4 +1,4 @@
-{{- $macportsEnabled := and (eq .host.distro.family "darwin") (eq .host.arch "amd64") -}}
+{{- $macportsEnabled := and (eq .host.distro.family "darwin") (has "macports" (get .host.distro "layers" | default list)) -}}
 {{- $macportsPath := "/opt/local" -}}
 {{- if $macportsEnabled }}
 {{- $ports := includeTemplate "base/packages/collect-packages" (dict "root" . "manager" "macports" "format" "install") | trim -}}
@@ -8,7 +8,7 @@ echo "📦 Ensuring MacPorts packages…"
 export PATH="{{ $macportsPath }}/bin:{{ $macportsPath }}/sbin:${PATH}"
 if [ ! -x {{ $macportsPath }}/bin/port ]; then
   echo "❌ MacPorts is required for: {{ $ports }}" >&2
-  echo "   Install MacPorts on this Intel host before running the MacPorts install step." >&2
+  echo "   Install MacPorts on this host before running the MacPorts install step." >&2
   exit 1
 fi
 {{- if .host.restricted }}
@@ -26,7 +26,8 @@ if ! sudo {{ $macportsPath }}/bin/port -N install {{ $ports }}; then
   _ports_missing=""
   _active_ports="$(sudo {{ $macportsPath }}/bin/port -q echo active 2>/dev/null | awk '{print $1}')"
   for _port in {{ $ports }}; do
-    # "openssh +fido2" style entries: variants are not port names.
+    # "openssh +fido2" style entries: the +suffix selects a port option, not a
+    # second port name.
     case "${_port}" in +*) continue;; esac
     _port="${_port%%+*}"
     if ! printf '%s\n' "${_active_ports}" | grep -Fxq "${_port}"; then

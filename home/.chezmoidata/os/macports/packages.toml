@@ -1,0 +1,28 @@
+# Intel macOS: the MacPorts ports for the command-line tools Homebrew cannot
+# serve there. A host names this layer through [distros.macports] in hosts.toml,
+# and casks and formulae keep coming from the darwin layer.
+
+[packages.os.macports.core]
+age-plugin-yubikey = { exclude = {}, manager = "macports", package = "age-plugin-yubikey" }
+atuin = { exclude = {}, manager = "macports" }
+azure-cli = { include = { mode = ["interactive"], toolchains = ["cloud"] }, manager = "macports", toolchain = "cloud" }
+btop = { manager = "macports" }
+coreutils = { manager = "macports" }
+curl = { manager = "macports" }
+git = { manager = "macports" }
+git-delta = { exclude = {}, manager = "macports", package = "git-delta" }
+gnupg = { manager = "macports", package = "gnupg2" }
+openssh-client = { manager = "macports", package = "openssh +fido2" }
+pinentry-mac = { manager = "macports", package = "pinentry-mac", test = "test -x /Applications/MacPorts/pinentry-mac.app/Contents/MacOS/pinentry-mac" }
+tmux = { manager = "macports" }
+
+[packages.os.macports.docker]
+docker = { manager = "macports" }
+docker-buildx = { manager = "macports", package = "docker-buildx-plugin" }
+docker-compose = { manager = "macports", package = "docker-compose-plugin" }
+
+[packages.os.macports.extra]
+opensc = { manager = "macports" }
+pam-u2f = { manager = "macports" }
+qrencode = { manager = "macports" }
+ykman = { manager = "macports", package = "yubikey-manager" }

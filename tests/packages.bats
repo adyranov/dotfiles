@@ -62,31 +62,67 @@ TMPL
   [ -z "$offenders" ] || fail "packages failed install smoke:$offenders"
 }
 
+write_fixture_config() {
+  local out="$1" arch="$2" hosttype="$3" layers="$4"
+  cat >"$out" <<EOF
+# Purpose-built render config: a fixture host, never the applied chezmoi.yaml.
+destDir: "$BATS_TEST_TMPDIR/home"
+sourceDir: "$REPO_ROOT/home"
+data:
+  brew:
+    path: "/nonexistent/brew"
+  gpg:
+    encrypt: ""
+    sign: ""
+  host:
+    arch: "$arch"
+    distro:
+      family: "darwin"
+      id: "darwin"
+      layers: [$layers]
+    home: "$BATS_TEST_TMPDIR/home"
+    source: "$REPO_ROOT/home"
+    type: "$hosttype"
+    profile: "personal"
+    interactive: true
+    restricted: false
+    corporate_ca: false
+    llm_model: ""
+  personal:
+    email: "fixture@example.com"
+    name: "Fixture Test"
+    username: "fixture"
+  secrets:
+    age: false
+  toolchains:
+    cloud: true
+    docker: true
+    extra: true
+EOF
+}
+
 @test "darwin package routing separates Intel MacPorts from ARM Homebrew" {
-  local intel arm
+  local intel arm intel_cfg arm_cfg
   intel="$BATS_TEST_TMPDIR/intel.brew"
   arm="$BATS_TEST_TMPDIR/arm.brew"
+  intel_cfg="$BATS_TEST_TMPDIR/intel-chezmoi.yaml"
+  arm_cfg="$BATS_TEST_TMPDIR/arm-chezmoi.yaml"
+  mkdir -p "$BATS_TEST_TMPDIR/home"
 
-  chezmoi --source "$REPO_ROOT" execute-template \
-    --override-data '{"host":{"arch":"amd64","distro":{"family":"darwin","id":"darwin"},"interactive":true,"profile":"personal","restricted":false,"type":"desktop"},"toolchains":{"cloud":true}}' \
+  # Intel macOS registers with the macports distro: MacPorts is a layer on darwin.
+  write_fixture_config "$intel_cfg" amd64 desktop '"darwin", "macports"'
+  write_fixture_config "$arm_cfg" arm64 laptop '"darwin"'
+
+  chezmoi --config "$intel_cfg" --source "$REPO_ROOT" execute-template \
     -f "$REPO_ROOT/home/private_dot_config/exact_brew/Brewfile.tmpl" >"$intel"
   grep -Fq 'tap "adyranov/tap"' "$intel" || fail "Intel Brewfile missing adyranov/tap"
   ! grep -Fq 'cask "azure-cli"' "$intel" || fail "Intel Brewfile must not emit arm64-only azure-cli cask"
+  ! grep -Fq 'brew "gnupg"' "$intel" || fail "Intel Brewfile must not install the macports CLI set as formulae"
 
-  chezmoi --source "$REPO_ROOT" execute-template \
-    --override-data '{"host":{"arch":"arm64","distro":{"family":"darwin","id":"darwin"},"interactive":true,"profile":"personal","restricted":false,"type":"laptop"},"toolchains":{"cloud":true}}' \
+  chezmoi --config "$arm_cfg" --source "$REPO_ROOT" execute-template \
     -f "$REPO_ROOT/home/private_dot_config/exact_brew/Brewfile.tmpl" >"$arm"
   grep -Fq 'cask "azure-cli"' "$arm" || fail "ARM Brewfile missing azure-cli cask"
-}
-
-@test "Intel Brewfile rejects disallowed Homebrew formulae" {
-  run chezmoi --source "$REPO_ROOT" execute-template <<'TMPL'
-{{- $root := dict "host" (dict "distro" (dict "id" "darwin" "family" "darwin") "arch" "amd64" "interactive" true "restricted" false "type" "desktop" "profile" "personal") "toolchains" (dict) "packages" (dict "base" (dict "core" (dict "bad-formula" (dict "manager" "brew"))) "os" (dict) "profile" (dict)) "brew" (dict) -}}
-{{- includeTemplate "os/darwin/brewfile" $root -}}
-TMPL
-  [ "$status" -ne 0 ] || fail "expected Intel Brewfile to reject disallowed formula"
-  [[ "$output" == *"Intel macOS cannot install Homebrew formulae: bad-formula"* ]] \
-    || fail "unexpected Intel Brewfile failure output: $output"
+  grep -Fq 'brew "gnupg"' "$arm" || fail "ARM Brewfile missing the gnupg formula"
 }
 
 @test "package selector matches a distro layer as well as the script directory" {

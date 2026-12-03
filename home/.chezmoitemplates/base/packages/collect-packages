@@ -1,9 +1,8 @@
 {{- /* base/packages/collect-packages — Render packages for a single manager.
 
-  Walks layered packages via `base/packages/walk` (which resolves the effective
-  manager per host), normalizes field defaults (`package`, `bin`, `version`,
-  `test`), keeps only entries matching `manager`, and dispatches to a format
-  subtemplate.
+  Walks layered packages via `base/packages/walk` (which merges the layers per
+  host), normalizes field defaults (`package`, `bin`, `version`, `test`), keeps
+  only entries matching `manager`, and dispatches to a format subtemplate.
 
   Args (dict):
     root    — template data root (required)
@@ -22,10 +21,6 @@
 {{-   $pkgMgr := printf "%s" (index $entry "manager" | default "system") -}}
 {{-   if ne $pkgMgr $manager -}}{{- continue -}}{{- end -}}
 
-{{/*
-    The walker applied the manager-change name reset; an inherited provider
-    name is absent here and the id is used.
-*/ -}}
 {{-   $pkgName := printf "%s" (index $pkg "package" | default $id) -}}
 {{-   $pkgBin := printf "%s" (index $pkg "bin" | default $id) -}}
 
