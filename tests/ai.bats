@@ -111,7 +111,7 @@ bats_require_minimum_version 1.5.0
   '
   [ "$status" -eq 0 ] || fail "guard-core ReDoS timing guard failed: $output"
 
-  # DCG_BYPASS=1 in hook env cannot weaken dcg (U8/R11)
+  # DCG_BYPASS=1 in hook env cannot weaken dcg
   if command -v dcg >/dev/null 2>&1; then
     run bash -c 'printf %s "$1" | env DCG_BYPASS=1 node "$2"' _ '{"tool_name":"Bash","tool_input":{"command":"rm -rf ~"}}' "$hook"
     [ "$status" -eq 2 ] || fail "DCG_BYPASS=1 weakened guard (exit $status, want 2)"
@@ -1609,9 +1609,8 @@ EOF
   mkdir -p "$runtime_dir"
   status="$(XDG_RUNTIME_DIR="$runtime_dir" nono why --profile pi --path "$HOME/.config/pi/agent/presets.json" --op write --json 2>/dev/null | jq -r .status)"
   [ -n "$status" ] && [ "$status" != "null" ] || fail "nono why returned no status: cannot tell whether presets.json is protected"
-  # If this starts failing, protection became real: update docs/agents/ai-stack.md.
   [ "$status" = "allowed" ] \
-    || fail "pi can no longer write presets.json (nono says $status): config write protection is now enforced, update docs/agents/ai-stack.md"
+    || fail "pi can no longer write presets.json (nono says $status): config write protection is now enforced"
 }
 
 @test "stored data naming the removed harnesses renders a clean two-harness config" {

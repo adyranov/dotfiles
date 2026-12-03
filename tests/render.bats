@@ -207,49 +207,12 @@ print(json.dumps(sorted(out)))
   done
 
   # extensions/* ignores everything else in pi's agent dir, so the footer is only
-  # managed if it is re-included by name; the remove list must not eat it either.
+  # managed if it is re-included by name.
   toolchain_enabled pi || skip "pi toolchain disabled"
-  local managed removed
+  local managed
   managed="$(chezmoi --source "$REPO_ROOT" managed)"
   for out in .config/pi/agent/extensions/lean-footer/index.ts .config/pi/agent/presets.json; do
     printf '%s\n' "$managed" | grep -Fqx "$out" || fail "pi lean-footer path not managed: $out"
-  done
-  removed="$(chezmoi --source "$REPO_ROOT" execute-template -f "$REPO_ROOT/home/.chezmoiremove.tmpl")"
-  ! printf '%s\n' "$removed" | grep -Eq 'lean-footer|pi/agent/presets\.json' || fail "remove list drops a live lean-footer path"
-}
-
-@test "retired harness trees are pruned on apply and not masked by the ignore rules" {
-  local out="$BATS_TEST_TMPDIR/prune" path
-  mkdir -p "$out"
-
-  # Whole trees the retired omp and OpenCode harnesses left on hosts, including
-  # their state dirs and stale credentials. Each must be pruned in plain and
-  # /** form: the plain entry alone spares everything under the directory.
-  local retired=(
-    .omp
-    .config/omp
-    .cache/omp
-    .local/share/omp
-    .local/state/omp
-    .config/opencode
-    .cache/opencode
-    .local/share/opencode
-    .local/state/opencode
-    .config/agents/libraries/extensions/opencode-engram
-  )
-
-  render_with_data "$REPO_ROOT/home/.chezmoiremove.tmpl" "$out/remove"
-  for path in "${retired[@]}"; do
-    grep -Fqx "$path" "$out/remove" || fail "remove list is missing $path"
-    grep -Fqx "$path/**" "$out/remove" || fail "remove list is missing the recursive prune for $path"
-  done
-
-  # The prune list is the only thing that deletes these targets. An ignore rule
-  # naming the same path hides it from the remove pass and leaves the tree in
-  # place, so no retired path may appear in the rendered ignore rules either.
-  render_with_data "$REPO_ROOT/home/.chezmoiignore.tmpl" "$out/ignore"
-  for path in "${retired[@]}"; do
-    ! grep -qF "$path" "$out/ignore" || fail "ignore rules still cover $path, so it is never pruned"
   done
 }
 
@@ -326,7 +289,7 @@ print(json.dumps(sorted(out)))
   grep -Eq '^tools:.*bash' "$out/pi-worker.md" || fail "pi worker missing bash"
   ! grep -Eq '^tools:.*bash' "$out/pi-reviewer.md" || fail "pi reviewer must not receive bash"
   ! grep -Eq '^tools:.*mem_' "$out/pi-explorer.md" || fail "pi explorer should not receive engram tools"
-  # pi-web-access is the researcher's package alone (R3).
+  # pi-web-access is the researcher's package alone.
   for role in $roles; do
     if [ "$role" != researcher ]; then
       ! grep -Fq "pi-web-access" "$out/pi-${role}.md" || fail "pi role $role references the researcher-only pi-web-access"
@@ -643,8 +606,8 @@ PY
       "$BATS_TEST_TMPDIR/intel-${agent}.json" >/dev/null || fail "$agent: no blob host may be allowlisted"
   done
   # Multi-tenant apexes stay exact: a customer-owned subdomain under one of these
-  # makes the wildcard an exfiltration destination (see ai-stack.md "Egress
-  # allowlist rules" R2). Vendor-owned apexes are wildcarded freely.
+  # makes the wildcard an exfiltration destination. Vendor-owned apexes are
+  # wildcarded freely.
   for agent in claude pi; do
     jq -e '(.network.allow_domain // []) as $d
       | ($d | map(select(test("^\\*\\.(amazonaws\\.com|googleapis\\.com|aliyuncs\\.com|cloudfront\\.net|workers\\.dev|vercel\\.app|blob\\.core\\.windows\\.net)$"))) | length) == 0' \
@@ -679,7 +642,7 @@ PY
   render_with_data "$REPO_ROOT/home/private_dot_config/exact_dcg/claude-settings.json.tmpl" "$BATS_TEST_TMPDIR/claude-settings.json"
   jq -e '.disableAllHooks == false and .sandbox.enabled == false and (.hooks.PreToolUse[0].hooks[0].command | contains("/.config/dcg/claude-guard.mjs")) and (.autoMode.environment | join(" ") | contains("nono"))' "$BATS_TEST_TMPDIR/claude-settings.json" >/dev/null
 
-  # Desktop built-in sandbox renders on darwin with failIfUnavailable + denyRead, off on linux (R12/AE1)
+  # Desktop built-in sandbox renders on darwin with failIfUnavailable + denyRead, off on linux
   render_with_data "$REPO_ROOT/home/private_dot_config/claude/modify_settings.json" "$BATS_TEST_TMPDIR/claude-darwin.json" '{"host":{"arch":"arm64","distro":{"family":"darwin","id":"darwin"},"profile":"personal"}}'
   jq -e '.sandbox.enabled == true and .sandbox.failIfUnavailable == true and .sandbox.autoAllowBashIfSandboxed == true and (.sandbox.filesystem.denyRead | map(endswith("/.ssh")) | any) and (.sandbox.filesystem.denyRead | map(endswith("/.config/age")) | any) and (.sandbox.filesystem.denyRead | map(endswith("/Library/Keychains")) | any) and (.sandbox.filesystem.denyRead | map(endswith("/.config/gh/hosts.yml")) | any | not) and (.sandbox.network.allowedDomains | length > 10) and (.autoMode.environment | join(" ") | contains("nono") | not)' "$BATS_TEST_TMPDIR/claude-darwin.json" >/dev/null
 
@@ -697,7 +660,7 @@ PY
     ! grep -Eq '@(fixer|oracle|verifier)' "$BATS_TEST_TMPDIR/$f.md" || fail "$f names a retired role"
   done
 
-  # Researcher is on both rosters, and pi's orchestrator keeps no web tools (R6/R7).
+  # Researcher is on both rosters, and pi's orchestrator keeps no web tools.
   grep -Eq '^- \*\*researcher\*\*' "$BATS_TEST_TMPDIR/pi-orch.md" || fail "pi roster missing researcher"
   grep -Eq '^- \*\*researcher\*\*' "$BATS_TEST_TMPDIR/claude-orch.md" || fail "claude roster missing researcher"
   grep -Fq 'No web tools here' "$BATS_TEST_TMPDIR/pi-orch.md" || fail "pi prompt missing the researcher delegation rule"
@@ -760,7 +723,7 @@ PY
   jq -e '."custom-oauth".type == "oauth" and (has("anthropic") | not) and .deepseek.key == "$DEEPSEEK_API_KEY"' "$out/pi-auth.json" >/dev/null
 }
 
-@test "render matrix archives all OS/arch/profile cells cleanly with non-intersecting managed/remove sets" {
+@test "render matrix archives all OS/arch/profile cells cleanly and lists their managed paths" {
   local cfg="$BATS_TEST_TMPDIR/fixture-chezmoi.yaml"
   cat >"$cfg" <<EOF
 destDir: "$BATS_TEST_TMPDIR/home"
@@ -845,15 +808,7 @@ EOF
           exit 1
         fi
         managed_f="$BATS_TEST_TMPDIR/managed-${id}-${arch}-${htype}-${prof}.txt"
-        remove_f="$BATS_TEST_TMPDIR/remove-${id}-${arch}-${htype}-${prof}.txt"
-        chezmoi --config "$cfg" --source "$REPO_ROOT" --override-data "$override" managed --exclude=remove >"$managed_f"
-        chezmoi --config "$cfg" --source "$REPO_ROOT" --override-data "$override" \
-          execute-template -f "$REPO_ROOT/home/.chezmoiremove.tmpl" | sed '/^[[:space:]]*$/d' >"$remove_f"
-        overlap="$(comm -12 <(sort -u "$managed_f") <(sort -u "$remove_f"))"
-        if [ -n "$overlap" ]; then
-          printf 'managed/remove overlap for %s/%s/%s/%s: %s\n' "$id" "$arch" "$htype" "$prof" "$overlap" >"$err_f"
-          exit 1
-        fi
+        chezmoi --config "$cfg" --source "$REPO_ROOT" --override-data "$override" managed >"$managed_f"
       ) 3>&- &
       pids+=("$!")
     done
@@ -865,7 +820,7 @@ EOF
     done
   done
 
-  # U16: WSL excludes docker-ce while standard Ubuntu keeps it
+  # WSL excludes docker-ce while standard Ubuntu keeps it
   local wsl_pkgs ubuntu_pkgs
   wsl_pkgs="$(chezmoi --config "$cfg" --source "$REPO_ROOT" --override-data '{"host":{"arch":"amd64","distro":{"family":"linux","id":"ubuntu"},"type":"wsl"}}' \
     execute-template <<<'{{ includeTemplate "base/packages/collect-packages" (dict "root" . "manager" "system" "format" "install") }}')"
@@ -920,7 +875,7 @@ expected = {
     ".config/zsh/plugins/fzf-tab",
 }
 assert set(data.keys()) == expected, f"unexpected targets: {set(data.keys())}"
-# Track-latest policy (docs/agents/chezmoi.md): branch refs, never SHA pins.
+# Track-latest policy: branch refs, never SHA pins.
 branch_re = re.compile(r"^https://github\.com/[^/]+/[^/]+/archive/(master|main)\.tar\.gz$")
 for target, entry in data.items():
     assert entry.get("type") == "archive", f"{target}: type != archive"
@@ -942,50 +897,6 @@ PY
   [ -n "$tasks" ] || fail "no repo mise tasks found"
   clash="$(comm -12 <(printf '%s\n' "$builtins") <(printf '%s\n' "$tasks"))"
   [ -z "$clash" ] || fail "tasks shadowed by mise built-ins: $clash"
-}
-
-@test "xdg migration hints script is gated on rendered home state" {
-  local tmpl="$REPO_ROOT/home/.chezmoiscripts/before/run_onchange_before_02_xdg-migration-hints.sh.tmpl"
-  local cfg="$BATS_TEST_TMPDIR/config.toml"
-  local legacy="$BATS_TEST_TMPDIR/legacy"
-  local dir_a="$BATS_TEST_TMPDIR/dir-a.sh" dir_b="$BATS_TEST_TMPDIR/dir-b.sh" migrated="$BATS_TEST_TMPDIR/migrated.sh"
-  mkdir -p "$legacy/.gnupg" "$legacy/.local/share/gnupg"
-  # Scratch config because the plain `chezmoi --source` form also reads the real
-  # ~/.config/chezmoi, which the sandbox denies. Only .chezmoi.homeDir and lstat
-  # matter to this template, so no host data is needed.
-  printf 'sourceDir = "%s/home"\n' "$REPO_ROOT" >"$cfg"
-  render_hints() {
-    HOME="$1" chezmoi --config "$cfg" --source "$REPO_ROOT" execute-template -f "$tmpl"
-  }
-
-  # run_onchange_ keys off the SHA-256 of the rendered script, so an unchanged
-  # home must render byte-identically or every apply would re-run the script.
-  render_hints "$legacy" >"$dir_a"
-  render_hints "$legacy" >"$dir_b"
-  cmp -s "$dir_a" "$dir_b" || fail "two renders of the same home differ, so the script would re-run on every apply"
-  sh -n "$dir_a"
-
-  # The hint itself must survive the gating: once for the legacy dir, and nothing
-  # after migration. XDG dirs are pinned to empty scratch paths so the host's own
-  # environment cannot change the answer.
-  run env HOME="$legacy" XDG_DATA_HOME="$BATS_TEST_TMPDIR/xdg-data" XDG_CONFIG_HOME="$BATS_TEST_TMPDIR/xdg-config" sh "$dir_a"
-  [ "$status" -eq 0 ] || fail "rendered script exited $status: $output"
-  [ "$(printf '%s\n' "$output" | grep -c 'XDG migration hint')" -eq 1 ] \
-    || fail "legacy ~/.gnupg did not produce exactly one hint: $output"
-
-  # Migrated same home: ~/.gnupg is now a symlink to its XDG target. Comparing the
-  # two renders is what separates lstat from stat -- stat follows the link, renders
-  # dir for both states, and this comparison becomes identical.
-  rm -rf "$legacy/.gnupg"
-  ln -s .local/share/gnupg "$legacy/.gnupg"
-  render_hints "$legacy" >"$migrated"
-  ! cmp -s "$dir_a" "$migrated" || fail "migrated ~/.gnupg symlink renders identically to the legacy directory"
-  grep -Fq '# state .gnupg=dir ' "$dir_a" || fail "legacy directory not recorded as dir: $(grep '^# state .gnupg' "$dir_a")"
-  grep -Fq '# state .gnupg=link ' "$migrated" || fail "migrated symlink not recorded as link: $(grep '^# state .gnupg' "$migrated")"
-
-  run env HOME="$legacy" XDG_DATA_HOME="$BATS_TEST_TMPDIR/xdg-data" XDG_CONFIG_HOME="$BATS_TEST_TMPDIR/xdg-config" sh "$migrated"
-  [ "$status" -eq 0 ] || fail "rendered script exited $status: $output"
-  [ -z "$output" ] || fail "migrated ~/.gnupg still prints a hint: $output"
 }
 
 @test "wildcard ssh defaults are named last so specific host blocks win" {

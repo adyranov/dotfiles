@@ -5,7 +5,7 @@
 - **CRITICAL**: Update `README.md` only for user-facing behavior, setup, or documented command changes; keep it concise with clear overview and essential commands/paths, not internal details, tuning rationale, or exhaustive examples.
 - `AGENTS.md` is the only instruction file; do not add `CLAUDE.md`, `GEMINI.md`, or `.github/copilot-instructions.md` aliases. Harnesses read `AGENTS.md` natively (Claude Code >= 2.1.277, Copilot, Cursor, pi, Antigravity), and Copilot loads alias files alongside it, duplicating every instruction.
 - All paths here are relative to the repository root. Do NOT prefix commands with `cd` or directory changes.
-- See `ARCHITECTURE.md` for the repository directory map and apply pipeline.
+- See `README.md` > Repository Layout for the directory map. Scripts run in `.chezmoiscripts/before/` -> `common/` -> `os/<distro>/` -> `toolchains/`; the numeric prefix is the order.
 - Compound Engineering artifacts live under `.compound-engineering/artifacts/` (local, gitignored); consult `solutions/` there for past repo learnings before starting non-trivial work.
 
 ## Read before editing

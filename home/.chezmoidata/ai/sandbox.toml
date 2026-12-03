@@ -111,7 +111,7 @@ allow = [
   "~/.local/state/pi",
   "~/.pi-lens"
 ]
-# Config write-protection (R12/U5) is UNMET on both OSes, and no per-file entry
+# Config write-protection is UNMET on both OSes, and no per-file entry
 # here can change that: the pack grants $HOME/.pi read+write, nono follows it
 # through the ~/.pi -> .config/pi symlink, and grants are a union, so nothing
 # narrower under ~/.config/pi can take the write back. Checked without the
@@ -131,7 +131,7 @@ read = ["~/.config/agents", "~/.config/dcg", "~/.config/ponytail", "~/Library/Ap
 # non-empty allowlist turns on proxy filtering: unlisted hosts are refused.
 # Emptying this disables filtering entirely — nono allows all egress by default.
 #
-# WILDCARD RULE (see docs/agents/ai-stack.md "Egress allowlist rules"):
+# WILDCARD RULE:
 # `*.apex` is allowed only when the operator of `apex` controls every subdomain.
 # Vendor-owned apexes qualify (*.openai.com, *.jina.ai, *.crates.io).
 # Multi-tenant apexes never do (*.blob.core.windows.net, *.amazonaws.com,
