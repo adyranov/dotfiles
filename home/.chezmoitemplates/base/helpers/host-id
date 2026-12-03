@@ -1,0 +1,29 @@
+{{- /*
+  Usage:
+    {{- $key := includeTemplate "base/helpers/host-id" (dict "root" .) -}}
+
+  Emits the host key — the first 16 hex characters of sha256 of "dotfiles-host:"
+  plus the machine id — or nothing when no machine id is readable, which leaves
+  the host in free float.
+
+  The machine id is IOPlatformUUID on macOS and /etc/machine-id on Linux and in
+  WSL. A DOTFILES_MACHINE_ID variable that is set at all — even empty — replaces
+  the probe verbatim: it is the test and image seam, and an empty value means no
+  id, hence free float.
+
+  Inputs:
+    root  data root (required; supplies .chezmoi.os)
+    os    runtime.GOOS, defaults to root.chezmoi.os
+*/ -}}
+{{- $root := index . "root" -}}
+{{- $os := index . "os" | default $root.chezmoi.os -}}
+{{- $id := "" -}}
+{{- if output "sh" "-c" `printf %s "${DOTFILES_MACHINE_ID+x}"` -}}
+  {{- $id = env "DOTFILES_MACHINE_ID" -}}
+{{- else if eq $os "darwin" -}}
+  {{- $id = output "sh" "-c" `ioreg -rd1 -c IOPlatformExpertDevice 2>/dev/null | sed -n 's/.*"IOPlatformUUID" = "\(.*\)".*/\1/p' || true` -}}
+{{- else if stat "/etc/machine-id" -}}
+  {{- $id = output "cat" "/etc/machine-id" -}}
+{{- end -}}
+{{- $id = trim $id -}}
+{{- if $id -}}{{ substr 0 16 (sha256sum (printf "dotfiles-host:%s" $id)) }}{{- end -}}

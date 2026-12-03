@@ -6,7 +6,7 @@
   matches; exclusion wins. An absent axis or an explicitly empty axis list
   imposes no constraint.
 
-  Axes: profile, os (distro family), distro (distro id), arch, mode
+  Axes: profile, os (distro family), distro (the host's distro layers), arch, mode
   (interactive|headless from host.interactive), privilege (rootless when
   host.restricted, root otherwise — configured policies, not sudo capability),
   type (host.type), toolchains (any enabled toolchain flag; core is always
@@ -45,6 +45,9 @@
 {{- if $root.host.interactive -}}{{- $mode = "interactive" -}}{{- end -}}
 {{- $privilege := "root" -}}
 {{- if $root.host.restricted -}}{{- $privilege = "rootless" -}}{{- end -}}
+{{- /* A distro value matches the OS script directory or any layer stacked on it,
+      so an entry scoped to a layer such as macports selects. */ -}}
+{{- $distroLayers := get $root.host.distro "layers" | default (list $root.host.distro.id) -}}
 {{- $axisValues := dict
       "profile" (printf "%s" (index $root.host "profile" | default ""))
       "os" (printf "%s" $root.host.distro.family)
@@ -82,6 +85,8 @@
 {{-       end -}}
 {{-       if eq $axis "toolchains" -}}
 {{-         if has $value $enabledToolchains -}}{{- $matched = true -}}{{- end -}}
+{{-       else if and (eq $axis "distro") (has $value $distroLayers) -}}
+{{-         $matched = true -}}
 {{-       else if eq (index $axisValues $axis) $value -}}
 {{-         $matched = true -}}
 {{-       end -}}

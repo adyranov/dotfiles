@@ -88,3 +88,24 @@ TMPL
   [[ "$output" == *"Intel macOS cannot install Homebrew formulae: bad-formula"* ]] \
     || fail "unexpected Intel Brewfile failure output: $output"
 }
+
+@test "package selector matches a distro layer as well as the script directory" {
+  local tmpl want
+  # A distro entry may stack a layer on the OS script directory, so a selector
+  # scoped to either one has to match.
+  tmpl='{{- $root := dict "host" (dict "distro" (dict "id" "darwin" "family" "darwin" "layers" (list "darwin" "macports")) "arch" "amd64" "interactive" true "restricted" false "type" "desktop" "profile" "personal") "toolchains" (dict) -}}
+{{- includeTemplate "base/packages/select" (dict "root" $root "include" (dict "distro" (list "WANT"))) -}}'
+  for want in macports:true darwin:true fedora:false; do
+    run chezmoi --source "$REPO_ROOT" execute-template <<<"${tmpl/WANT/${want%%:*}}"
+    [ "$status" -eq 0 ] || fail "selector render failed for ${want%%:*}: $output"
+    [ "$output" = "${want##*:}" ] || fail "distro ${want%%:*} selected $output, want ${want##*:}"
+  done
+
+  # Host data rendered before layers existed carries only the id.
+  run chezmoi --source "$REPO_ROOT" execute-template <<'TMPL'
+{{- $root := dict "host" (dict "distro" (dict "id" "darwin" "family" "darwin") "arch" "amd64" "interactive" true "restricted" false "type" "desktop" "profile" "personal") "toolchains" (dict) -}}
+{{- includeTemplate "base/packages/select" (dict "root" $root "include" (dict "distro" (list "darwin"))) -}}
+TMPL
+  [ "$status" -eq 0 ] || fail "selector render failed without a layers key: $output"
+  [ "$output" = "true" ] || fail "a host data map without layers did not match its own id: $output"
+}

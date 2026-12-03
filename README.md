@@ -27,12 +27,12 @@ Prebuilt multi-arch images are published to GHCR and Docker Hub:
 
 ## Configuration & Toolchains
 
-`chezmoi init` auto-detects the host OS/arch/type (`laptop`/`desktop` on macOS; `wsl`, `ephemeral`, or the `hostnamectl` chassis such as `vm` or `server` on Linux) and prompts for profile (`personal` / `work`), identity, and optional toolchains:
+`chezmoi init` auto-detects the host OS, arch, and type: detection distinguishes containers (`ephemeral`) and WSL (`wsl`), and every other host is `desktop`. A machine registered in `home/.chezmoidata/hosts.toml` applies its entry with no prompts, and its entry may override the distro; every other machine runs free float and asks for profile (`personal` / `work`), name, email, and toolchains:
 
 | Toolchain | Scope |
 | --- | --- |
 | `ai` | Shared AI routing, skills, nono/DCG guardrails, local LLM tools, SkyPilot (Lambda, RunPod, Vast) |
-| `claude`, `pi` | Individual AI coding harnesses (nested under `ai`) |
+| `claude`, `pi` | Individual AI coding harnesses (either implies `ai`) |
 | `cloud`, `docker`, `iac`, `kubernetes` | Cloud CLIs, Docker/Colima, OpenTofu/Terragrunt/sops, kubectl/helm/k9s (macOS Colima runs built-in k3s with Traefik) |
 | `golang`, `java`, `node`, `python`, `rust` | Language runtimes and tooling via `mise` |
 | `extra` | Optional desktop/media/utility packages |
@@ -40,10 +40,10 @@ Prebuilt multi-arch images are published to GHCR and Docker Hub:
 Setup notes:
 
 - Requires chezmoi 2.73.0 or newer (`.chezmoiversion`).
-- Non-interactive runs enable all toolchains and agents. Control them with `WITH_<NAME>=1`, `WITHOUT_<NAME>=1`, or `WITHOUT_TOOLCHAINS=1` (for example `WITHOUT_RUST=1`).
+- Register a machine with `mise run host-id`: it prints the host key and a ready-to-paste `[hosts.<key>]` entry for `home/.chezmoidata/hosts.toml`. A registered host takes its identity and GPG ids from the `[owner]` table and turns age decryption on; every other host runs free float with age off and no GPG ids.
+- Without a terminal, free float reads one `TOOLCHAINS` variable: unset enables every toolchain, empty enables `core` only (what CI and the container images use), and a comma- or space-separated list enables exactly those.
 - Some toolchains pull in others: `kubernetes` enables `docker`, `ai` enables `node` and `python`, and any agent enables `ai`.
-- The "Restricted Environment" prompt marks hosts without sudo or installer access.
-- Intel macOS uses MacPorts; install it first on non-interactive or restricted hosts.
+- Intel macOS registers with `distro = "macports"`; install MacPorts first on non-interactive or restricted hosts.
 - An existing Colima VM must be recreated (`colima delete && colima start`) to pick up Colima template changes.
 
 Declarative data lives in flat TOML files under `home/.chezmoidata/`:
@@ -51,6 +51,7 @@ Declarative data lives in flat TOML files under `home/.chezmoidata/`:
 - `ai/models.toml` — providers, serving endpoints (`local`, `infer01`), and ordered `"provider/model:thinking"` presets
 - `ai/roles.toml` — shared orchestrator + worker roster (`explorer`, `researcher`, `worker`, `reviewer`)
 - `ai/mcp.toml`, `ai/libraries.toml`, `ai/sandbox.toml`, `ai/agents/*.toml` — MCP servers, skills, nono overlays, per-harness settings
+- `hosts.toml` — owner identity, per-distro script/layer mapping, and the registered hosts
 - `brew.toml`, `repositories.toml`, `base/packages/*.toml` — packages and Linux APT/DNF repos
 
 ## AI Coding Stack
