@@ -1,10 +1,5 @@
 {{- /* Pi orchestrator append prompt (cleared automatically for child agents by pi-subagents). */ -}}
-{{ includeTemplate "base/ai/roles/orchestrator" . | trim }}
-
-## Roster
-{{- range $role, $rd := .ai.roles }}{{- if ne $role "orchestrator" }}
-- **{{ $role }}** — {{ $rd.description }}
-{{- end }}{{- end }}
+{{ includeTemplate "ai/roles/orchestrator.md" . | trim }}
 
 ## Web and library sources
 

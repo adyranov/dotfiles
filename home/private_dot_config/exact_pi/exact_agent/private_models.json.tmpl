@@ -90,7 +90,7 @@
       ) -}}
 {{- end -}}
 
-{{- /* Disable native Anthropic lane in Pi (subscription Opus stays Claude-only; R21). */ -}}
+{{- /* A dead endpoint disables Pi's native Anthropic lane: the subscription is Claude-only. */ -}}
 {{- $_ := set $providers "anthropic" (dict "baseUrl" "http://127.0.0.1:1" "api" "anthropic-messages" "apiKey" "disabled" "models" list) -}}
 
 {{- dict "providers" $providers | toPrettyJson -}}

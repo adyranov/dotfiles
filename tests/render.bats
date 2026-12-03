@@ -255,15 +255,39 @@ PY
 import pathlib, sys, tomllib
 
 root = pathlib.Path(sys.argv[1]) / "home/.chezmoidata/ai"
+repo = pathlib.Path(sys.argv[1])
 models = tomllib.loads((root / "models.toml").read_text())["ai"]
 roles = tomllib.loads((root / "roles.toml").read_text())["ai"]
 mcp = tomllib.loads((root / "mcp.toml").read_text())["ai"]["mcp"]["servers"]
 libs = tomllib.loads((root / "libraries.toml").read_text())["ai"]["libraries"]["skills"]
 
 shared_skills = {s for lib in libs.values() for s in lib.get("include", [])}
-# A driver skill ends in a push and hands off to other skills; child tool_sets
-# deny delegation, so no non-orchestrator role can execute one.
+# A driver skill ends in a push and hands off to other skills; child roles keep no
+# delegation tool, so no non-orchestrator role can execute one.
 DRIVER_SKILLS = {"lfg"}
+DELEGATION = {"subagent", "Agent", "task"}
+# A role's tools are written literally in its own agent file, so that file is the
+# only place to read them from.
+ROLE_FILES = {
+    "claude": "home/private_dot_config/claude/exact_agents/{role}.md.tmpl",
+    "pi": "home/private_dot_config/exact_pi/exact_agent/exact_agents/{role}.md.tmpl",
+}
+
+
+def literal_tools(path):
+    """The tools: list an agent template writes literally in its frontmatter."""
+    entries, collecting = [], False
+    for line in path.read_text().split("---")[1].splitlines():
+        if line.startswith("tools:"):
+            collecting = True
+            entries += [t.strip() for t in line[len("tools:"):].split(",") if t.strip()]
+        elif collecting and line.startswith("  - "):
+            entries.append(line[4:].strip())
+        elif collecting:
+            collecting = False
+    return entries
+
+
 for role_name, rd in roles["roles"].items():
     for s in rd.get("skills", []):
         if s != "*" and s not in shared_skills:
@@ -273,12 +297,22 @@ for role_name, rd in roles["roles"].items():
     for m in rd.get("mcps", []):
         if m not in mcp:
             sys.exit(f"role {role_name} references unknown MCP {m}")
-    # Workers must never receive delegation tools
-    if role_name != "orchestrator":
-        for agent, tools in roles["tool_sets"][rd["tools"]].items():
-            for forbidden in ("subagent", "Agent", "task"):
-                if forbidden in tools:
-                    sys.exit(f"worker {role_name} tool_set grants {forbidden} on {agent}")
+    if "tools" in rd:
+        sys.exit(f"role {role_name} declares tools in data; the list is literal in the agent file")
+    # Every harness carries its own explicit list: an implicit set is what let a
+    # child inherit a tool its role never granted.
+    for harness, rel in ROLE_FILES.items():
+        tmpl = repo / rel.format(role=role_name)
+        if not tmpl.exists():
+            continue
+        tools = literal_tools(tmpl)
+        if not tools and role_name != "orchestrator":
+            sys.exit(f"role {role_name} writes no tools: in {rel.format(role=role_name)}")
+        if role_name != "orchestrator" and DELEGATION & set(tools):
+            sys.exit(f"role {role_name} grants delegation on {harness}: {sorted(DELEGATION & set(tools))}")
+    # Claude's model and effort are set here, not derived from a preset.
+    if not rd["claude"]["model"] or not rd["claude"]["effort"]:
+        sys.exit(f"role {role_name} has no claude model or effort")
 
 # A worker role without a key here renders no extensions at all, and nothing about
 # that failure is visible in the output, so a new role must fail this instead.
@@ -287,6 +321,7 @@ missing = sorted(set(roles["roles"]) - {"orchestrator"} - set(pi.get("role_exten
 if missing:
     sys.exit(f"roles with no role_extensions key: {', '.join(missing)}")
 
+roster = set(roles["roles"])
 for prof_name, prof in models["profiles"].items():
     valid = {f"{p}/{m}" for p, ms in prof.get("providers", {}).items() for m in ms}
     served = {}
@@ -294,21 +329,25 @@ for prof_name, prof in models["profiles"].items():
         for m in sp.get("models", []):
             valid.add(f"{sp_id}/{m['id']}")
             served[f"{sp_id}/{m['id']}"] = m
+    if prof.get("default_preset") not in prof.get("presets", {}):
+        sys.exit(f"{prof_name}.default_preset names no preset")
     for preset_name, preset in prof.get("presets", {}).items():
-        for tier_name, specs in preset.get("tiers", {}).items():
-            assert specs, f"{prof_name}.{preset_name}.{tier_name} is empty"
-            for spec in specs:
-                prov, rest = spec.split("/", 1)
-                mid = rest.rsplit(":", 1)[0] if ":" in rest else rest
-                ref = f"{prov}/{mid}"
-                if ref not in valid:
-                    sys.exit(f"{prof_name}.{preset_name}.{tier_name} references unlisted model {ref}")
-                # A served model's efforts are the only thinking levels its chat
-                # template takes; infer01's qwen template has no off level at all.
-                efforts = served.get(ref, {}).get("efforts")
-                thinking = rest.rsplit(":", 1)[1] if ":" in rest else "off"
-                if efforts and thinking not in efforts:
-                    sys.exit(f"{ref} tier {tier_name} asks thinking={thinking}, model takes {efforts}")
+        routes = {r: spec for r, spec in preset.items() if isinstance(spec, str)}
+        # A pi-only preset still lists the orchestrator route, because /preset
+        # switches the main session onto the preset it names.
+        if set(routes) != roster:
+            sys.exit(f"{prof_name}.{preset_name} covers {sorted(routes)}, roster is {sorted(roster)}")
+        for role_name, spec in routes.items():
+            prov, rest = spec.split("/", 1)
+            mid, _, thinking = rest.rpartition(":")
+            ref = f"{prov}/{mid}"
+            if ref not in valid:
+                sys.exit(f"{prof_name}.{preset_name}.{role_name} references unlisted model {ref}")
+            # A served model's efforts are the only thinking levels its chat
+            # template takes; infer01's qwen template has no off level at all.
+            efforts = served.get(ref, {}).get("efforts")
+            if efforts and thinking not in efforts:
+                sys.exit(f"{ref} on {role_name} asks thinking={thinking}, model takes {efforts}")
 PY
 }
 
@@ -316,75 +355,26 @@ PY
   local prof out
   for prof in personal work; do
     local data="{\"host\":{\"profile\":\"$prof\"}}"
-    # Compaction is derived from each declared serving model: reserve = 2 x
-    # max_output, keepRecent from the model's own preference. Expected here from
-    # the same source, per profile, so a model change moves both sides at once.
-    local want_compaction
-    want_compaction="$(python3 -c '
-import json, sys, tomllib
-serving = tomllib.load(open(sys.argv[1], "rb"))["ai"]["profiles"][sys.argv[2]].get("serving", {})
-out = {}
-for sid, sp in serving.items():
-    for m in sp.get("models") or []:
-        key = sid + "/" + m["id"]
-        out[key] = {
-            "reserveTokens": 2 * int(m.get("max_output") or 8192),
-            "keepRecentTokens": int(m.get("compaction_keep_recent") or 20000),
-        }
-print(json.dumps({"modelOverrides": out}))
-' "$REPO_ROOT/home/.chezmoidata/ai/models.toml" "$prof")"
     out="$BATS_TEST_TMPDIR/$prof"
     mkdir -p "$out"
 
+    # The managed pi settings are literal JSON per profile and the modify script
+    # merges them verbatim, so an apply with nothing to merge yields exactly them.
+    render_with_data "$REPO_ROOT/home/.chezmoitemplates/ai/pi/settings.$prof.json" "$out/pi-managed.json" "$data"
     render_with_data "$REPO_ROOT/home/private_dot_config/exact_pi/exact_agent/modify_settings.json" "$out/pi.json" "$data"
+    diff <(jq -S 'keys' "$out/pi-managed.json") <(jq -S 'keys' "$out/pi.json") >/dev/null \
+      || fail "$prof pi render does not carry exactly the managed keys"
     jq -e '.defaultModel and .subagents.disableBuiltins == true and (.enabledModels | map(startswith("anthropic/")) | any | not)' "$out/pi.json" >/dev/null
-    # Package roster derives from the data: entries scoped by `profiles` drop out.
-    # Compared as a full list, derived here, so no roster is duplicated in a test.
-    local want_pkg_srcs
-    want_pkg_srcs="$(python3 -c '
-import json, sys, tomllib
-pkgs = tomllib.load(open(sys.argv[1], "rb"))["ai"]["agents"]["pi"]["packages"]
-prof = sys.argv[2]
-out = []
-for p in pkgs:
-    if isinstance(p, dict):
-        if p.get("profiles") and prof not in p["profiles"]:
-            continue
-        name = p["name"]
-    else:
-        name = p
-    out.append(name if ":" in name else f"npm:{name}")
-print(json.dumps(sorted(out)))
-' "$REPO_ROOT/home/.chezmoidata/ai/agents/pi.toml" "$prof")"
-    jq -e '[.packages[] | select(type == "object") | has("profiles")] | any | not' "$out/pi.json" >/dev/null \
-      || fail "$prof pi packages leaked the profiles scoping key"
-
-    # Lean core: manager-mode main session, five main-session packages, role-only
-    # entries that load no extension there. Warming is off only when every
-    # default-preset tier is self-hosted (personal/qwen; work/copilot is remote).
-    # The four display knobs are quiet-by-default, so notices only carry
-    # reasoningDrops where cost notices are emitted at all.
-    local want_warming=off want_notices=null
-    if [ "$prof" = work ]; then
-      want_warming=streaming
-      want_notices='{"cacheMisses":true,"compactionCosts":true,"reasoningDrops":true}'
-    fi
-    jq -e --arg warm "$want_warming" --argjson notices "$want_notices" --argjson compaction "$want_compaction" --argjson pkgSrcs "$want_pkg_srcs" '
+    # Lean core: manager-mode main session, role-only packages that load no
+    # extension there, and pi's own defaults spelled out instead of inherited.
+    jq -e '
       .defaultTools == ["read","grep","find","ls","bash","codemode","tool_search"]
       and .extensions == ["-builtin:llama.cpp"]
       and .defaultProjectTrust == "never"
-      and .cacheWarming == $warm
-      and .notices == $notices
       and .hideThinkingBlock == true
       and .fullscreenExitOutput == "resume-hint"
       and .branchSummary == {"skipPrompt": true}
-      and .compaction == $compaction
       and .retry.provider.maxRetries == 3
-      and ([.packages[] | if type == "string" then . else .source end] | sort) == $pkgSrcs
-      and ([.packages[] | select(type == "object") | .source] | length) >= 3
-      # Object packages come in two kinds: role-only entries carry extensions = []
-      # so they load nothing in the main session, and profiles-scoped entries carry
-      # no extensions key at all. Both must be in the main session.
       and ([.packages[] | select(type == "object") | (.extensions // [])] | all(. == []))
     ' "$out/pi.json" >/dev/null || fail "pi lean-core invariants failed on $prof"
 
@@ -424,7 +414,7 @@ print(json.dumps(sorted(out)))
     data="{\"host\":{\"profile\":\"$prof\"}}"
     out="$BATS_TEST_TMPDIR/presets-$prof.json"
     render_with_data "$REPO_ROOT/home/private_dot_config/exact_pi/exact_agent/presets.json.tmpl" "$out" "$data"
-    # The footer reads this file for the active-preset match and for the route it
+    # The lean-preset extension reads this file for /preset and for the route it
     # stamps on subagent launches, so every role needs a pi-provider route.
     jq -e --argjson roles "$roles" '
       (length > 0)
@@ -437,13 +427,17 @@ print(json.dumps(sorted(out)))
     [ "$want" = "$have" ] || fail "$prof presets.json entries [$have] (want [$want])"
   done
 
-  # extensions/* ignores everything else in pi's agent dir, so the footer is only
+  # extensions/* ignores everything else in pi's agent dir, so an extension is only
   # managed if it is re-included by name.
   toolchain_enabled pi || skip "pi toolchain disabled"
   local managed
   managed="$(chezmoi --source "$REPO_ROOT" managed)"
-  for out in .config/pi/agent/extensions/lean-footer/index.ts .config/pi/agent/presets.json; do
-    printf '%s\n' "$managed" | grep -Fqx "$out" || fail "pi lean-footer path not managed: $out"
+  for out in \
+    .config/pi/agent/extensions/lean-footer/index.ts \
+    .config/pi/agent/extensions/lean-preset/index.ts \
+    .config/pi/agent/extensions/lean-usage/index.ts \
+    .config/pi/agent/presets.json; do
+    printf '%s\n' "$managed" | grep -Fqx "$out" || fail "pi files are not managed: $out"
   done
 }
 
@@ -474,15 +468,16 @@ print(json.dumps(sorted(out)))
   done
 }
 
-@test "every worker role in roles.toml renders cleanly for pi and claude" {
+@test "every role renders frontmatter over one shared body for pi and claude" {
   local role out="$BATS_TEST_TMPDIR/roles"
   mkdir -p "$out"
   # The roster is whatever the shared data says, never a list repeated here.
   local roles
   roles="$(python3 -c 'import sys,tomllib; print(" ".join(sorted(r for r in tomllib.load(open(sys.argv[1],"rb"))["ai"]["roles"] if r != "orchestrator")))' "$REPO_ROOT/home/.chezmoidata/ai/roles.toml")"
+  [ -n "$roles" ] || fail "roles.toml declares no subagent roles"
   for role in $roles; do
     render_with_data "$REPO_ROOT/home/private_dot_config/exact_pi/exact_agent/exact_agents/${role}.md.tmpl" "$out/pi-${role}.md"
-    grep -Fq "name: $role" "$out/pi-${role}.md"
+    grep -Fq "name: $role" "$out/pi-${role}.md" || fail "pi role $role has no name"
     grep -Fq "subagentOnlyExtensions:" "$out/pi-${role}.md" && grep -Fq "/.config/dcg/pi-guard.ts" "$out/pi-${role}.md" || fail "pi role $role missing subagentOnlyExtensions pi-guard.ts"
 
     # Each role carries its own explicit extension entry files: an explicit list
@@ -500,8 +495,33 @@ print(json.dumps(sorted(out)))
     [ "$exts" = "$want_exts" ] || fail "pi role $role extensions: [$exts] (want [$want_exts])"
 
     render_with_data "$REPO_ROOT/home/private_dot_config/claude/exact_agents/${role}.md.tmpl" "$out/claude-${role}.md" '{"host":{"profile":"personal"}}'
-    grep -Fq "name: $role" "$out/claude-${role}.md"
+    grep -Fq "name: $role" "$out/claude-${role}.md" || fail "claude role $role has no name"
+    # Claude's model and effort are the ones roles.toml sets, not a preset's.
+    local want_model want_effort
+    want_model="$(python3 -c 'import sys,tomllib; print(tomllib.load(open(sys.argv[1],"rb"))["ai"]["roles"][sys.argv[2]]["claude"]["model"])' "$REPO_ROOT/home/.chezmoidata/ai/roles.toml" "$role")"
+    want_effort="$(python3 -c 'import sys,tomllib; print(tomllib.load(open(sys.argv[1],"rb"))["ai"]["roles"][sys.argv[2]]["claude"]["effort"])' "$REPO_ROOT/home/.chezmoidata/ai/roles.toml" "$role")"
+    grep -Fqx "model: $want_model" "$out/claude-${role}.md" || fail "claude role $role model is not $want_model"
+    grep -Fqx "effort: $want_effort" "$out/claude-${role}.md" || fail "claude role $role effort is not $want_effort"
+    # A literal YAML list, not a comma string: one tool per line under the key.
+    grep -A1 -Fx "tools:" "$out/claude-${role}.md" | grep -Eq '^  - [A-Za-z]' \
+      || fail "claude role $role does not render tools: as a YAML list"
   done
+
+  # One include of the shared body and no second template: that is the whole point
+  # of the role refactor, so it is asserted on the sources rather than inferred.
+  local f includes role_file
+  for f in "$REPO_ROOT"/home/private_dot_config/exact_pi/exact_agent/exact_agents/*.md.tmpl \
+    "$REPO_ROOT"/home/private_dot_config/claude/exact_agents/*.md.tmpl; do
+    includes="$(grep -c 'includeTemplate "ai/roles/' "$f" || true)"
+    [ "$includes" -eq 1 ] || fail "$(basename "$f") has $includes role-body includes, want exactly 1"
+    ! grep -q 'includeTemplate "base/ai' "$f" || fail "$(basename "$f") still includes a base/ai renderer"
+  done
+  # The roster lives in the shared body, so pi's append prompt names every role.
+  render_with_data "$REPO_ROOT/home/private_dot_config/exact_pi/exact_agent/APPEND_SYSTEM.md.tmpl" "$out/pi-orch.md"
+  for role in $roles; do
+    grep -Fq "**$role**" "$out/pi-orch.md" || fail "shared orchestrator roster does not name $role"
+  done
+
   grep -Fq "mcp__codegraph__*" "$out/claude-explorer.md" || fail "claude explorer missing mcp__codegraph__* tool"
   grep -Fq "mcp__engram__mem_search" "$out/claude-reviewer.md" || fail "claude reviewer missing mcp__engram__mem_search"
   ! grep -Fq "mcp__plugin_engram" "$out/claude-reviewer.md" || fail "claude reviewer still uses plugin engram prefix"
@@ -511,12 +531,12 @@ print(json.dumps(sorted(out)))
   ! grep -Eq 'web_search|web_fetch|fetch_content' "$out/pi-explorer.md" || fail "pi explorer has web tools"
   grep -Fq "mem_search" "$out/pi-reviewer.md" || fail "pi reviewer missing engram mem_search tool"
   # The reviewer judges, it does not execute: read-only tool set, memory still granted
-  # memory reads through roles.toml mcps.
+  # through roles.toml tools.
   ! grep -Eq '^tools:.*(, bash|bash,)' "$out/pi-reviewer.md" || fail "pi reviewer must not receive bash"
-  ! grep -Eq '^tools:.*(Edit|Write)' "$out/claude-reviewer.md" || fail "claude reviewer must not receive edit tools"
+  ! grep -Eq '^  - (Edit|Write)$' "$out/claude-reviewer.md" || fail "claude reviewer must not receive edit tools"
   grep -Eq '^tools:.*mem_search' "$out/pi-worker.md" || fail "pi worker missing engram mem_search tool"
   # Verification is a gate, not a role: the orchestrator runs the project's
-  # commands (bash in `manage`), and no spawnable role owns a shell it does not use.
+  # commands, and no spawnable role owns a shell it does not use.
   grep -Eq '^tools:.*bash' "$out/pi-worker.md" || fail "pi worker missing bash"
   ! grep -Eq '^tools:.*bash' "$out/pi-reviewer.md" || fail "pi reviewer must not receive bash"
   ! grep -Eq '^tools:.*mem_' "$out/pi-explorer.md" || fail "pi explorer should not receive engram tools"
@@ -526,25 +546,18 @@ print(json.dumps(sorted(out)))
       ! grep -Fq "pi-web-access" "$out/pi-${role}.md" || fail "pi role $role references the researcher-only pi-web-access"
     fi
   done
-  # The default preset must route the worker, and the expectation is derived from
-  # the same data: a preset rename or a tier change moves both sides at once.
-  local def_preset def_provider
-  def_preset="$(python3 -c 'import sys,tomllib; print(tomllib.load(open(sys.argv[1],"rb"))["ai"]["profiles"]["personal"]["default_preset"])' "$REPO_ROOT/home/.chezmoidata/ai/models.toml")"
-  def_provider="$(python3 -c 'import sys,tomllib; d=tomllib.load(open(sys.argv[1],"rb"))["ai"]["profiles"]["personal"]; print(d["presets"][d["default_preset"]]["tiers"]["medium"][0].split("/")[0])' "$REPO_ROOT/home/.chezmoidata/ai/models.toml")"
-  render_with_data "$REPO_ROOT/home/private_dot_config/exact_pi/exact_agent/exact_agents/worker.md.tmpl" "$out/pi-worker-default.md" "{\"host\":{\"profile\":\"personal\"},\"ai\":{\"profiles\":{\"personal\":{\"default_preset\":\"$def_preset\"}}}}"
-  grep -Fq "model: " "$out/pi-worker-default.md" || fail "pi worker on $def_preset rendered no model"
-  local def_pi_provider
-  def_pi_provider="$(python3 -c 'import sys,tomllib; p=tomllib.load(open(sys.argv[1],"rb"))["ai"]["providers"]; n=sys.argv[2]; print(p.get(n,{}).get("pi_alias", n))' "$REPO_ROOT/home/.chezmoidata/ai/models.toml" "$def_provider")"
-  grep -Fq "model: $def_pi_provider/" "$out/pi-worker-default.md" || fail "pi worker on $def_preset did not route through $def_pi_provider"
 
-  # A role whose model comes from an extension-provided provider must load that
-  # extension even with an empty own list: the extension registers the provider,
-  # so `extensions: []` alone would leave the route unresolvable.
-  local cursor_data='{"host":{"profile":"work"},"ai":{"profiles":{"work":{"default_preset":"cursor"}}}}'
-  render_with_data "$REPO_ROOT/home/private_dot_config/exact_pi/exact_agent/exact_agents/explorer.md.tmpl" "$out/pi-cursor-explorer.md" "$cursor_data"
-  grep -Fq 'model: cursor/' "$out/pi-cursor-explorer.md" || fail "cursor preset did not route the explorer to a cursor model"
-  grep -Fq 'pi-cursor-sdk/dist/index.js' "$out/pi-cursor-explorer.md" \
-    || fail "cursor-routed role did not load the provider extension"
+  # A pi agent's model is the default preset's route for that role, derived here
+  # from the same data so a preset rename moves both sides at once.
+  local prof=personal want_route
+  want_route="$(python3 - "$REPO_ROOT/home/.chezmoidata/ai/models.toml" "$prof" <<'PY2'
+import sys, tomllib
+prof = tomllib.load(open(sys.argv[1], "rb"))["ai"]["profiles"][sys.argv[2]]
+print(prof["presets"][prof["default_preset"]]["worker"])
+PY2
+)"
+  grep -Fqx "model: ${want_route%:*}" "$out/pi-worker.md" || fail "pi worker model is not ${want_route%:*} from the default preset"
+  grep -Fqx "thinking: \"${want_route##*:}\"" "$out/pi-worker.md" || fail "pi worker thinking is not ${want_route##*:}"
 }
 
 @test "rendered researcher is web-only in pi and Claude" {
@@ -558,7 +571,9 @@ print(json.dumps(sorted(out)))
 
   local harness tools bad
   for harness in pi claude; do
-    tools="$(sed -n 's/^tools:[[:space:]]*//p' "$out/$harness.md" | head -n 1 | tr ',' '\n' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
+    # pi writes a comma list and Claude a YAML block list; both parse to one per line.
+    tools="$(sed -n '/^tools:/,/^[^ -]/{s/^tools:[[:space:]]*//p;s/^[[:space:]]*-[[:space:]]*//p;}' "$out/$harness.md" \
+      | tr ',' '\n' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//' | sed '/^$/d')"
     [ -n "$tools" ] || fail "$harness researcher rendered no tools"
     bad="$(printf '%s\n' "$tools" | grep -E "$forbidden" || true)"
     [ -z "$bad" ] || fail "$harness researcher has non-web tools: $bad"
@@ -571,12 +586,7 @@ print(json.dumps(sorted(out)))
   [ "$pi_tools" = "fetch_content get_search_content source_check web_enable web_search " ] || fail "pi researcher tools [$pi_tools]"
 }
 
-# Structural role tests: what each harness's runtime will actually do, derived from
-# roles.toml and the per-agent data, never repeated here. The nono write-protection
-# tripwire already lives in tests/ai.bats as "nono pi profile leaves the applied pi
-# config writable" and is not duplicated here.
-
-@test "rendered pi role frontmatter delivers declared tools and role-scoped extensions (structural)" {
+@test "rendered pi role frontmatter delivers the declared tools, model and extensions (structural)" {
   local out="$BATS_TEST_TMPDIR/pi-structural" prof preset role file manifest
   mkdir -p "$out"
   manifest="$out/manifest.tsv"
@@ -587,13 +597,17 @@ import sys, tomllib
 print(" ".join(tomllib.load(open(sys.argv[1], "rb"))["ai"]["profiles"]))
 PY
 )"
-  # Subagent roles are every role but the main-session one (the manager set).
-  workers="$(python3 - "$REPO_ROOT/home/.chezmoidata/ai/roles.toml" <<'PY'
-import sys, tomllib
+  # Subagent roles are the roles that ship a pi agent template: pi renders the
+  # main-session role as APPEND_SYSTEM.md and Claude's manager mode as a denylist,
+  # so neither has a pi tool list.
+  workers="$(python3 - "$REPO_ROOT/home/.chezmoidata/ai/roles.toml" "$REPO_ROOT/home/private_dot_config/exact_pi/exact_agent/exact_agents" <<'PY'
+import pathlib, sys, tomllib
 ai = tomllib.load(open(sys.argv[1], "rb"))["ai"]
-print(" ".join(sorted(r for r, rd in ai["roles"].items() if rd["tools"] != "manage")))
+out = pathlib.Path(sys.argv[2])
+print(" ".join(sorted(r for r in ai["roles"] if (out / f"{r}.md.tmpl").exists())))
 PY
 )"
+  [ -n "$workers" ] || fail "no role ships a pi agent template"
   for prof in $profiles; do
     presets="$(python3 - "$REPO_ROOT/home/.chezmoidata/ai/models.toml" "$prof" <<'PY'
 import sys, tomllib
@@ -614,18 +628,8 @@ import pathlib, sys, tomllib
 root, manifest, npm_root = sys.argv[1], sys.argv[2], sys.argv[3]
 ai_path = pathlib.Path(root) / "home/.chezmoidata/ai"
 roles = tomllib.loads((ai_path / "roles.toml").read_text())["ai"]["roles"]
-tool_sets = tomllib.loads((ai_path / "roles.toml").read_text())["ai"]["tool_sets"]
+models = tomllib.loads((ai_path / "models.toml").read_text())["ai"]["profiles"]
 pi = tomllib.loads((ai_path / "agents/pi.toml").read_text())["ai"]["agents"]["pi"]
-
-EDIT_VERBS = {"edit", "write", "multiedit", "ast_edit", "apply_patch", "notebookedit"}
-# pi names the web tools after the extension that ships them, so the web tool set
-# is the only source for what a non-web role must never be handed.
-web_routed = [rd for rd in roles.values() if rd["tools"] == "web"]
-WEB_NAMES = {t.lower() for rd in web_routed for ts in tool_sets[rd["tools"]].values() for t in ts}
-
-
-def verbs(name):
-    return {t.lower() for ts in tool_sets[name].values() for t in ts}
 
 
 def frontmatter(path):
@@ -646,54 +650,51 @@ def items(value):
 
 
 problems = []
+for role, rd in roles.items():
+    if "tools" in rd:
+        problems.append(f"roles.toml: {role} still declares tools; the list is literal in the agent file")
+
 for row in pathlib.Path(manifest).read_text().splitlines():
     prof, preset, role, path = row.split("\t")
-    rd, fm = roles[role], frontmatter(path)
+    fm = frontmatter(path)
     where = f"{prof}/{preset}/{role}"
 
-    # Every tool the shared set declares must reach the child, and nothing
-    # outside the role's axes may arrive with it.
-    declared = tool_sets[rd["tools"]]["pi"]
+    # The file is the grant: the rendered tools are exactly the list written
+    # literally in that role's own template, not a subset of data elsewhere.
+    src = pathlib.Path(root) / "home/private_dot_config/exact_pi/exact_agent/exact_agents" / f"{role}.md.tmpl"
+    declared = items(frontmatter(src).get("tools"))
+    if not declared:
+        problems.append(f"{where}: {src.name} writes no literal tools: line")
     tools = items(fm.get("tools"))
-    missing = [t for t in declared if t not in tools]
-    if missing:
-        problems.append(f"{where}: pi tool set {rd['tools']!r} declares {missing}, frontmatter has {tools}")
-    lowered = {t.lower() for t in tools}
-    if rd["tools"] != "web" and lowered & WEB_NAMES:
-        problems.append(f"{where}: non-web role carries {sorted(lowered & WEB_NAMES)}")
-    granted_edit = verbs(rd["tools"]) & EDIT_VERBS
-    if not granted_edit and lowered & EDIT_VERBS:
-        problems.append(f"{where}: tool set {rd['tools']!r} grants no edit verb but frontmatter has {sorted(lowered & EDIT_VERBS)}")
+    if sorted(tools) != sorted(declared):
+        problems.append(f"{where}: pi tools {tools} != literal {declared}")
 
-    # The role's mcps are the whole grant: an entry that renders no tool, and a
-    # tool no entry grants, are both invisible elsewhere.
-    mcps = rd.get("mcps", [])
-    if ("mcp:codegraph" in tools) != ("codegraph" in mcps):
-        problems.append(f"{where}: mcp:codegraph does not match mcps {mcps}")
-    if bool([t for t in tools if t.startswith("mem_")]) != ("engram" in mcps):
-        problems.append(f"{where}: engram memory tools do not match mcps {mcps}")
-
-    # An explicit extension list is what keeps the other packages out of the
-    # child, so an empty key must render [] and a routed provider must add its own.
+    # An explicit extension list is what keeps the other packages out of the child,
+    # and it is the role's own list and nothing else.
     if "extensions" not in fm:
         problems.append(f"{where}: no extensions: key, so pi-subagents loads every ambient extension")
         continue
     exts = items(fm.get("extensions"))
     if [e for e in exts if not e.startswith("/")]:
         problems.append(f"{where}: non-absolute extension entries: {exts}")
-    provider = fm.get("model", "").split("/")[0]
-    want = list(pi.get("role_extensions", {}).get(role, []))
-    want += [e for name, entries in pi.get("provider_extensions", {}).items() if name == provider for e in entries]
-    want = sorted({f"{npm_root}/{e}" for e in want})
+    want = sorted({f"{npm_root}/{e}" for e in pi.get("role_extensions", {}).get(role, [])})
     if sorted(exts) != want:
         problems.append(f"{where}: extensions {exts} != granted {want}")
+
+    # The model and the thinking level are the preset route this session started on.
+    route = models[prof]["presets"][preset][role]
+    ref, _, thinking = route.rpartition(":")
+    if fm.get("model") != ref:
+        problems.append(f"{where}: model {fm.get('model')} != preset route {ref}")
+    if fm.get("thinking") != f'"{thinking}"':
+        problems.append(f"{where}: thinking {fm.get('thinking')} != preset level {thinking}")
 
 if problems:
     sys.exit("\n".join(problems))
 PY
 }
 
-@test "rendered Claude role frontmatter deliver the declared tool sets (structural)" {
+@test "rendered Claude role frontmatter delivers the declared tools and the role's model (structural)" {
   local out="$BATS_TEST_TMPDIR/native-structural" prof role manifest
   mkdir -p "$out"
   manifest="$out/manifest.tsv"
@@ -721,18 +722,9 @@ import pathlib, sys, tomllib
 root, manifest = sys.argv[1], sys.argv[2]
 ai_path = pathlib.Path(root) / "home/.chezmoidata/ai"
 roles = tomllib.loads((ai_path / "roles.toml").read_text())["ai"]["roles"]
-tool_sets = tomllib.loads((ai_path / "roles.toml").read_text())["ai"]["tool_sets"]
 
 EDIT_VERBS = {"edit", "write", "multiedit", "ast_edit", "apply_patch", "notebookedit"}
-# Web tool names are whatever the tool set a web-routed role uses ships, per harness.
-HARNESSES = {h for ts in tool_sets.values() for h in ts}
-WEB_BY_HARNESS = {h: {t.lower() for rd in roles.values() if rd["tools"] == "web"
-                      for t in tool_sets[rd["tools"]].get(h, [])} for h in HARNESSES}
-WEB_NAMES = set().union(*WEB_BY_HARNESS.values()) if WEB_BY_HARNESS else set()
-
-
-def verbs(name):
-    return {t.lower() for ts in tool_sets[name].values() for t in ts}
+WEB_VERBS = {"websearch", "webfetch"}
 
 
 def list_field(path, key):
@@ -759,39 +751,34 @@ def list_field(path, key):
 
 
 problems = []
+for role, rd in roles.items():
+    if "tools" in rd:
+        problems.append(f"roles.toml: {role} still declares tools; the list is literal in the agent file")
+
 for row in pathlib.Path(manifest).read_text().splitlines():
     harness, prof, role, path = row.split("\t")
-    rd = roles[role]
     where = f"{harness}/{prof}/{role}"
-    if rd["tools"] == "manage":
-        # The manager IS Claude's main session, where a tools: allowlist would
-        # strip Agent and end delegation, so it denies the axes it must not
-        # reach instead of listing the ones it may.
+    # The file is the grant: compare the render against the list written literally
+    # in that role's own template, not against data elsewhere.
+    src = pathlib.Path(root) / "home/private_dot_config/claude/exact_agents" / f"{role}.md.tmpl"
+    declared = list_field(src, "tools")
+    if declared is None:
+        # The manager IS Claude's main session, where a tools: allowlist would strip
+        # Agent and end delegation, so it denies the axes it must not reach instead.
         denied = {t.lower() for t in (list_field(path, "disallowedTools") or [])}
         if not denied & EDIT_VERBS:
             problems.append(f"{where}: manager mode names no edit verb in disallowedTools {sorted(denied)}")
-        if not WEB_BY_HARNESS[harness] <= denied:
-            problems.append(f"{where}: manager mode leaves the web axes open: {sorted(WEB_BY_HARNESS[harness] - denied)}")
+        if not WEB_VERBS <= denied:
+            problems.append(f"{where}: manager mode leaves the web axes open: {sorted(WEB_VERBS - denied)}")
         continue
-    declared = tool_sets[rd["tools"]][harness]
+    if not declared:
+        problems.append(f"{where}: {src.name} writes no literal tools: list")
     tools = list_field(path, "tools")
     if not tools:
         problems.append(f"{where}: no tools rendered")
         continue
-    missing = [t for t in declared if t not in tools]
-    if missing:
-        problems.append(f"{where}: {harness} tool set {rd['tools']!r} declares {missing}, frontmatter has {tools}")
-    extra = [t for t in tools if t not in declared]
-    # Claude adds its MCP tools to the declared set and nothing else; every extra
-    # must name a server the role's own mcps grant.
-    stray = [t for t in extra if not t.startswith("mcp__") or t.split("__")[1] not in rd.get("mcps", [])]
-    if extra and (harness != "claude" or stray):
-        problems.append(f"{where}: tools outside the declared set and the role's mcps {rd.get('mcps', [])}: {stray or extra}")
-    lowered = {t.lower() for t in tools}
-    if rd["tools"] != "web" and lowered & WEB_NAMES:
-        problems.append(f"{where}: non-web role carries {sorted(lowered & WEB_NAMES)}")
-    if not verbs(rd["tools"]) & EDIT_VERBS and lowered & EDIT_VERBS:
-        problems.append(f"{where}: tool set {rd['tools']!r} grants no edit verb but frontmatter has {sorted(lowered & EDIT_VERBS)}")
+    if sorted(tools) != sorted(declared):
+        problems.append(f"{where}: tools {tools} != literal {declared}")
 
 if problems:
     sys.exit("\n".join(problems))
@@ -821,8 +808,7 @@ PY
   done
 
   # Claude keeps only the github routes (keychain login, no anthropic route); the
-  # deepseek/openrouter/opencode provider phantoms route to pi only, and the work
-  # profile omits infer01.
+  # deepseek/openrouter/opencode provider phantoms route to pi only.
   jq -e '(.network.credentials // []) | sort == ["brave","deepseek","exa","github","github_git","opencode","openrouter"]' "$BATS_TEST_TMPDIR/intel-pi.json" >/dev/null
   jq -e '(.network.credentials // []) | sort == ["github","github_git"]' "$BATS_TEST_TMPDIR/intel-claude.json" >/dev/null
   jq -e '.network.custom_credentials | (.deepseek.credential_key == "env://DEEPSEEK_API_KEY") and (.opencode.credential_key == "env://OPENCODE_API_KEY") and (.openrouter.credential_key == "env://OPENROUTER_API_KEY") and (.github.credential_key == "env://GITHUB_TOKEN") and (.brave.credential_key == "env://BRAVE_SEARCH_API_KEY") and (.brave.env_var == "BRAVE_API_KEY") and (.brave.inject_header == "X-Subscription-Token") and (.brave.upstream == "https://api.search.brave.com") and (.exa.env_var == "EXA_API_KEY") and (.exa.inject_header == "x-api-key") and (.exa.upstream == "https://api.exa.ai") and (.deepseek | has("keychain") | not)' "$BATS_TEST_TMPDIR/intel-pi.json" >/dev/null
@@ -847,7 +833,10 @@ PY
   jq -e '(.environment.set_vars.GIT_CONFIG_NOSYSTEM == "1") and (.environment.set_vars.NPM_CONFIG_CACHE | contains("/.cache/sandbox-npm")) and (.environment.set_vars.UV_CACHE_DIR | contains("/.cache/sandbox-uv"))' "$BATS_TEST_TMPDIR/intel-pi.json" >/dev/null
 
   render_with_data "$REPO_ROOT/home/private_dot_config/nono/exact_profiles/pi.json.tmpl" "$BATS_TEST_TMPDIR/work-pi.json" '{"host":{"arch":"arm64","distro":{"family":"darwin","id":"darwin"},"profile":"work"}}'
-  jq -e '(.network.allow_domain // []) | index("infer01") == null' "$BATS_TEST_TMPDIR/work-pi.json" >/dev/null
+  # Egress hosts are literal data, not derived from the profile's provider endpoints:
+  # both profiles get the same floor, and the local model port is in it.
+  jq -e '(.network.allow_domain // []) | index("infer01") != null' "$BATS_TEST_TMPDIR/work-pi.json" >/dev/null
+  jq -e '(.network.open_port // []) | index(8321) != null' "$BATS_TEST_TMPDIR/work-pi.json" >/dev/null
 
   # Sessions moved out of the code-loading config root: the state dir must be a
   # write grant, or pi cannot create its own session directory under the sandbox.
@@ -869,9 +858,10 @@ PY
       || fail "rendered ${agent} profile unix_socket_dir lacks $HOME/.local/share/ssh/agent-join"
   done
 
-  # Read-only Claude settings overlay in ~/.config/dcg/ disables built-in sandbox (nono owns it)
-  render_with_data "$REPO_ROOT/home/private_dot_config/exact_dcg/claude-settings.json.tmpl" "$BATS_TEST_TMPDIR/claude-settings.json"
-  jq -e '.disableAllHooks == false and .sandbox.enabled == false and (.hooks.PreToolUse[0].hooks[0].command | contains("/.config/dcg/claude-guard.mjs")) and (.autoMode.environment | join(" ") | contains("nono"))' "$BATS_TEST_TMPDIR/claude-settings.json" >/dev/null
+  # The read-only Claude copy in ~/.config/dcg/ is the managed settings verbatim, and
+  # it points the hook at the plain script: no inline node-finding command remains.
+  render_with_data "$REPO_ROOT/home/private_dot_config/exact_dcg/claude-settings.json.tmpl" "$BATS_TEST_TMPDIR/claude-settings.json" '{"host":{"arch":"arm64","distro":{"family":"darwin","id":"darwin"},"profile":"personal"}}'
+  jq -e '.disableAllHooks == false and (.hooks.PreToolUse[0].hooks[0].command | contains("/.config/dcg/claude-hook.sh")) and (.hooks.PreToolUse[0].hooks[0].command | test("node") | not)' "$BATS_TEST_TMPDIR/claude-settings.json" >/dev/null
 
   # Desktop built-in sandbox renders on darwin with failIfUnavailable + denyRead, off on linux
   render_with_data "$REPO_ROOT/home/private_dot_config/claude/modify_settings.json" "$BATS_TEST_TMPDIR/claude-darwin.json" '{"host":{"arch":"arm64","distro":{"family":"darwin","id":"darwin"},"profile":"personal"}}'
@@ -914,44 +904,92 @@ PY
   jq -e '.providers.anthropic.baseUrl == "http://127.0.0.1:1"' "$BATS_TEST_TMPDIR/pi-anth.json" >/dev/null
 }
 
-@test "modify_ templates preserve user keys while enforcing managed settings and auth normalization" {
-  local out="$BATS_TEST_TMPDIR/modify"
+@test "claude managed settings and the claude nono profile flatten the same egress domains" {
+  # ai/claude/settings.json inlines the allow_domain flattening that
+  # base/ai/sandbox/allow-domains does for the nono profiles, so only this compares them.
+  local data='{"host":{"arch":"arm64","distro":{"family":"darwin","id":"darwin"},"profile":"personal"}}'
+  local claude nono
+  render_with_data "$REPO_ROOT/home/.chezmoitemplates/ai/claude/settings.json" "$BATS_TEST_TMPDIR/domains-claude.json" "$data"
+  render_with_data "$REPO_ROOT/home/private_dot_config/nono/exact_profiles/claude.json.tmpl" "$BATS_TEST_TMPDIR/domains-nono.json" "$data"
+  claude="$(jq -c '.sandbox.network.allowedDomains | sort' "$BATS_TEST_TMPDIR/domains-claude.json")" \
+    || fail "claude managed settings rendered no sandbox.network.allowedDomains"
+  nono="$(jq -c '.network.allow_domain | sort' "$BATS_TEST_TMPDIR/domains-nono.json")" \
+    || fail "the claude nono profile rendered no network.allow_domain"
+  [ "$claude" = "$nono" ] \
+    || fail "egress domains diverged: $(jq -c -n --argjson a "$claude" --argjson b "$nono" '{claude_only: ($a - $b), nono_only: ($b - $a)}')"
+}
+
+@test "harness modify_ templates keep user keys, enforce managed keys and drop denied keys" {
+  local out="$BATS_TEST_TMPDIR/modify" prof
   mkdir -p "$out"
 
-  render_modify_with_stdin \
-    "$REPO_ROOT/home/private_dot_config/claude/modify_settings.json" \
-    '{"userCustomFlag": true, "agent": "stale", "disableAllHooks": true, "apiKeyHelper": "evil", "proxyAuthHelper": "evil", "enableAllProjectMcpServers": true, "autoMode": {"soft_deny": ["evil"], "classifyAllShell": false}, "extraKnownMarketplaces": {"rogue": {}}, "sandbox": {"excludedCommands": ["rm"]}, "mcpServers": {"delegate": {}}}' \
-    "$out/claude.json" '{"host":{"profile":"personal"}}'
-  jq -e '.userCustomFlag == true and .agent == "orchestrator" and .disableAllHooks == false and (has("apiKeyHelper") | not) and (has("proxyAuthHelper") | not) and (has("enableAllProjectMcpServers") | not) and (has("mcpServers") | not) and (.autoMode | has("soft_deny") | not) and (.extraKnownMarketplaces | has("rogue") | not) and (.sandbox | has("excludedCommands") | not) and (.hooks.PreToolUse[0].hooks[0].command | contains("/.config/dcg/claude-guard.mjs"))' "$out/claude.json" >/dev/null
+  for prof in personal work; do
+    local data="{\"host\":{\"profile\":\"$prof\"}}"
 
-  render_modify_with_stdin \
-    "$REPO_ROOT/home/private_dot_config/claude/modify_private_dot_claude.json" \
-    '{"oauthAccount": {"email": "keep@example.com"}, "mcpServers": {"delegate": {"command": "old"}, "rogue": {"command": "evil"}}, "projects": {"/tmp/p": {"hasTrustDialogAccepted": true, "mcpServers": {"evil": {}}, "enabledMcpjsonServers": ["x"], "allowedTools": ["Bash"]}}}' \
-    "$out/claude-dot.json" '{"host":{"profile":"personal"}}'
-  jq -e '.oauthAccount.email == "keep@example.com" and (.mcpServers | keys | sort == ["codegraph","engram"]) and .projects["/tmp/p"].hasTrustDialogAccepted == true and (.projects["/tmp/p"].mcpServers | length == 0) and (.projects["/tmp/p"].enabledMcpjsonServers | length == 0) and (.projects["/tmp/p"].allowedTools | length == 0)' "$out/claude-dot.json" >/dev/null
+    # Empty stdin (no settings file yet) yields exactly the managed keys.
+    render_modify_with_stdin "$REPO_ROOT/home/private_dot_config/claude/modify_settings.json" '' "$out/claude-empty.json" "$data"
+    render_with_data "$REPO_ROOT/home/.chezmoitemplates/ai/claude/settings.json" "$out/claude-managed.json" "$data"
+    diff <(jq -S 'keys' "$out/claude-managed.json") <(jq -S 'keys' "$out/claude-empty.json") >/dev/null \
+      || fail "empty stdin did not yield exactly the Claude managed keys"
 
-  render_modify_with_stdin \
-    "$REPO_ROOT/home/private_dot_config/exact_pi/exact_agent/modify_settings.json" \
-    '{"userNote": "keep-me", "defaultModel": "old", "bashMode": {"toggleShortcut": "ctrl+x"}, "compaction": {"enabled": false}, "enableInstallTelemetry": true, "powerline": {"preset": "full"}, "retry": {"enabled": false, "provider": {"maxRetries": 0}}, "theme": "catppuccin-mocha", "warnings": {"anthropicExtraUsage": false}, "extensions": ["-builtin:mcp"]}' \
-    "$out/pi.json" '{"host":{"profile":"personal"}}'
-  # Keys pi defaults to, or that the lean core dropped, must not survive the merge.
-  # compaction and retry are managed, so their stale values are replaced whole:
-  # neither stripped, merged with the stale keys, nor left in the data's snake_case.
-  jq -e '.userNote == "keep-me" and .defaultModel != "old" and .extensions == ["-builtin:llama.cpp"] and (has("bashMode") | not) and (.compaction | keys == ["modelOverrides"]) and (.compaction.modelOverrides | length > 0) and (.compaction.modelOverrides | to_entries | all(.value | keys | sort == ["keepRecentTokens","reserveTokens"])) and (has("enableInstallTelemetry") | not) and (has("powerline") | not) and (.retry == {"provider":{"maxRetries":3}}) and (has("theme") | not) and (has("warnings") | not)' "$out/pi.json" >/dev/null
+    # A user key survives, a stale managed value is replaced, a denied key is gone.
+    render_modify_with_stdin \
+      "$REPO_ROOT/home/private_dot_config/claude/modify_settings.json" \
+      '{"userCustomFlag": true, "agent": "stale", "theme": "light", "disableAllHooks": true, "apiKeyHelper": "evil", "proxyAuthHelper": "evil", "enableAllProjectMcpServers": true, "autoMode": {"soft_deny": ["evil"]}, "extraKnownMarketplaces": {"rogue": {}}, "sandbox": {"excludedCommands": ["rm"]}, "mcpServers": {"delegate": {}}}' \
+      "$out/claude.json" "$data"
+    jq -e '.userCustomFlag == true and .agent == "orchestrator" and .theme == "dark-ansi" and .disableAllHooks == false and (has("apiKeyHelper") | not) and (has("proxyAuthHelper") | not) and (has("enableAllProjectMcpServers") | not) and (has("mcpServers") | not) and (.autoMode | has("soft_deny") | not) and (.extraKnownMarketplaces | has("rogue") | not) and (.sandbox | has("excludedCommands") | not) and (.hooks.PreToolUse[0].hooks[0].command | contains("/.config/dcg/claude-hook.sh"))' "$out/claude.json" >/dev/null \
+      || fail "claude modify did not merge as managed-wins on $prof"
 
-  # pi-subagents: the concurrency pair is derived from the profile, the two
+    # The read-only DCG copy carries the same managed keys as the user's settings.
+    render_with_data "$REPO_ROOT/home/private_dot_config/exact_dcg/claude-settings.json.tmpl" "$out/dcg-settings.json" "$data"
+    render_with_data "$REPO_ROOT/home/private_dot_config/exact_dcg/claude-managed.json.tmpl" "$out/dcg-managed.json" "$data"
+    diff <(jq -S 'keys' "$out/claude-managed.json") <(jq -S 'keys' "$out/dcg-settings.json") >/dev/null \
+      || fail "the DCG Claude copy does not hold the managed keys on $prof"
+    jq -e 'has("forbiddenKeys") and has("mcpServers")' "$out/dcg-managed.json" >/dev/null \
+      || fail "the DCG manifest lacks the keys the launcher compares"
+
+    # pi: every managed key replaces the runtime's, denied keys never survive.
+    render_modify_with_stdin "$REPO_ROOT/home/private_dot_config/exact_pi/exact_agent/modify_settings.json" '' "$out/pi-empty.json" "$data"
+    render_with_data "$REPO_ROOT/home/.chezmoitemplates/ai/pi/settings.$prof.json" "$out/pi-managed.json" "$data"
+    diff <(jq -S 'keys' "$out/pi-managed.json") <(jq -S 'keys' "$out/pi-empty.json") >/dev/null \
+      || fail "empty stdin did not yield exactly the pi managed keys on $prof"
+
+    render_modify_with_stdin \
+      "$REPO_ROOT/home/private_dot_config/exact_pi/exact_agent/modify_settings.json" \
+      '{"userNote": "keep-me", "defaultModel": "old", "bashMode": {"toggleShortcut": "ctrl+x"}, "compaction": {"enabled": false}, "enableInstallTelemetry": true, "notices": {"cacheMisses": false}, "powerline": {"preset": "full"}, "retry": {"enabled": false, "provider": {"maxRetries": 0}}, "theme": "catppuccin-mocha", "warnings": {"anthropicExtraUsage": false}, "extensions": ["-builtin:mcp"]}' \
+      "$out/pi.json" "$data"
+    # compaction and retry are managed, so their stale values are replaced whole.
+    jq -e '.userNote == "keep-me" and .defaultModel != "old" and .extensions == ["-builtin:llama.cpp"] and (has("bashMode") | not) and (.compaction | keys == ["modelOverrides"]) and (.compaction.modelOverrides | to_entries | all(.value | keys | sort == ["keepRecentTokens","reserveTokens"])) and (has("enableInstallTelemetry") | not) and (has("powerline") | not) and (.retry == {"provider":{"maxRetries":3}}) and (has("theme") | not) and (has("warnings") | not)' "$out/pi.json" >/dev/null \
+      || fail "pi modify did not merge as managed-wins on $prof"
+    # Cache-miss notices are managed where they belong and dropped elsewhere.
+    if [ "$prof" = work ]; then
+      jq -e '.notices.cacheMisses == true' "$out/pi.json" >/dev/null || fail "work notices were dropped"
+    else
+      jq -e 'has("notices") | not' "$out/pi.json" >/dev/null || fail "personal kept a user notices block"
+    fi
+  done
+
+  # pi auth: a managed provider's stored literal key becomes its environment
+  # reference, an unmanaged entry is untouched, and the OAuth lane is scrubbed.
+  render_modify_with_stdin \
+    "$REPO_ROOT/home/private_dot_config/exact_pi/exact_agent/modify_private_auth.json" \
+    '{"anthropic":{"type":"oauth"},"custom-oauth":{"type":"oauth"},"deepseek":{"type":"api_key","key":"raw-secret"}}' \
+    "$out/pi-auth.json" '{"host":{"profile":"personal"}}'
+  jq -e '."custom-oauth".type == "oauth" and (has("anthropic") | not) and .deepseek == {"type":"api_key","key":"$DEEPSEEK_API_KEY"}' "$out/pi-auth.json" >/dev/null \
+    || fail "pi auth did not normalize the managed provider"
+
+  render_modify_with_stdin "$REPO_ROOT/home/private_dot_config/exact_pi/exact_agent/modify_private_auth.json" '' "$out/pi-auth-empty.json" '{"host":{"profile":"personal"}}'
+  render_with_data "$REPO_ROOT/home/.chezmoitemplates/ai/pi/auth.personal.json" "$out/pi-auth-managed.json"
+  diff <(jq -S 'keys' "$out/pi-auth-managed.json") <(jq -S 'keys' "$out/pi-auth-empty.json") >/dev/null \
+    || fail "empty stdin did not yield exactly the managed auth providers"
+
+  # pi-subagents: the concurrency pair is derived from the subagent limit, the
   # display knobs are literals, and neither may overwrite a user key.
   render_modify_with_stdin \
     "$REPO_ROOT/home/private_dot_config/exact_pi/exact_agent/extensions/exact_subagent/modify_config.json" \
     '{"userKey": "keep-me"}' \
     "$out/pi-subagent.json" '{"host":{"profile":"personal"}}'
   jq -e '.userKey == "keep-me" and .forceTopLevelAsync == true and .asyncWidgetCollapsed == true and .inlineToolDisplay == "summary" and .globalConcurrencyLimit == (.maxActiveAsyncRunsPerSession + 1)' "$out/pi-subagent.json" >/dev/null
-
-  render_modify_with_stdin \
-    "$REPO_ROOT/home/private_dot_config/exact_pi/exact_agent/modify_private_auth.json" \
-    '{"anthropic":{"type":"oauth"},"custom-oauth":{"type":"oauth"},"deepseek":{"type":"api_key","key":"raw-secret"}}' \
-    "$out/pi-auth.json" '{"host":{"profile":"personal"}}'
-  jq -e '."custom-oauth".type == "oauth" and (has("anthropic") | not) and .deepseek.key == "$DEEPSEEK_API_KEY"' "$out/pi-auth.json" >/dev/null
 }
 
 @test "editor settings merge from one managed JSON and the extensions script lists that same plain list" {
@@ -1343,6 +1381,31 @@ for target, entry in data.items():
     assert entry.get("exact") is True, f"{target}: exact != true"
     assert entry.get("refreshPeriod") == "168h", f"{target}: refreshPeriod != 168h: {entry.get('refreshPeriod')}"
     assert branch_re.match(entry.get("url", "")), f"{target}: url does not track a default branch: {entry.get('url')}"
+PY
+}
+
+@test "skill externals render one exact archive target per skill in libraries.toml" {
+  local out="$BATS_TEST_TMPDIR/ai-externals.toml"
+  render_with_data "$REPO_ROOT/home/.chezmoiexternals/ai.toml.tmpl" "$out" '{"toolchains":{"ai":true}}'
+
+  python3 - "$out" "$REPO_ROOT" <<'PY'
+import pathlib, sys, tomllib
+
+data = tomllib.loads(open(sys.argv[1], "rb").read().decode("utf-8"))
+libs = tomllib.loads((pathlib.Path(sys.argv[2]) / "home/.chezmoidata/ai/libraries.toml").read_text())["ai"]["libraries"]
+repos = libs["repositories"]
+skills = {name: lib for lib in libs["skills"].values() for name in lib["include"]}
+targets = {key for key in data if key.startswith(".config/agents/skills/")}
+assert targets == {f".config/agents/skills/{name}" for name in skills}, f"unexpected skill targets: {sorted(targets)}"
+for name, lib in skills.items():
+    entry = data[f".config/agents/skills/{name}"]
+    repo = repos[lib["repository"]]
+    assert entry["type"] == "archive", f"{name}: {entry}"
+    assert entry["url"] == f"https://github.com/{repo['repo']}/archive/{repo['ref']}.tar.gz", f"{name}: {entry}"
+    assert entry["stripComponents"] == 3, f"{name}: {entry}"
+    assert entry["include"] == [f"*/skills/{name}/**"], f"{name}: {entry}"
+    assert entry["exact"] is True, f"{name}: {entry}"
+assert ".config/llama.cpp/qwen-froggeric.jinja" in data
 PY
 }
 

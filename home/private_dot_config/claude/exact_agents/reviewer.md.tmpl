@@ -1,1 +1,19 @@
-{{- includeTemplate "base/ai/agents/claude/render-claude-role-agent" (dict "root" . "role" "reviewer") -}}
+{{- /* Claude Code reviewer agent: frontmatter over the shared role body. */ -}}
+{{- $rd := .ai.roles.reviewer -}}
+---
+name: reviewer
+description: {{ $rd.description | toYaml | trim }}
+model: {{ $rd.claude.model }}
+effort: {{ $rd.claude.effort }}
+tools:
+  - Read
+  - Grep
+  - Glob
+  - mcp__engram__mem_context
+  - mcp__engram__mem_search
+  - mcp__engram__mem_get_observation
+  - mcp__engram__mem_timeline
+skills: {{ join ", " $rd.skills }}
+---
+
+{{ includeTemplate "ai/roles/reviewer.md" . | trim }}

@@ -1,0 +1,119 @@
+{
+  "branchSummary": {
+    "skipPrompt": true
+  },
+  "cacheWarming": "off",
+  "compaction": {
+    "modelOverrides": {
+      "infer01/qwen3.8-flash-next": {
+        "keepRecentTokens": 24000,
+        "reserveTokens": 65536
+      },
+      "local/qwen3-coder-30b-a3b": {
+        "keepRecentTokens": 20000,
+        "reserveTokens": 16384
+      },
+      "local/qwen3.5-9b": {
+        "keepRecentTokens": 20000,
+        "reserveTokens": 16384
+      }
+    }
+  },
+  "defaultModel": "qwen3.8-flash-next",
+  "defaultProjectTrust": "never",
+  "defaultProvider": "infer01",
+  "defaultThinkingLevel": "medium",
+  "defaultTools": [
+    "read",
+    "grep",
+    "find",
+    "ls",
+    "bash",
+    "codemode",
+    "tool_search"
+  ],
+  "enabledModels": [
+    "deepseek/deepseek-v4-pro",
+    "deepseek/deepseek-flash",
+    "google/gemini-4-neon",
+    "google/gemini-4-argon",
+    "google/gemini-3.8-flash",
+    "openai/gpt-6.2-sol",
+    "openai/gpt-6.2-astra",
+    "openai/gpt-6.1-terra",
+    "openai/gpt-6-luna",
+    "opencode-go/gpt-6-luna",
+    "opencode-go/glm-5.3",
+    "opencode-go/glm-5.3-flash",
+    "opencode-go/kimi-k3.1-pro",
+    "opencode-go/qwen3.8-max",
+    "opencode-go/deepseek-v4.1-flash",
+    "opencode/claude-opus-5-5",
+    "opencode/claude-sonnet-5-5",
+    "opencode/kimi-k3.1-pro",
+    "opencode/glm-5.3",
+    "opencode/deepseek-v4.1-flash",
+    "openrouter/anthropic/claude-opus-5.5",
+    "openrouter/openai/gpt-6.2-astra",
+    "openrouter/openai/gpt-6.2-sol",
+    "openrouter/z-ai/glm-5.3",
+    "openrouter/google/gemini-4-neon",
+    "openrouter/deepseek/deepseek-v4.1-flash",
+    "openrouter/openai/gpt-6-luna",
+    "infer01/qwen3.8-flash-next",
+    "local/qwen3-coder-30b-a3b",
+    "local/qwen3.5-9b"
+  ],
+  "extensions": [
+    "-builtin:llama.cpp"
+  ],
+  "followUpMode": "all",
+  "fullscreenExitOutput": "resume-hint",
+  "hideThinkingBlock": true,
+  "npmCommand": [
+    "mise",
+    "exec",
+    "node@lts",
+    "--",
+    "npm",
+    "--min-release-age=7"
+  ],
+  "packages": [
+    "npm:@juicesharp/rpiv-todo",
+    "npm:gentle-engram",
+    "npm:@juicesharp/rpiv-ask-user-question",
+    "npm:pi-subagents",
+    {
+      "extensions": [],
+      "skills": [],
+      "source": "npm:@dietrichgebert/ponytail"
+    },
+    {
+      "extensions": [],
+      "source": "npm:pi-lens"
+    },
+    {
+      "extensions": [],
+      "source": "npm:pi-web-access"
+    }
+  ],
+  "quietStartup": true,
+  "retry": {
+    "provider": {
+      "maxRetries": 3
+    }
+  },
+  "selfUpdateCommand": [
+    "mise",
+    "upgrade",
+    "npm:{packageName}"
+  ],
+  "skills": [
+    "../../agents/skills"
+  ],
+  "steeringMode": "all",
+  "subagents": {
+    "disableBuiltins": true
+  },
+  "treeFilterMode": "no-tools"
+}

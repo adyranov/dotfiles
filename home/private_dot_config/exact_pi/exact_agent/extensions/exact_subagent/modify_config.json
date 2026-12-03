@@ -1,16 +1,16 @@
 {{- /* chezmoi:modify-template */ -}}
 {{- /* pi-subagents concurrency budget: managed keys merge over user keys;
-      empty or non-object stdin restores managed defaults. */ -}}
-{{- $orig := dict -}}
+      empty stdin restores managed defaults. */ -}}
+{{- $current := dict -}}
 {{- if and (hasKey .chezmoi "stdin") (not (empty (trim .chezmoi.stdin))) -}}
-{{-   $parsed := fromJson .chezmoi.stdin -}}
-{{-   if kindIs "map" $parsed -}}
-{{-     $orig = $parsed -}}
-{{-   end -}}
+{{-   $current = fromJsonc .chezmoi.stdin | default dict -}}
 {{- end -}}
-{{- $limit := includeTemplate "base/ai/agents/resolve-subagent-limit" (dict "root" .) | int -}}
+{{- $limit := .ai.subagent_limit | int -}}
 {{- /* Child lanes stay off (worktree is deliberately not set here): these two
       keys only decide how a lane would be made and named once the operator
       turns them on. */ -}}
 {{- $managed := dict "asyncWidgetCollapsed" true "forceTopLevelAsync" true "globalConcurrencyLimit" $limit "inlineToolDisplay" "summary" "maxActiveAsyncRunsPerSession" (max 1 (sub $limit 1)) "worktreeProvider" "auto" "worktreeBranchPrefix" "wt/sa/" -}}
-{{- mergeOverwrite $orig $managed | toPrettyJson -}}
+{{- range $key, $value := $managed -}}
+{{-   $_ := set $current $key $value -}}
+{{- end -}}
+{{ toPrettyJson $current }}

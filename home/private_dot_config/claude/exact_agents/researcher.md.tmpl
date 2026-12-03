@@ -1,1 +1,13 @@
-{{- includeTemplate "base/ai/agents/claude/render-claude-role-agent" (dict "root" . "role" "researcher") -}}
+{{- /* Claude Code researcher agent: frontmatter over the shared role body. */ -}}
+{{- $rd := .ai.roles.researcher -}}
+---
+name: researcher
+description: {{ $rd.description | toYaml | trim }}
+model: {{ $rd.claude.model }}
+effort: {{ $rd.claude.effort }}
+tools:
+  - WebSearch
+  - WebFetch
+---
+
+{{ includeTemplate "ai/roles/researcher.md" . | trim }}

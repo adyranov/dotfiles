@@ -1,0 +1,102 @@
+{{- /* Claude Code managed settings. Everything here is literal except the role
+  model, the toolchain-gated plugins, the subagent budget, the plans path and the
+  sandbox block, which come from the contracts. */ -}}
+{{- $home := trimSuffix "/" .chezmoi.homeDir -}}
+{{- $plans := .ai.agents.claude.plans_directory -}}
+{{- if hasPrefix "~/" $plans -}}{{- $plans = printf "%s/%s" $home (trimPrefix "~/" $plans) -}}{{- end -}}
+{{- $plugins := dict "engram@engram" true "ponytail@ponytail" true "pyright-lsp@claude-plugins-official" true "rust-analyzer-lsp@claude-plugins-official" true "typescript-lsp@claude-plugins-official" true -}}
+{{- if .toolchains.golang -}}{{- $_ := set $plugins "gopls-lsp@claude-plugins-official" true -}}{{- end -}}
+{{- $sandbox := dict "enabled" false -}}
+{{- if eq .host.distro.family "darwin" -}}
+{{-   $denyRead := list -}}
+{{-   range $p := dig "claude_builtin" "deny_read" list .ai.sandbox -}}
+{{-     $denyRead = append $denyRead (ternary (printf "%s/%s" $home (trimPrefix "~/" $p)) $p (hasPrefix "~/" $p)) -}}
+{{-   end -}}
+{{- /* Inlined from base/ai/sandbox/allow-domains: this file must stay single-level. */ -}}
+{{-   $hosts := list -}}
+{{-   range $_, $list := (index .ai.sandbox "allow_domain" | default dict) -}}{{- $hosts = concat $hosts $list -}}{{- end -}}
+{{-   with (dig "agents" "claude" dict .ai.sandbox) -}}{{- $hosts = concat $hosts (index . "allow_domain" | default list) -}}{{- end -}}
+{{-   $domains := $hosts | uniq | sortAlpha -}}
+{{-   $sandbox = dict "allowUnsandboxedCommands" true "autoAllowBashIfSandboxed" true "enabled" true "failIfUnavailable" true "filesystem" (dict "denyRead" ($denyRead | uniq | sortAlpha)) "network" (dict "allowedDomains" $domains) -}}
+{{- end -}}
+{{- $autoMode := dict "allow" (list "$defaults") "environment" (list "$defaults") -}}
+{{- if eq .host.distro.family "darwin" -}}
+{{-   $autoMode = dict "allow" (list "$defaults") "environment" (list "$defaults" "Host containment: shell commands run under Claude Code's built-in sandbox on macOS") -}}
+{{- end -}}
+{
+  "agent": "orchestrator",
+  "attribution": {
+    "commit": "",
+    "pr": ""
+  },
+  "autoMemoryEnabled": false,
+  "autoMode": {{ $autoMode | toJson }},
+  "bashOutputMaxChars": 51200,
+  "crossSessionInbound": "refuse",
+  "disableAllHooks": false,
+  "enabledPlugins": {{ $plugins | toJson }},
+  "env": {
+    "CLAUDE_CODE_DISABLE_EXPLORE_PLAN_AGENTS": "1",
+    "CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS": "{{ .ai.subagent_limit | int }}",
+    "DISABLE_AUTOUPDATER": "1",
+    "DISABLE_ERROR_REPORTING": "1"
+  },
+  "extraKnownMarketplaces": {
+    "claude-plugins-official": {
+      "source": {
+        "repo": "anthropics/claude-plugins-official",
+        "source": "github"
+      }
+    },
+    "engram": {
+      "source": {
+        "repo": "Gentleman-Programming/engram",
+        "source": "github"
+      }
+    },
+    "ponytail": {
+      "source": {
+        "repo": "dietrichgebert/ponytail",
+        "source": "github"
+      }
+    }
+  },
+  "fallbackModel": [
+    "claude-sonnet-5-5"
+  ],
+  "hooks": {
+    "PreToolUse": [
+      {
+        "hooks": [
+          {
+            "command": "\"$HOME/.config/dcg/claude-hook.sh\"",
+            "type": "command"
+          }
+        ],
+        "matcher": "Bash|Monitor|Write|Edit|MultiEdit|NotebookEdit"
+      }
+    ]
+  },
+  "isolatePeerMachines": true,
+  "model": {{ .ai.roles.orchestrator.claude.model | toJson }},
+  "permissions": {
+    "defaultMode": "auto",
+    "deny": [
+      "Agent(fork)",
+      "Agent(general-purpose)"
+    ]
+  },
+  "plansDirectory": {{ $plans | toJson }},
+  "preferredNotifChannel": "ghostty",
+  "sandbox": {{ $sandbox | toJson }},
+  "spinnerTipsEnabled": false,
+  "statusLine": {
+    "command": "claude-powerline",
+    "type": "command"
+  },
+  "subagentPromptCacheTtl": "1h",
+  "syncClaudeAiPlugins": false,
+  "syncClaudeAiSkills": false,
+  "theme": "dark-ansi",
+  "ultracode": false
+}

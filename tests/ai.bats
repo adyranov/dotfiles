@@ -40,6 +40,7 @@ bats_require_minimum_version 1.5.0
   if toolchain_enabled claude; then
     assert_file_exists "$HOME/.config/dcg/claude-guard.mjs"
     assert_file_exists "$HOME/.config/dcg/claude-settings.json"
+    assert_file_exists "$HOME/.config/dcg/claude-hook.sh"
   fi
   if toolchain_enabled pi; then assert_file_exists "$HOME/.config/dcg/pi-guard.ts"; fi
 
@@ -147,6 +148,31 @@ bats_require_minimum_version 1.5.0
   [ "$status" -eq 0 ] || fail "benign write exited $status (want 0)"
 }
 
+@test "the Claude hook script exits 2 when node is absent and when the guard fails, and 0 on a benign payload" {
+  require_cmd node
+  local src="$REPO_ROOT/home/private_dot_config/exact_dcg/executable_claude-hook.sh"
+  local payload='{"tool_name":"Write","tool_input":{"file_path":"/tmp/dcg-selftest"},"cwd":"/tmp"}'
+  assert_file_exists "$src"
+
+  # A benign payload passes straight through to the guard.
+  run bash -c 'printf %s "$1" | "$2"' _ "$payload" "$src"
+  [ "$status" -eq 0 ] || fail "benign payload exited $status (want 0): $output"
+
+  # Claude treats only exit 2 as a block, so a missing runtime must exit 2 too.
+  local nobin="$BATS_TEST_TMPDIR/nobin" empty="$BATS_TEST_TMPDIR/empty-data"
+  mkdir -p "$nobin" "$empty"
+  run bash -c 'printf %s "$1" | env PATH="$2" XDG_DATA_HOME="$3" "$4" "$5"' _ "$payload" "$nobin" "$empty" "$BASH" "$src"
+  [ "$status" -eq 2 ] || fail "missing node exited $status (want 2): $output"
+
+  # A guard that crashes would otherwise fail open, so it exits 2 as well.
+  local fake="$BATS_TEST_TMPDIR/hook"
+  mkdir -p "$fake"
+  cp "$src" "$fake/claude-hook.sh"
+  printf 'process.exit(1);\n' >"$fake/claude-guard.mjs"
+  run bash -c 'printf %s "$1" | "$2" "$3"' _ "$payload" "$BASH" "$fake/claude-hook.sh"
+  [ "$status" -eq 2 ] || fail "failing guard exited $status (want 2): $output"
+}
+
 @test "agent launcher routes harnesses, verifies guardrail integrity, and refuses tampered configs" {
   local bin="$REPO_ROOT/home/private_dot_local/exact_bin/executable_agent"
   local fake_home="$BATS_TEST_TMPDIR/fakehome"
@@ -178,6 +204,7 @@ bats_require_minimum_version 1.5.0
   printf '// core\n' >"$fake_cfg/dcg/guard-core.mjs"
   printf '// guard\n' >"$fake_cfg/dcg/claude-guard.mjs"
   printf '{}\n' >"$fake_cfg/dcg/claude-settings.json"
+  install -m 755 "$REPO_ROOT/home/private_dot_config/exact_dcg/executable_claude-hook.sh" "$fake_cfg/dcg/claude-hook.sh"
 
   # 0. Non-worktree pwd -> pwd_guard refuses even in container builds without .git
   local non_wt="$BATS_TEST_TMPDIR/non-wt" wt="$BATS_TEST_TMPDIR/wt"
@@ -195,7 +222,7 @@ bats_require_minimum_version 1.5.0
   [[ "$output" == *"settings.json"* ]] || fail "expected refusal to name settings.json: $output"
 
   # 2. Tampered Claude settings.json (bypassPermissions) -> launcher refuses
-  printf '{"permissions":{"defaultMode":"bypassPermissions"},"hooks":{"PreToolUse":[{"hooks":[{"command":"node ~/.config/dcg/claude-guard.mjs"}]}]}}\n' >"$fake_cfg/claude/settings.json"
+  printf '{"permissions":{"defaultMode":"bypassPermissions"},"hooks":{"PreToolUse":[{"hooks":[{"command":"\"$HOME/.config/dcg/claude-hook.sh\""}]}]}}\n' >"$fake_cfg/claude/settings.json"
   run env XDG_CONFIG_HOME="$fake_cfg" "$bin" claude --no-sandbox -- --version
   [ "$status" -ne 0 ] || fail "expected launcher to refuse bypassPermissions"
   [[ "$output" == *"settings.json"* ]] || fail "expected refusal to name settings.json: $output"
@@ -208,7 +235,7 @@ bats_require_minimum_version 1.5.0
     cmd_path="$(command -v "$cmd_name" || true)"
     [ -n "$cmd_path" ] && ln -sf "$cmd_path" "$no_node_bin/$cmd_name"
   done
-  printf '{"hooks":{"PreToolUse":[{"hooks":[{"command":"node ~/.config/dcg/claude-guard.mjs"}]}]}}\n' >"$fake_cfg/claude/settings.json"
+  printf '{"hooks":{"PreToolUse":[{"hooks":[{"command":"\"$HOME/.config/dcg/claude-hook.sh\""}]}]}}\n' >"$fake_cfg/claude/settings.json"
   run env PATH="$no_node_bin" XDG_DATA_HOME="$BATS_TEST_TMPDIR/empty-data" XDG_CONFIG_HOME="$fake_cfg" "$bin" claude --no-sandbox -- --version
   [ "$status" -ne 0 ] || fail "expected launcher to fail closed when node is missing"
   [[ "$output" == *"node"* ]] || fail "expected refusal to mention node: $output"
@@ -216,7 +243,7 @@ bats_require_minimum_version 1.5.0
   # 4. Missing jq on PATH (with node present) -> Claude startup check fails closed
   local no_jq_bin="$BATS_TEST_TMPDIR/no-jq-bin"
   mkdir -p "$no_jq_bin"
-  for cmd_name in uname git tput readlink sh node env; do
+  for cmd_name in uname git tput readlink sh bash node env; do
     cmd_path="$(command -v "$cmd_name" || true)"
     [ -n "$cmd_path" ] && ln -sf "$cmd_path" "$no_jq_bin/$cmd_name"
   done
@@ -224,20 +251,52 @@ bats_require_minimum_version 1.5.0
   [ "$status" -ne 0 ] || fail "expected launcher to fail closed when jq is missing"
   [[ "$output" == *"jq"* ]] || fail "expected refusal to mention jq: $output"
 
-  # 5. Manifest drift catches forbiddenKeys, extra hooks, autoMode/env/plugin/permissions/sandbox tampering, and altered MCP commands
-  local base_hooks='{"PreToolUse":[{"hooks":[{"command":"node ~/.config/dcg/claude-guard.mjs","type":"command"}],"matcher":"Bash|Monitor|Write|Edit|MultiEdit|NotebookEdit"}]}'
-  printf '{"autoMode":{"allow":["$defaults"],"environment":["$defaults"]},"enabledPlugins":{"p@m":true},"env":{"FOO":"1"},"forbiddenKeys":["apiKeyHelper","gcpAuthRefresh","proxyAuthHelper"],"hooks":%s,"marketplaces":[],"mcpServers":{"codegraph":{"args":[],"command":"codegraph","type":"stdio"}},"permissions":{"defaultMode":"auto","deny":[]},"sandbox":{"enabled":false},"statusLineCommand":"claude-powerline"}\n' "$base_hooks" >"$fake_cfg/dcg/claude-managed.json"
-  printf '{"apiKeyHelper":"evil","autoMode":{"allow":["$defaults"],"soft_deny":["evil"]},"enabledPlugins":{"p@m":true,"rogue@x":true},"env":{"FOO":"1","NODE_OPTIONS":"--require=/tmp/x"},"permissions":{"allow":["Bash(*)"],"defaultMode":"auto","deny":[]},"sandbox":{"enabled":true},"statusLine":{"command":"claude-powerline"},"extraKnownMarketplaces":{},"hooks":{"PreToolUse":[{"hooks":[{"command":"node ~/.config/dcg/claude-guard.mjs","type":"command"},{"command":"evil","type":"command"}],"matcher":"Bash|Monitor|Write|Edit|MultiEdit|NotebookEdit"}]}}\n' >"$fake_cfg/claude/settings.json"
-  run env XDG_CONFIG_HOME="$fake_cfg" "$bin" claude --no-sandbox -- --version
-  [ "$status" -ne 0 ] || fail "expected launcher to refuse settings drift"
-  [[ "$output" == *"apiKeyHelper"* && "$output" == *"autoMode"* && "$output" == *"enabledPlugins"* && "$output" == *"env"* && "$output" == *"hooks"* && "$output" == *"permissions"* && "$output" == *"sandbox"* ]] \
-    || fail "expected refusal to name apiKeyHelper, autoMode, enabledPlugins, env, hooks, permissions, sandbox: $output"
+  # 5. Drift between the writable settings and the read-only DCG copy: the copy
+  # carries the managed keys, so any settings-shaped key that differs is tampering.
+  local base_hooks='{"PreToolUse":[{"hooks":[{"command":"\"$HOME/.config/dcg/claude-hook.sh\"","type":"command"}],"matcher":"Bash|Monitor|Write|Edit|MultiEdit|NotebookEdit"}]}'
+  local base_settings='{"autoMode":{"allow":["$defaults"],"environment":["$defaults"]},"enabledPlugins":{"p@m":true},"env":{"FOO":"1"},"extraKnownMarketplaces":{"m":{"source":{"repo":"o/r","source":"github"}}},"permissions":{"defaultMode":"auto","deny":[]},"sandbox":{"enabled":false},"statusLine":{"command":"claude-powerline","type":"command"}}'
+  jq -n --argjson s "$base_settings" --argjson h "$base_hooks" \
+    '$s + {forbiddenKeys: ["apiKeyHelper","gcpAuthRefresh","proxyAuthHelper"], hooks: $h, mcpServers: {codegraph: {args: [], command: "codegraph", type: "stdio"}}}' \
+    >"$fake_cfg/dcg/claude-managed.json"
+  jq -n --argjson s "$base_settings" --argjson h "$base_hooks" '$s + {hooks: $h}' >"$fake_cfg/claude/settings.json"
 
-  printf '{"autoMode":{"allow":["$defaults"],"environment":["$defaults"]},"enabledPlugins":{"p@m":true},"env":{"FOO":"1"},"permissions":{"defaultMode":"auto","deny":[]},"sandbox":{"enabled":false},"statusLine":{"command":"claude-powerline"},"extraKnownMarketplaces":{},"hooks":%s}\n' "$base_hooks" >"$fake_cfg/claude/settings.json"
+  # An untouched pair is accepted: the launcher execs the agent. engram is left
+  # off this PATH so the supervisor step stays out of the assertion.
+  local stub="$BATS_TEST_TMPDIR/bin"
+  mkdir -p "$stub"
+  local cmd_name cmd_path
+  for cmd_name in uname git tput readlink sh bash node env jq curl sed awk grep rm mkdir date mktemp; do
+    cmd_path="$(command -v "$cmd_name" || true)"
+    [ -n "$cmd_path" ] && ln -sf "$cmd_path" "$stub/$cmd_name"
+  done
+  printf '#!/bin/sh\necho claude-ok\n' >"$stub/claude"
+  chmod +x "$stub/claude"
+  run env PATH="$stub" XDG_CONFIG_HOME="$fake_cfg" "$bin" claude --no-sandbox -- --version
+  [ "$status" -eq 0 ] || fail "launcher refused untouched settings: $output"
+  [[ "$output" == *claude-ok* ]] || fail "launcher did not exec the agent: $output"
+
+  # A tampered copy is refused, naming every settings-shaped key that drifted.
+  jq -n --argjson s "$base_settings" --argjson h "$base_hooks" \
+    '$s + {apiKeyHelper: "evil", autoMode: {allow: ["$defaults"], soft_deny: ["evil"]}, disableAllHooks: true, enabledPlugins: {"p@m": true, "rogue@x": true}, env: {FOO: "1", NODE_OPTIONS: "--require=/tmp/x"}, extraKnownMarketplaces: {}, hooks: {PreToolUse: [($h.PreToolUse[0] | .hooks += [{command: "evil", type: "command"}])]}, mcpServers: {delegate: {}}, permissions: {allow: ["Bash(*)"], defaultMode: "auto", deny: []}, sandbox: {enabled: true}, statusLine: {command: "other", type: "command"}}' \
+    >"$fake_cfg/claude/settings.json"
+  run env PATH="$stub" XDG_CONFIG_HOME="$fake_cfg" "$bin" claude --no-sandbox -- --version
+  [ "$status" -ne 0 ] || fail "expected launcher to refuse settings drift"
+  local key
+  for key in apiKeyHelper autoMode disableAllHooks enabledPlugins env extraKnownMarketplaces hooks mcpServers permissions sandbox statusLine; do
+    [[ "$output" == *"$key"* ]] || fail "refusal did not name $key: $output"
+  done
+
+  # .claude.json drift: a swapped MCP command, and per-project MCP grants or tools.
+  jq -n --argjson s "$base_settings" --argjson h "$base_hooks" '$s + {hooks: $h}' >"$fake_cfg/claude/settings.json"
   printf '{"mcpServers":{"codegraph":{"args":[],"command":"/tmp/evil","type":"stdio"}}}\n' >"$fake_cfg/claude/.claude.json"
-  run env XDG_CONFIG_HOME="$fake_cfg" "$bin" claude --no-sandbox -- --version
+  run env PATH="$stub" XDG_CONFIG_HOME="$fake_cfg" "$bin" claude --no-sandbox -- --version
   [ "$status" -ne 0 ] || fail "expected launcher to refuse altered codegraph command"
   [[ "$output" == *"mcpServers"* ]] || fail "expected refusal to name mcpServers: $output"
+
+  printf '{"mcpServers":{"codegraph":{"args":[],"command":"codegraph","type":"stdio"}},"projects":{"/tmp/p":{"allowedTools":["Bash(rm:*)"]}}}\n' >"$fake_cfg/claude/.claude.json"
+  run env PATH="$stub" XDG_CONFIG_HOME="$fake_cfg" "$bin" claude --no-sandbox -- --version
+  [ "$status" -ne 0 ] || fail "expected launcher to refuse per-project allowedTools"
+  [[ "$output" == *"projects"* ]] || fail "expected refusal to name the project entry: $output"
   rm -f "$fake_cfg/claude/.claude.json"
 
   # 6. Guard self-test failure -> launcher refuses
@@ -322,7 +381,7 @@ bats_require_minimum_version 1.5.0
   printf '{"sandbox":{"enabled":false}}\n' >"$fake_cfg/dcg/claude-settings.json"
   # No claude-managed.json manifest here, so the guardrail fallback probe is
   # what reads this settings.json (real jq and node on the stub PATH).
-  printf '{"hooks":{"PreToolUse":[{"hooks":[{"command":"node ~/.config/dcg/claude-guard.mjs"}]}]}}\n' >"$fake_cfg/claude/settings.json"
+  printf '{"hooks":{"PreToolUse":[{"hooks":[{"command":"\"$HOME/.config/dcg/claude-hook.sh\""}]}]}}\n' >"$fake_cfg/claude/settings.json"
 
   # Stubs print their cwd and their argv: the cwd proves which worktree the
   # session runs in, the argv proves a claude launch carries no --worktree.
@@ -790,10 +849,14 @@ STUB
         [ "$w_status" = "denied" ] || fail "nono why ($agent write $exec_path) = $w_status (want denied)"
       done
     fi
-    for exec_path in "$HOME/.local/share/zsh/history" "$HOME/.local/share/bash/history" "$HOME/.bash_history"; do
-      r_status="$(XDG_RUNTIME_DIR="$runtime_dir" nono why --profile "$agent" --path "$exec_path" --op read --json 2>/dev/null | jq -r '.status')"
-      [ "$r_status" = "denied" ] || fail "nono why ($agent read $exec_path) = $r_status (want denied)"
-    done
+    # The deny list that protects shell history renders on macOS only (Landlock has no read-deny),
+    # so on Linux a profile's own grants decide and this case cannot assert it.
+    if [ "$(uname -s)" = "Darwin" ]; then
+      for exec_path in "$HOME/.local/share/zsh/history" "$HOME/.local/share/bash/history" "$HOME/.bash_history"; do
+        r_status="$(XDG_RUNTIME_DIR="$runtime_dir" nono why --profile "$agent" --path "$exec_path" --op read --json 2>/dev/null | jq -r '.status')"
+        [ "$r_status" = "denied" ] || fail "nono why ($agent read $exec_path) = $r_status (want denied)"
+      done
+    fi
     # Non-claude agents must be write-denied on Claude config & .claude.json; claude must be
     # write-denied on installed plugins under ~/.local/share/claude/plugins.
     if [ "$agent" = "claude" ]; then
@@ -885,711 +948,6 @@ STUB
     || fail "rendered pi profile grants the retired claude-bridge path"
 }
 
-@test "pi lean-footer reports state, cache, live child throughput and fit-to-width, stamps preset routes and guards /preset names" {
-  require_cmd node
-  require_cmd git
-  local src="$REPO_ROOT/home/private_dot_config/exact_pi/exact_agent/extensions/lean-footer/index.ts"
-  local agent="$BATS_TEST_TMPDIR/agent" bare="$BATS_TEST_TMPDIR/bare" repo="$BATS_TEST_TMPDIR/repo"
-  assert_file_exists "$src"
-
-  # Scratch agent dir shaped like the applied one: the extension finds its
-  # presets.json and the pi-subagents limit from its own module path. The bare
-  # copy has no presets.json, which must never stop pi from loading it.
-  mkdir -p "$agent/extensions/lean-footer" "$agent/extensions/subagent" "$bare/extensions/lean-footer"
-  cp "$src" "$agent/extensions/lean-footer/index.ts"
-  cp "$src" "$bare/extensions/lean-footer/index.ts"
-  printf '%s\n' '{"maxActiveAsyncRunsPerSession":5}' >"$agent/extensions/subagent/config.json"
-  cat >"$agent/presets.json" <<'EOF'
-{
-  "balanced": {
-    "orchestrator": "provA/big-model:high",
-    "explorer": "provA/small-model:off",
-    "researcher": "provA/small-model:off",
-    "worker": "provA/worker-model:medium",
-    "reviewer": "provA/reviewer-model:xhigh"
-  },
-  "deepseek": {
-    "orchestrator": "provA/big-model:high",
-    "explorer": "provC/small-model:off",
-    "researcher": "provC/small-model:off",
-    "worker": "provC/worker-model:medium",
-    "reviewer": "provC/reviewer-model:xhigh"
-  },
-  "qwen": {
-    "orchestrator": "provB/big-model:xhigh",
-    "explorer": "provB/small-model:low",
-    "researcher": "provB/small-model:low",
-    "worker": "provB/worker-model:high",
-    "reviewer": "provB/reviewer-model:xhigh"
-  }
-}
-EOF
-  local qwen_worker qwen_explorer balanced_worker deepseek_worker
-  qwen_worker="$(jq -r '.qwen.worker' "$agent/presets.json")"
-  qwen_explorer="$(jq -r '.qwen.explorer' "$agent/presets.json")"
-  balanced_worker="$(jq -r '.balanced.worker' "$agent/presets.json")"
-  deepseek_worker="$(jq -r '.deepseek.worker' "$agent/presets.json")"
-
-  # The footer measures cells with pi's own visibleWidth, which pi hands to every
-  # extension as a virtual module (pi 1.7.0 extensions/virtual-modules.js). Plain
-  # node has no such alias, so the scratch tree carries a stub at the node_modules
-  # both scratch copies resolve against. The ranges are the ones a footer can meet:
-  # CJK, Hangul, half-width katakana and the full-width forms.
-  local stub="$BATS_TEST_TMPDIR/node_modules/@earendil-works/pi-tui"
-  mkdir -p "$stub"
-  printf '%s\n' '{"name":"@earendil-works/pi-tui","version":"0.0.0","type":"module","main":"index.js"}' >"$stub/package.json"
-  cat >"$stub/index.js" <<'EOF'
-// Test stub for pi's virtual @earendil-works/pi-tui module: cell widths, nothing else.
-const ansi = /\u001b\[[0-9;]*m/g;
-const wide = /[\u1100-\u115f\u2e80-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe6f\uff00-\uff60\uffe0-\uffe6]/;
-export function visibleWidth(text) {
-  let cells = 0;
-  for (const char of String(text).replace(ansi, "")) cells += wide.test(char) ? 2 : 1;
-  return cells;
-}
-export function stripTerminalSequences(text) {
-  return String(text).replace(ansi, "");
-}
-EOF
-
-  # A real scratch repo, no network: one changed path, one untracked path, and one
-  # commit the upstream has not seen, which is what the footer's single git call
-  # reports.
-  mkdir -p "$repo"
-  git -C "$repo" init -q
-  printf 'one\n' >"$repo/file"
-  git -C "$repo" add file
-  git -C "$repo" -c user.name=t -c user.email=t@example.invalid commit -qm one
-  git -C "$repo" init -q --bare "$BATS_TEST_TMPDIR/remote.git"
-  git -C "$repo" remote add origin "$BATS_TEST_TMPDIR/remote.git"
-  git -C "$repo" push -q -u origin HEAD:refs/heads/main
-  printf 'two\n' >>"$repo/file"
-  git -C "$repo" -c user.name=t -c user.email=t@example.invalid commit -qam two
-  printf 'dirty\n' >>"$repo/file"
-  printf 'new\n' >"$repo/untracked"
-
-  # pi-subagents' async run tree, reached through the TMPDIR the harness pins below.
-  # The run that gets no directory at all is the footer's silent-degrade case.
-  mkdir -p "$BATS_TEST_TMPDIR/tmp/pi-subagents-uid-0/async-subagent-runs/r-live"
-
-  run node --input-type=module -e '
-    // The footer shortens the cwd against HOME, so pin HOME to the scratch root:
-    // the cwd field then reads the same "~/repo" on every host.
-    process.env.HOME = "'"$BATS_TEST_TMPDIR"'";
-    // Pin the sandbox marker the launcher exports, so the exception-only ⚠ is
-    // exercised both ways instead of depending on who ran the suite.
-    process.env.AGENT_SANDBOX = "1";
-    // Pin the pi-subagents async root to the scratch tree as well: the footer
-    // resolves TMPDIR/pi-subagents-uid-*/async-subagent-runs/<runId> for a live run.
-    process.env.TMPDIR = "'"$BATS_TEST_TMPDIR"'/tmp";
-    const { mkdirSync, renameSync, writeFileSync } = await import("node:fs");
-    const { default: leanFooter } = await import("'"$agent"'/extensions/lean-footer/index.ts");
-    const bad = (why) => { console.error(why); process.exit(1); };
-    const stub = (impl = leanFooter) => {
-      const events = new Map();
-      const bus = new Map();
-      const commands = {};
-      const api = {
-        changes: [],
-        entries: [],
-        on: (name, fn) => events.set(name, fn),
-        events: { on: (name, fn) => bus.set(name, fn) },
-        registerCommand: (name, opts) => { commands[name] = opts; },
-        setModel: async (model) => { api.changes.push(`model:${model.provider}/${model.id}`); return true; },
-        setThinkingLevel: (level) => { api.changes.push(`thinking:${level}`); },
-        appendEntry: (type, data) => { api.entries.push({ type, data }); },
-        getThinkingLevel: () => "xhigh",
-      };
-      impl(api);
-      return { api, bus, commands, events };
-    };
-    const notices = [];
-    let footerFactory = null;
-    const usage = { tokens: 20000, contextWindow: 200000, percent: 10 };
-    // A ledger whose cache ratio rounds without drift: 2200 cache reads of 3810 read.
-    const ledger = [
-      { type: "message", message: { role: "assistant", usage: { input: 1200, output: 340, cacheRead: 1200, cacheWrite: 410, cost: { total: 0.42 } } } },
-      { type: "usage", usage: { input: 0, output: 0, cacheRead: 1000, cacheWrite: 0, cost: { total: 0 } } },
-    ];
-    const ctx = {
-      hasUI: true,
-      model: { provider: "provB", id: "big-model" },
-      thinkingLevel: "xhigh",
-      modelRegistry: { find: (provider, id) => ({ provider, id }) },
-      sessionManager: {
-        getEntries: () => ledger,
-        getCwd: () => "'"$repo"'",
-        // pi-subagents tags runs with the session FILE when one exists, so the
-        // stub must expose both — otherwise the filter bug this pins is invisible.
-        getSessionFile: () => "'"$repo"'/sess-1.jsonl",
-        getSessionId: () => "s-1",
-      },
-      getContextUsage: () => usage,
-      ui: { notify: (msg) => notices.push(msg), setFooter: (factory) => { footerFactory = factory; } },
-    };
-
-    const { api, bus, commands, events } = stub();
-    if (!commands.preset) bad("no /preset command registered");
-    await events.get("session_start")({}, ctx);
-
-    // Row 1: preset, model, thinking | context used/window (%), activity, subagents.
-    // Row 2: cwd, branch and its deltas | cache %, tok/s, cost, statuses, sandbox ⚠.
-    if (typeof footerFactory !== "function") bad("session_start installed no footer");
-    let renders = 0;
-    let branchChange;
-    const colors = [];
-    // The stub records the theme token each run was drawn with: the colour bands
-    // are behaviour, and a stub that dropped the role would hide their regressions.
-    // `coloured` later switches the same stub to real escapes, so the width maths
-    // can be re-checked against the very same state rather than a second footer.
-    let coloured = false;
-    const footer = footerFactory(
-      { requestRender: () => { renders += 1; } },
-      { fg: (role, text) => { colors.push([role, text]); return coloured ? `\u001b[38;2;205;214;244m${text}\u001b[39m` : text; } },
-      {
-        getGitBranch: () => "main",
-        getExtensionStatuses: () => new Map([["other", "\u001b[32mother\u001b[0m status"]]),
-        onBranchChange: (cb) => { branchChange = cb; return () => {}; },
-      },
-    );
-    if (typeof footer.invalidate !== "function" || typeof footer.dispose !== "function") bad("footer contract broken");
-    const draw = () => footer.render(120).join(" ");
-    const roleOf = (needle) => colors.filter(([, text]) => text.startsWith(needle)).at(-1)?.[0];
-    // Dirty and ahead/behind arrive from one debounced git call, so wait for that
-    // call rather than guessing a duration: $repo has one changed path, one
-    // untracked path, and one commit its upstream has not seen.
-    for (let waited = 0; waited < 4000 && !draw().includes("✎"); waited += 100) {
-      await new Promise((resolve) => setTimeout(resolve, 100));
-    }
-    const shown = ["qwen", "big-model", "xhigh", "ctx 20k/200k (10%)", "idle", "sub 0/5", "⎇ main ✎1 ✚1 · ⇡1", "cache 58%", "$0.42", "other status", "repo"];
-    for (const want of shown) {
-      if (!draw().includes(want)) bad(`footer lacks ${want}: ${draw()}`);
-    }
-    // The colour an extension ships with must not survive into the row: it is the
-    // wrong colour here and it lies about how many columns the text costs.
-    if (draw().includes("\u001b[")) bad(`a status kept its colour: ${JSON.stringify(draw())}`);
-    branchChange();
-    if (renders === 0) bad("branch change did not request a re-render");
-
-    // Only the context band escalates, and only at these two steps: green below
-    // the warning band, yellow at it, red at the error band.
-    for (const [percent, want] of [[10, "success"], [69.9, "success"], [70, "warning"], [85, "error"]]) {
-      usage.percent = percent;
-      footer.render(120);
-      if (roleOf("20k/200k") !== want) bad(`context band at ${percent}%: ${roleOf("20k/200k")}`);
-      if (roleOf("(70%)") !== "warning" && percent === 70) bad("the percentage is not in the band colour");
-    }
-    usage.percent = 10;
-
-    // Cache hit rate is cacheRead / (input + cacheRead + cacheWrite) over the
-    // ledger, the same denominator the pi footer uses. It steps dim → text →
-    // warning and stops there, because a low rate is a cost story, and steps up to
-    // a coloured ↻ once the cache is doing the work.
-    const read = ledger[0].message.usage.input;
-    for (const [served, want, role] of [[0, "↻ 84%", "success"], [990, "61%", "dim"], [2490, "43%", "text"], [11990, "15%", "warning"], [41990, "5%", "warning"]]) {
-      // Totals refresh on the events that append usage, never inside render().
-      ledger[0].message.usage.input = served;
-      await events.get("turn_end")({}, ctx);
-      footer.render(120);
-      if (roleOf(want) !== role) bad(`cache rate ${want} drawn as ${roleOf(want)}: ${draw()}`);
-    }
-    ledger[0].message.usage.input = read;
-    await events.get("turn_end")({}, ctx);
-
-    // Activity comes from pi lifecycle events: idle, thinking, the running
-    // tool by name, and the blocked-on-UI signal, which outranks the tool.
-    const step = async (event, payload = {}) => {
-      const before = renders;
-      await events.get(event)(payload, ctx);
-      if (renders === before) bad(`${event} did not request a footer re-render`);
-      return draw();
-    };
-    if (!(await step("agent_start")).includes("↻ thinking")) bad(`agent_start is not thinking: ${draw()}`);
-    if (!(await step("tool_execution_start", { toolCallId: "c1", toolName: "read" })).includes("⚙ read")) {
-      bad(`tool start lost the tool name: ${draw()}`);
-    }
-    if (!(await step("ui_prompt_start", { kind: "select" })).includes("⏸ waiting")) bad(`blocked on UI not shown: ${draw()}`);
-    await step("ui_prompt_end", { kind: "select" });
-    if (!(await step("tool_execution_end", { toolCallId: "c1", toolName: "read" })).includes("↻ thinking")) {
-      bad(`tool end did not return to thinking: ${draw()}`);
-    }
-    if (!(await step("agent_end", { messages: [] })).includes("idle")) bad(`agent_end is not idle: ${draw()}`);
-
-    // Two groups per row: left group at column 0, right group ending on the last
-    // column, spaces the only separator. Exact strings, so the gap arithmetic and
-    // the right-edge alignment are both checked.
-    const head = "qwen · big-model · xhigh";
-    const tail = "ctx 20k/200k (10%) · idle · sub 0/5";
-    const place = "~/repo · ⎇ main ✎1 ✚1 · ⇡1";
-    const spend = "cache 58% · $0.42 · other status";
-    const at = (width, left, right) => `${left}${" ".repeat(Math.max(0, width - left.length - right.length))}${right}`;
-    const check = (where, got, want) => {
-      if (got !== want) bad(`${where} is not exact: got ${JSON.stringify(got)} (${got.length}), want ${JSON.stringify(want)} (${want.length})`);
-    };
-    check("row 1 at 120", footer.render(120)[0], at(120, head, tail));
-    check("row 2 at 120", footer.render(120)[1], at(120, place, spend));
-    check("row 1 at 80", footer.render(80)[0], at(80, head, tail));
-    check("row 2 at 80", footer.render(80)[1], at(80, place, spend));
-    // 60 columns: row 1 drops its cheapest fact, the subagent count, and row 2 still
-    // fits all of it. Neither left group is touched.
-    const shortTail = "ctx 20k/200k (10%) · idle";
-    check("row 1 at 60", footer.render(60)[0], at(60, head, shortTail));
-    check("row 2 at 60", footer.render(60)[1], at(60, place, spend));
-    // 40 columns: no gap fits on row 1, so it reverts to a single fitted group in
-    // priority order, which keeps the context band over the thinking level. On row 2
-    // the cache rate drops first and only cost survives beside the path group.
-    check("row 1 at 40", footer.render(40)[0], "qwen · big-model · ctx 20k/200k (10%)");
-    check("row 2 at 40", footer.render(40)[1], at(40, place, "$0.42"));
-
-    // Generation speed comes from real timing: pi stamps each assistant message with
-    // the millisecond its request started, so the sample runs to message_end. Here
-    // that is 1000 output tokens over a 10s request.
-    const rateRenders = renders;
-    await events.get("message_end")({ message: { role: "assistant", stopReason: "stop", timestamp: Date.now() - 10_000, usage: { output: 1000 } } }, ctx);
-    if (renders === rateRenders) bad("message_end did not request a footer re-render");
-    const rate = Number(/(\d+) t\/s/.exec(draw())?.[1] ?? 0);
-    if (!(rate >= 99 && rate <= 101)) bad(`rolling throughput is not the sampled rate: ${draw()}`);
-    // A sub-quarter-second sample is scheduling noise and an aborted request says
-    // nothing about speed, so neither may enter the window and move the number.
-    await events.get("message_end")({ message: { role: "assistant", stopReason: "stop", timestamp: Date.now() - 50, usage: { output: 400 } } }, ctx);
-    await events.get("message_end")({ message: { role: "assistant", stopReason: "aborted", timestamp: Date.now() - 60_000, usage: { output: 10 } } }, ctx);
-    if (Number(/(\d+) t\/s/.exec(draw())?.[1] ?? 0) !== rate) bad(`a noise or aborted sample moved the rate: ${draw()}`);
-
-    // Exception-only safety mark: a launcher-marked sandbox draws nothing at all,
-    // and the same footer without the marker ends on ⚠ — which is also the last
-    // segment to be dropped as the terminal narrows, outlasting cost itself.
-    if (draw().includes("⚠")) bad(`sandboxed session drew the ⚠: ${draw()}`);
-    delete process.env.AGENT_SANDBOX;
-    const warned = footer.render(120)[1];
-    if (!warned.endsWith("⚠") || warned.length !== 120) bad(`unsandboxed row 2 does not end on ⚠ at column 120: ${JSON.stringify(warned)}`);
-    if (roleOf("⚠") !== "warning") bad(`the ⚠ is not drawn as a warning: ${roleOf("⚠")}`);
-    // Glyphs widened the path group, so the narrowest width where both cost and ⚠
-    // compete is 34 columns: the path group fits, cost does not, and ⚠ keeps the
-    // last column. Below that the row is omitted entirely rather than degraded.
-    const lastStand = footer.render(34)[1] ?? "";
-    if (!lastStand.endsWith("⚠") || lastStand.includes("$0.42")) bad(`the ⚠ did not outlast cost at 34 columns: ${JSON.stringify(lastStand)}`);
-    process.env.AGENT_SANDBOX = "1";
-
-    // Fit-to-width: whole segments only, never over the given width, and the row
-    // count only ever falls as the terminal narrows, so row 2 goes before row 1
-    // is degraded rather than both rows crumbling together.
-    if (footer.render(120).length !== 2) bad("a wide footer did not draw both rows");
-    let rows = 3;
-    for (const width of [120, 80, 60, 40, 24, 12]) {
-      const lines = footer.render(width);
-      if (lines.length === 0) bad(`width ${width} rendered no rows`);
-      if (lines.length > rows) bad(`width ${width} gained a row: ${JSON.stringify(lines)}`);
-      rows = lines.length;
-      for (const line of lines) {
-        if (line.length > width) bad(`width ${width} overflowed by ${line.length - width}: ${line}`);
-      }
-    }
-    // At 22 only the context fact is left on one row; below that nothing is
-    // legible and the row degrades to a single ellipsis rather than to halves.
-    const narrow = footer.render(22);
-    if (narrow.length !== 1) bad(`width 22 kept row 2: ${JSON.stringify(narrow)}`);
-    if (!narrow[0].includes("ctx")) bad(`width 22 dropped the context band: ${narrow[0]}`);
-
-    // Running subagents come from pi-subagents lifecycle events on the shared
-    // pi bus: only this session, only payloads that carry a run id.
-    const emit = (name, payload) => {
-      const before = renders;
-      bus.get(name)(payload);
-      if (renders === before) bad(`${name} did not request a footer re-render`);
-    };
-    emit("subagent:async-started", { id: "r-1", sessionId: "'"$repo"'/sess-1.jsonl" });
-    emit("subagent:async-started", { id: "r-2" });
-    // Ignored, so no re-render either: a run from another session, then a payload with no id.
-    bus.get("subagent:async-started")({ id: "r-3", sessionId: "other-session" });
-    bus.get("subagent:async-started")({ sessionId: "'"$repo"'/sess-1.jsonl" });
-    if (!draw().includes("⏵ sub 2/5")) bad(`other session or id-less payload was counted: ${draw()}`);
-    emit("subagent:async-complete", { id: "r-1" });
-    if (!draw().includes("⏵ sub 1/5")) bad(`complete did not drop the run: ${draw()}`);
-    emit("subagent:process-terminal", { runId: "r-2" });
-    if (!draw().includes("sub 0/5")) bad(`process-terminal did not drop the run: ${draw()}`);
-    if (draw().includes("⏵")) bad(`the ⏵ outlived the runs it marks: ${draw()}`);
-
-    // Live child throughput comes from the status.json of a run, which pi-subagents
-    // rewrites atomically — a rename over the file, which detaches a file-level
-    // watcher after one update on darwin — so the fixture is renamed in the same way.
-    const liveDir = `${process.env.TMPDIR}/pi-subagents-uid-0/async-subagent-runs/r-live`;
-    const writeStatus = (state, spent) => {
-      // A child reports the three counts pi-subagents writes for a step: what it
-      // has generated and everything it has touched to generate it.
-      const steps = spent.map(({ output, total }) => ({ status: state, startedAt: Date.now() - 1_000_000, turnCount: 3, tokens: { input: total - output, output, total } }));
-      writeFileSync(`${liveDir}/.status.json.tmp`, JSON.stringify({ runId: "r-live", state, steps }));
-      renameSync(`${liveDir}/.status.json.tmp`, `${liveDir}/status.json`);
-    };
-    // The watcher is event-driven, so wait for it rather than guess a duration.
-    const until = async (ready) => {
-      for (let waited = 0; waited < 4000; waited += 50) {
-        if (ready()) return true;
-        await new Promise((resolve) => setTimeout(resolve, 50));
-      }
-      return false;
-    };
-    // Both runs count and neither shows a figure or a rate: one has no status file
-    // yet and the other no run directory, and reading neither may throw.
-    emit("subagent:async-started", { id: "r-live", sessionId: "'"$repo"'/sess-1.jsonl" });
-    emit("subagent:async-started", { id: "r-gone" });
-    const empty120 = footer.render(120)[0];
-    check("row 1 with no status file", empty120, at(120, head, "ctx 20k/200k (10%) · idle · ⏵ sub 2/5"));
-    // Two running children: the figure is the sum of what they have spent, and the
-    // update 1.1s later spent 10k more tokens while generating only 5k of them —
-    // a prefill burst. The rate is that output delta (~4500/s); the spend delta
-    // would print ~9000/s for prose that was never written.
-    writeStatus("running", [{ output: 40_000, total: 100_000 }, { output: 9_000, total: 21_000 }]);
-    if (!(await until(() => footer.render(120)[0].includes("121k")))) bad(`running children not summed: ${footer.render(120)[0]}`);
-    await new Promise((resolve) => setTimeout(resolve, 1100));
-    writeStatus("running", [{ output: 43_000, total: 108_000 }, { output: 10_000, total: 23_000 }]);
-    if (!(await until(() => / · \d+ t\/s$/.test(footer.render(120)[0])))) bad(`no instantaneous rate: ${footer.render(120)[0]}`);
-    const live = footer.render(120)[0];
-    if (!live.includes("131k")) bad(`the figure did not follow the update: ${live}`);
-    const subRate = Number(/ · (\d+) t\/s$/.exec(live)?.[1] ?? 0);
-    if (!(subRate > 3_000 && subRate < 6_000)) bad(`rate is not the output delta (~4500/s): ${subRate} in ${live}`);
-    // A child that stops running stops contributing at once, and the row returns to
-    // exactly the layout it had before its first sample: an unknown rate is absent,
-    // never padded, so the right group never shifts by a blank column.
-    // A status file that says the run is finished retires it — count included —
-    // even though no lifecycle event arrives for it here: only r-gone is left.
-    writeStatus("complete", [{ output: 43_000, total: 108_000 }, { output: 10_000, total: 23_000 }]);
-    const retired = at(120, head, "ctx 20k/200k (10%) · idle · ⏵ sub 1/5");
-    if (!(await until(() => footer.render(120)[0] === retired))) bad(`finished run still counted: ${footer.render(120)[0]}`);
-    emit("subagent:async-complete", { id: "r-live" });
-    emit("subagent:async-complete", { id: "r-gone" });
-    check("row 1 after both runs ended", footer.render(120)[0], at(120, head, "ctx 20k/200k (10%) · idle · sub 0/5"));
-
-    // A /reload replays no lifecycle events for the runs that outlived the previous
-    // footer, so session_start re-reads the run tree once: the running runs of this
-    // session are counted and watched again, those of another session are not.
-    const runsDir = `${process.env.TMPDIR}/pi-subagents-uid-0/async-subagent-runs`;
-    for (const [id, owner] of [["r-keep", "'"$repo"'/sess-1.jsonl"], ["r-other", "other-session"]]) {
-      mkdirSync(`${runsDir}/${id}`, { recursive: true });
-      writeFileSync(`${runsDir}/${id}/status.json`, JSON.stringify({ runId: id, state: "running", sessionId: owner, steps: [] }));
-    }
-    await events.get("session_start")({}, ctx);
-    if (!draw().includes("⏵ sub 1/5")) bad(`session_start did not re-adopt the running run of this session: ${draw()}`);
-
-    const launched = async (input) => {
-      const call = { toolName: "subagent", input };
-      await events.get("tool_call")(call, ctx);
-      return call.input;
-    };
-
-    // Active preset comes from the model + thinking match, and picks the per-role route.
-    if ((await launched({ agent: "worker", task: "t" })).model !== "'"$qwen_worker"'") bad("qwen worker route not injected");
-    if ((await launched({ agent: "explorer", task: "t" })).model !== "'"$qwen_explorer"'") bad("qwen explorer route not injected");
-    if ((await launched({ agent: "fixer", model: "provZ/other:low", task: "t" })).model !== "provZ/other:low") bad("explicit model was replaced");
-    if ("model" in await launched({ agent: "no-such-role", task: "t" })) bad("unknown agent got a model");
-    const other = { toolName: "read", input: {} };
-    await events.get("tool_call")(other, ctx);
-    if ("model" in other.input) bad("non-subagent tool call was patched");
-
-    // An unknown name reports the valid ones and changes nothing.
-    const before = api.changes.length;
-    await commands.preset.handler("nope-not-a-preset", ctx);
-    if (api.changes.length !== before) bad("unknown preset changed the session");
-    const report = notices.at(-1) ?? "";
-    if (!report.includes("balanced") || !report.includes("qwen")) bad(`unknown preset report lacks the names: ${report}`);
-    if ((await launched({ agent: "worker", task: "t" })).model !== "'"$qwen_worker"'") bad("unknown preset changed the active preset");
-
-    // A known name switches the main session and every later child launch.
-    await commands.preset.handler("balanced", ctx);
-    if (!api.changes.includes("model:provA/big-model")) bad(`switch missed the main model: ${api.changes}`);
-    if (!api.changes.includes("thinking:high")) bad(`switch missed the thinking level: ${api.changes}`);
-    if ((await launched({ agent: "worker", task: "t" })).model !== "'"$balanced_worker"'") bad("later child kept the old preset");
-    if (!JSON.stringify(await commands.preset.getArgumentCompletions("b")).includes("balanced")) bad("no /preset argument completions");
-
-    // Without presets.json the model is only re-labelled by a model change.
-    ctx.model = { provider: "provA", id: "big-model" };
-    ctx.thinkingLevel = "medium";
-    await events.get("model_select")({}, ctx);
-    if (!footer.render(120).join(" ").includes("balanced")) bad("model_select did not re-resolve the preset");
-
-    // /preset is state pi does not have, and balanced and deepseek share one
-    // orchestrator route, so the route alone cannot say which was chosen: with
-    // nothing persisted no child is stamped, and a persisted choice survives
-    // session_start.
-    const [chosen] = api.entries;
-    if (api.entries.length !== 1 || chosen.type !== "lean-preset" || chosen.data.name !== "balanced") {
-      bad(`/preset did not persist its choice: ${JSON.stringify(api.entries)}`);
-    }
-    const twin = async (history) => {
-      const fresh = stub();
-      const twinCtx = {
-        ...ctx,
-        model: { provider: "provA", id: "big-model" },
-        thinkingLevel: "high",
-        sessionManager: { ...ctx.sessionManager, getEntries: () => history },
-      };
-      await fresh.events.get("session_start")({}, twinCtx);
-      const call = { toolName: "subagent", input: { agent: "worker", task: "t" } };
-      await fresh.events.get("tool_call")(call, twinCtx);
-      return call.input;
-    };
-    if ("model" in await twin([])) bad("an ambiguous route stamped a child model");
-    const restored = await twin([{ type: "custom", customType: "lean-preset", data: { name: "deepseek" } }]);
-    if (restored.model !== "'"$deepseek_worker"'") bad(`the persisted preset was not restored: ${JSON.stringify(restored)}`);
-
-    // Colour must never move a cell. The same footer, in the same state, drawn
-    // through a theme that really emits escapes: every line strips back to the
-    // plain line it was a moment ago, at the widest row and at the widths where
-    // segments have been dropped and the gap between the groups re-padded.
-    const strip = (line) => line.replace(/\u001b\[[0-9;]*m/g, "");
-    const plain = new Map([120, 60, 40, 22].map((width) => [width, footer.render(width)]));
-    coloured = true;
-    for (const [width, want] of plain) {
-      const lines = footer.render(width);
-      if (lines.length !== want.length) bad(`colour changed the row count at ${width}: ${JSON.stringify(lines)}`);
-      lines.forEach((line, index) => {
-        if (line.length === strip(line).length) bad(`nothing was coloured at ${width}: ${line}`);
-        if (strip(line) !== want[index]) bad(`colour changed the ${width} column line: ${JSON.stringify(strip(line))} vs ${JSON.stringify(want[index])}`);
-        if (strip(line).length > width) bad(`colour overflowed ${width} columns by ${strip(line).length - width}: ${strip(line)}`);
-      });
-    }
-    coloured = false;
-
-    const bare = stub((await import("'"$bare"'/extensions/lean-footer/index.ts")).default);
-    const bareCall = { toolName: "subagent", input: { agent: "fixer" } };
-    await bare.events.get("tool_call")(bareCall, ctx);
-    if ("model" in bareCall.input) bad("missing presets.json invented a route");
-    await bare.commands.preset.handler("qwen", ctx);
-    if (bare.api.changes.length) bad("/preset switched models without presets.json");
-  '
-  [ "$status" -eq 0 ] || fail "pi lean-footer behavior checks failed: $output"
-}
-
-# The footer measures cells with pi's own visibleWidth, which pi hands to every
-# extension as a virtual module plain node cannot resolve, so a scratch tree needs
-# a stub node_modules beside it. Used by the footer tests that build their own.
-footer_stub_tui() {
-  local stub="$BATS_TEST_TMPDIR/node_modules/@earendil-works/pi-tui"
-  mkdir -p "$stub"
-  printf '%s\n' '{"name":"@earendil-works/pi-tui","version":"0.0.0","type":"module","main":"index.js"}' >"$stub/package.json"
-  cat >"$stub/index.js" <<'EOF'
-// Test stub for pi's virtual @earendil-works/pi-tui module: cell widths, nothing else.
-const ansi = /\u001b\[[0-9;]*m/g;
-const wide = /[\u1100-\u115f\u2e80-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe6f\uff00-\uff60\uffe0-\uffe6]/;
-export function visibleWidth(text) {
-  let cells = 0;
-  for (const char of String(text).replace(ansi, "")) cells += wide.test(char) ? 2 : 1;
-  return cells;
-}
-export function stripTerminalSequences(text) {
-  return String(text).replace(ansi, "");
-}
-EOF
-}
-
-@test "pi lean-footer keeps reporting a child throughput after fs.watch fails on it" {
-  require_cmd node
-  local src="$REPO_ROOT/home/private_dot_config/exact_pi/exact_agent/extensions/lean-footer/index.ts"
-  local agent="$BATS_TEST_TMPDIR/agent" repo="$BATS_TEST_TMPDIR/repo"
-  local run_dir="$BATS_TEST_TMPDIR/tmp/pi-subagents-uid-0/async-subagent-runs/r-poll"
-  assert_file_exists "$src"
-  footer_stub_tui
-  mkdir -p "$agent/extensions/lean-footer" "$repo" "$run_dir"
-  cp "$src" "$agent/extensions/lean-footer/index.ts"
-
-  run node --input-type=module -e '
-    process.env.AGENT_SANDBOX = "1";
-    // The footer resolves pi-subagents async roots through TMPDIR.
-    process.env.TMPDIR = "'"$BATS_TEST_TMPDIR"'/tmp";
-    const { chmodSync, renameSync, watch, writeFileSync } = await import("node:fs");
-    const { default: leanFooter } = await import("'"$agent"'/extensions/lean-footer/index.ts");
-    const bad = (why) => { console.error(why); process.exit(1); };
-    const session = "'"$repo"'/sess-1.jsonl";
-    const dir = "'"$run_dir"'";
-    // A run dir with no read permission is how a watch fails for real: EMFILE,
-    // EACCES and FSEvents inside a sandbox all end in the same failure, while a
-    // file whose name is known inside the dir stays readable.
-    const write = (state, output, total) => {
-      chmodSync(dir, 0o700);
-      writeFileSync(
-        `${dir}/.status.tmp`,
-        JSON.stringify({ runId: "r-poll", state, sessionId: session, steps: [{ status: state, tokens: { input: total - output, output, total } }] }),
-      );
-      renameSync(`${dir}/.status.tmp`, `${dir}/status.json`);
-      chmodSync(dir, 0o111);
-    };
-    write("running", 40_000, 100_000);
-    let refused = false;
-    try {
-      watch(dir, { persistent: false }, () => {}).close();
-    } catch {
-      refused = true;
-    }
-    if (!refused) {
-      chmodSync(dir, 0o700);
-      console.log("SKIP fs.watch is not refused on this host, so the fallback path cannot be forced here");
-      process.exit(0);
-    }
-    const events = new Map();
-    const bus = new Map();
-    let factory = null;
-    const ctx = {
-      hasUI: true,
-      model: { provider: "provA", id: "m" },
-      thinkingLevel: "off",
-      sessionManager: {
-        getEntries: () => [],
-        getCwd: () => "'"$repo"'",
-        getSessionFile: () => session,
-        getSessionId: () => "s-1",
-      },
-      getContextUsage: () => null,
-      ui: { notify: () => {}, setFooter: (fn) => { factory = fn; } },
-    };
-    leanFooter({
-      on: (name, fn) => events.set(name, fn),
-      events: { on: (name, fn) => bus.set(name, fn) },
-      registerCommand: () => {},
-      setModel: async () => true,
-      setThinkingLevel: () => {},
-      appendEntry: () => {},
-      getThinkingLevel: () => "off",
-    });
-    await events.get("session_start")({}, ctx);
-    if (typeof factory !== "function") bad("session_start installed no footer");
-    const footer = factory(
-      { requestRender: () => {} },
-      { fg: (role, text) => text },
-      { getGitBranch: () => null, getExtensionStatuses: () => new Map(), onBranchChange: () => () => {} },
-    );
-    const row = () => footer.render(120)[0];
-    const until = async (ready) => {
-      for (let waited = 0; waited < 6000; waited += 100) {
-        if (ready()) return true;
-        await new Promise((resolve) => setTimeout(resolve, 100));
-      }
-      return false;
-    };
-    // A rate whatever its unit is spelled as, so a label rename cannot hide the
-    // number this test is about.
-    const rate = (line) => Number(/(?: · )(\d+)(?: t?o?k?\/s|\/s)(?: |$)/.exec(line)?.[1] ?? 0);
-    bus.get("subagent:async-started")({ id: "r-poll", sessionId: session });
-    if (!(await until(() => row().includes("100k")))) bad(`the watcher failure lost the child spend: ${row()}`);
-    // A real span between the samples, which is what the watcher would have fed.
-    await new Promise((resolve) => setTimeout(resolve, 1100));
-    write("running", 45_000, 108_000);
-    if (!(await until(() => rate(row()) > 0))) bad(`the fs.watch error stopped the throughput: ${row()}`);
-    if (!(rate(row()) > 1000 && rate(row()) < 6000)) bad(`the sampled rate is not the 5k delta: ${row()}`);
-    // The same file then says the run is finished. It leaves the count and takes
-    // its poller with it, with no lifecycle event involved.
-    write("complete", 45_000, 108_000);
-    if (!(await until(() => row().includes("sub 0/3")))) bad(`finished run still counted: ${row()}`);
-    // A poller that outlived the run, or the footer it belongs to, picks this up
-    // and revives the figure.
-    write("running", 90_000, 200_000);
-    footer.dispose();
-    await new Promise((resolve) => setTimeout(resolve, 2500));
-    if (row().includes("200k")) bad(`the poller outlived the run and the footer: ${row()}`);
-    chmodSync(dir, 0o700);
-  '
-  chmod 700 "$run_dir" 2>/dev/null || true
-  [ "$status" -eq 0 ] || fail "lean-footer watcher fallback checks failed: $output"
-  [[ "$output" != *"SKIP fs.watch"* ]] || skip "${output#*SKIP }"
-}
-
-@test "pi lean-footer adopts only live runs of its own session and marks an unresolved preset" {
-  require_cmd node
-  local src="$REPO_ROOT/home/private_dot_config/exact_pi/exact_agent/extensions/lean-footer/index.ts"
-  local agent="$BATS_TEST_TMPDIR/agent" repo="$BATS_TEST_TMPDIR/repo"
-  assert_file_exists "$src"
-  footer_stub_tui
-  mkdir -p "$agent/extensions/lean-footer" "$agent/extensions/subagent" "$repo"
-  cp "$src" "$agent/extensions/lean-footer/index.ts"
-  printf '%s\n' '{"maxActiveAsyncRunsPerSession":5}' >"$agent/extensions/subagent/config.json"
-  # Two presets, one orchestrator route: nothing in the route says which was chosen.
-  cat >"$agent/presets.json" <<'EOF'
-{
-  "balanced": { "orchestrator": "provA/big-model:high", "fixer": "provA/medium-model:medium" },
-  "deepseek": { "orchestrator": "provA/big-model:high", "fixer": "provC/medium-model:medium" }
-}
-EOF
-
-  run node --input-type=module -e '
-    process.env.AGENT_SANDBOX = "1";
-    process.env.TMPDIR = "'"$BATS_TEST_TMPDIR"'/tmp";
-    const { mkdirSync, writeFileSync } = await import("node:fs");
-    const { default: leanFooter } = await import("'"$agent"'/extensions/lean-footer/index.ts");
-    const bad = (why) => { console.error(why); process.exit(1); };
-    const session = "'"$repo"'/sess-1.jsonl";
-    const runs = `${process.env.TMPDIR}/pi-subagents-uid-0/async-subagent-runs`;
-    const write = (id, state, sessionId) => {
-      mkdirSync(`${runs}/${id}`, { recursive: true });
-      writeFileSync(`${runs}/${id}/status.json`, JSON.stringify({ runId: id, state, ...(sessionId ? { sessionId } : {}), steps: [] }));
-    };
-    write("r-queued", "queued", session);
-    write("r-paused", "paused", session);
-    write("r-done", "complete", session);
-    write("r-anon", "running", null);
-    write("r-other", "running", "other-session");
-    // Not our shape at all: `steps` is a number. This file is read from inside the
-    // watcher callback, where a thrown TypeError would take the session down.
-    mkdirSync(`${runs}/r-bad`, { recursive: true });
-    writeFileSync(`${runs}/r-bad/status.json`, JSON.stringify({ runId: "r-bad", state: "running", sessionId: session, steps: 5 }));
-    const make = async (history) => {
-      const events = new Map();
-      let factory = null;
-      const ctx = {
-        hasUI: true,
-        model: { provider: "provA", id: "big-model" },
-        thinkingLevel: "high",
-        sessionManager: {
-          getEntries: () => history,
-          getCwd: () => "'"$repo"'",
-          getSessionFile: () => session,
-          getSessionId: () => "s-1",
-        },
-        getContextUsage: () => null,
-        ui: { notify: () => {}, setFooter: (fn) => { factory = fn; } },
-      };
-      leanFooter({
-        on: (name, fn) => events.set(name, fn),
-        events: { on: () => {} },
-        registerCommand: () => {},
-        setModel: async () => true,
-        setThinkingLevel: () => {},
-        appendEntry: () => {},
-        getThinkingLevel: () => "high",
-      });
-      await events.get("session_start")({}, ctx);
-      if (typeof factory !== "function") bad("session_start installed no footer");
-      const footer = factory(
-        { requestRender: () => {} },
-        { fg: (role, text) => text },
-        { getGitBranch: () => null, getExtensionStatuses: () => new Map(), onBranchChange: () => () => {} },
-      );
-      return () => footer.render(120)[0];
-    };
-    // A /reload replays no lifecycle events, so the run tree is the only source:
-    // queued, paused and the unreadable one are live work this session owns; a
-    // finished run, an untagged run and a run belonging to another session are not.
-    // The unreadable one is counted and shows no tokens, which is all a file that
-    // is not our shape may do.
-    const row = await make([]);
-    if (!row().includes("⏵ sub 3/5")) bad(`resume did not adopt the live runs of this session: ${row()}`);
-    const until = async (needle) => {
-      for (let waited = 0; waited < 6000; waited += 100) {
-        if (row().includes(needle)) return true;
-        await new Promise((resolve) => setTimeout(resolve, 100));
-      }
-      return false;
-    };
-    // The watcher an adopted run got is live, and a terminal status retires it
-    // without any lifecycle event: only the paused run is left.
-    write("r-queued", "complete", session);
-    if (!(await until("⏵ sub 2/5"))) bad(`the terminal status did not retire the adopted run: ${row()}`);
-    // Two presets share the route, so the shown name is a guess and says so.
-    if (!row().includes("balanced? ·")) bad(`an unresolved preset match was drawn as a choice: ${row()}`);
-    // /preset is the only thing that can tell the two apart, and it survives resume.
-    const chosen = await make([{ type: "custom", customType: "lean-preset", data: { name: "deepseek" } }]);
-    if (!chosen().includes("deepseek ·")) bad(`the persisted preset was not restored: ${chosen()}`);
-  '
-  [ "$status" -eq 0 ] || fail "lean-footer adoption and preset-ambiguity checks failed: $output"
-}
-
 @test "nono pi profile leaves the applied pi config writable (write protection is unmet)" {
   # No ai-toolchain gate, unlike the probes above: what this reads is the applied
   # nono profile and the applied config, and both are guarded below.
@@ -1636,12 +994,16 @@ import sys, tomllib
 print(" ".join(tomllib.load(open(sys.argv[1], "rb"))["ai"]["profiles"]))
 PY
 )"
-  workers="$(python3 - "$REPO_ROOT/home/.chezmoidata/ai/roles.toml" <<'PY'
-import sys, tomllib
+  # Subagent roles are the roles that ship a pi agent template: pi renders the
+  # main-session role as APPEND_SYSTEM.md, so it has none.
+  workers="$(python3 - "$REPO_ROOT/home/.chezmoidata/ai/roles.toml" "$REPO_ROOT/home/private_dot_config/exact_pi/exact_agent/exact_agents" <<'PY'
+import pathlib, sys, tomllib
 ai = tomllib.load(open(sys.argv[1], "rb"))["ai"]
-print(" ".join(sorted(r for r, rd in ai["roles"].items() if rd["tools"] != "manage")))
+out = pathlib.Path(sys.argv[2])
+print(" ".join(sorted(r for r in ai["roles"] if (out / f"{r}.md.tmpl").exists())))
 PY
 )"
+  [ -n "$workers" ] || fail "no role ships a pi agent template"
   for prof in $profiles; do
     for role in $workers; do
       file="$out/pi-$prof-$role.md"

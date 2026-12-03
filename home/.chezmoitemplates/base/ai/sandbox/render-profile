@@ -32,11 +32,8 @@
 
 {{- $hosts := includeTemplate "base/ai/sandbox/allow-domains" (dict "root" $root "agent" $agent) | mustFromJson -}}
 
-{{- /* Localhost ports reachable past the proxy: data ports (engram) plus the
-  local model gateway's port from ai.serving.local. */ -}}
+{{- /* Localhost ports reachable past the proxy are literal in sandbox.toml. */ -}}
 {{- $ports := index $s "open_port" | default list -}}
-{{- $localPort := dig "ai" "profiles" $root.host.profile "serving" "local" "port" 0 $root -}}
-{{- if $localPort -}}{{- $ports = append $ports $localPort -}}{{- end -}}
 
 {{- $names := list -}}
 {{- $routes := dict -}}

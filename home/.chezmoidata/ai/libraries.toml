@@ -31,7 +31,6 @@ include = [
   "ce-worktree",
   "lfg"
 ]
-prefix = "skills"
 repository = "compound-engineering"
 
 [ai.libraries.skills.karpathy]
@@ -40,5 +39,4 @@ repository = "karpathy"
 
 [ai.libraries.skills.ponytail]
 include = ["ponytail"]
-prefix = "skills"
 repository = "ponytail"

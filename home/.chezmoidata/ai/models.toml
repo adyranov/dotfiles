@@ -1,28 +1,19 @@
 # Flat AI providers, serving endpoints, and profile presets.
-# Tier lists are ordered: index 0 is primary, remaining entries are fallbacks.
-# Format: "provider/model:thinking" (e.g. "openrouter/z-ai/glm-5.3:medium").
-
-[ai.presets.anthropic]
-claude_only = true
-
-[ai.presets.anthropic.tiers]
-big = ["anthropic/claude-opus-5-5:medium"]
-medium = ["anthropic/claude-sonnet-5-5:medium"]
-oracle = ["anthropic/claude-opus-5-5:high"]
-small = ["anthropic/claude-haiku-5-5:off"]
+# A preset maps every role to one "provider/model:thinking" route in pi's
+# provider ids; the profile's default_preset is the one its agent files render.
 
 # ── Personal profile ──────────────────────────────────────────────────────────
 [ai.profiles.personal]
-claude_preset = "anthropic"
 default_preset = "free"
 
 # Paused preset (comments sit on this header so toml-sort keeps them);
 # uncomment together with the openai-codex provider line. Needs ChatGPT.
-# [ai.profiles.personal.presets.openai.tiers]
-# big = ["openai-codex/gpt-6-luna:high"]
-# medium = ["openai-codex/gpt-6-luna:medium"]
-# oracle = ["openai-codex/gpt-6.1-sol:high"]
-# small = ["openai-codex/gpt-6-luna:off"]
+# [ai.profiles.personal.presets.openai]
+# explorer = "openai-codex/gpt-6-luna:off"
+# orchestrator = "openai-codex/gpt-6-luna:high"
+# researcher = "openai-codex/gpt-6-luna:off"
+# reviewer = "openai-codex/gpt-6.1-sol:high"
+# worker = "openai-codex/gpt-6-luna:medium"
 #
 # One lane: local inference. qwen3.8-flash-next is the strongest zero-cost model
 # available here, so the orchestrator, the workers and the reviewer all run on it;
@@ -30,14 +21,31 @@ default_preset = "free"
 # upgrade. Judgment that genuinely exceeds local lives in Claude Code on the Pro
 # plan (Opus, fixed $20, zero marginal), not in a paid pi oracle.
 #
-# Tiers differ by effort rather than by model: planning and review get the top
+# Roles differ by effort rather than by model: planning and review get the top
 # effort, implementation the middle, reading the low end. That keeps one model
 # loaded and one cache warm while still spending thinking where it matters.
-[ai.profiles.personal.presets.free.tiers]
-big = ["infer01/qwen3.8-flash-next:xhigh"]
-medium = ["infer01/qwen3.8-flash-next:medium"]
-oracle = ["infer01/qwen3.8-flash-next:xhigh"]
-small = ["infer01/qwen3.8-flash-next:low"]
+[ai.profiles.personal.presets.free]
+explorer = "infer01/qwen3.8-flash-next:low"
+orchestrator = "infer01/qwen3.8-flash-next:medium"
+researcher = "infer01/qwen3.8-flash-next:low"
+reviewer = "infer01/qwen3.8-flash-next:xhigh"
+worker = "infer01/qwen3.8-flash-next:medium"
+
+# pi-only lane to opencode-go's DeepSeek V4.1 Flash: one model, effort only, so a
+# switch costs nothing marginal ($0.15/$0.60 per 1M) and keeps one cache warm. The
+# levels are the ones this model takes: pi's fetched opencode-go catalogue gives it
+# a thinkingLevelMap of low|high|max, with medium and xhigh null, so the free
+# preset's ladder is mapped onto those three rather than copied.
+# pi_only: opencode-go reaches pi only, so Claude's settings never read this preset.
+# The orchestrator route is listed even here because /preset switches the main
+# session onto the preset.
+[ai.profiles.personal.presets.opencode-go]
+pi_only = true
+explorer = "opencode-go/deepseek-v4.1-flash:low"
+orchestrator = "opencode-go/deepseek-v4.1-flash:high"
+researcher = "opencode-go/deepseek-v4.1-flash:low"
+reviewer = "opencode-go/deepseek-v4.1-flash:max"
+worker = "opencode-go/deepseek-v4.1-flash:high"
 
 [ai.profiles.personal.providers]
 anthropic = ["claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5"]
@@ -53,11 +61,6 @@ openrouter = ["anthropic/claude-opus-5.5", "openai/gpt-6.2-astra", "openai/gpt-6
 [ai.profiles.personal.serving.infer01]
 base_url = "http://infer01:8080/v1"
 kind = "openai-compatible"
-# The only cap on requests sent to this endpoint: the shared subagent-limit
-# resolver reads it as the ceiling of the provider the preset routes to, and both
-# Claude and pi render that one number as their child concurrency. Presets with no
-# served provider fall back to a per-preset subagent_limit, then ai.subagent_limit.
-max_in_flight = 8
 
 [[ai.profiles.personal.serving.infer01.models]]
 chat_format = "qwen-chat-template"
@@ -100,36 +103,36 @@ reasoning = true
 sampling = { min_p = 0.0, presence_penalty = 1.5, repetition_penalty = 1.0, temperature = 1.0, top_k = 20, top_p = 0.95 }
 
 # Work policy: GitHub Copilot is the default lane; Cursor is a second, opt-in
-# preset on this profile only. Opus is disabled on this seat, so the oracle tier
-# is the seat's one frontier model at top effort rather than a second model that
+# preset on this profile only. Opus is disabled on this seat, so the reviewer runs
+# the seat's one frontier model at top effort rather than a second model that
 # cannot be selected.
 [ai.profiles.work]
 default_preset = "copilot"
 
-[ai.profiles.work.presets.copilot.tiers]
 # Copilot bills per token against 1,900 pooled credits a month (~4.7 sessions at
 # sol rates), so the orchestrator runs on terra: the same seat buys ~15 sessions,
-# and anything that genuinely needs the frontier model asks the oracle.
-big = ["github-copilot/gpt-6.1-terra:high"]
-medium = ["github-copilot/gpt-6.1-terra:medium"]
-oracle = ["github-copilot/gpt-6.2-sol:xhigh"]
-small = ["github-copilot/gpt-6-luna:low"]
+# and anything that genuinely needs the frontier model asks the reviewer.
+[ai.profiles.work.presets.copilot]
+explorer = "github-copilot/gpt-6-luna:low"
+orchestrator = "github-copilot/gpt-6.1-terra:high"
+researcher = "github-copilot/gpt-6-luna:low"
+reviewer = "github-copilot/gpt-6.2-sol:xhigh"
+worker = "github-copilot/gpt-6.1-terra:medium"
 
 # pi_only: only pi has a cursor provider (the route is a pi extension that owns its
-# own auth), so a preset marked pi_only is skipped wherever there is no cursor route.
+# own auth), so only pi reads this preset.
 [ai.profiles.work.presets.cursor]
 pi_only = true
-
 # Cursor's own catalogue, Pareto by capability. grok-4.5 and grok-4.6 are
 # dominated: same $2/$6 as grok-4.7 but older. Every id here is in Cursor's
-# included seat pool except grok-4.7-500k, the oracle tier's long-context
-# premium at $4/$12. Small reuses composer-2.5 on purpose — Cursor's own
+# included seat pool except grok-4.7-500k, the reviewer's long-context premium at
+# $4/$12. Reading and implementation reuse composer-2.5 on purpose — Cursor's own
 # cheap workhorse ($0.50/$2.50), exempt from Cursor's third-party token rate.
-[ai.profiles.work.presets.cursor.tiers]
-big = ["cursor/grok-4.7:high"]
-medium = ["cursor/composer-2.5:medium"]
-oracle = ["cursor/grok-4.7-500k:high"]
-small = ["cursor/composer-2.5:off"]
+explorer = "cursor/composer-2.5:off"
+orchestrator = "cursor/grok-4.7:high"
+researcher = "cursor/composer-2.5:off"
+reviewer = "cursor/grok-4.7-500k:high"
+worker = "cursor/composer-2.5:medium"
 
 # Two subscription lanes are excluded on purpose, not overlooked:
 # cursor: GO on terms only through `@cursor/sdk` with a member API key. pi has no

@@ -2,10 +2,9 @@
 # exact_ deletion law would remove them — data-loss risk.
 *.lock
 # pi-subagents fleet runtime state (created/ejected role files, run trees)
-# lands here. The roster role files are managed (rendered from
-# roles.toml by render-pi-role-agent), so re-include them by name. The
-# agents dir itself must stay unmatched (an ignored dir prunes child
-# re-inclusions), hence content patterns instead of agents/**.
+# lands here. The roster role files are managed (rendered from roles.toml), so
+# re-include them by name. The agents dir itself must stay unmatched (an ignored
+# dir prunes child re-inclusions), hence content patterns instead of agents/**.
 agents/*
 agents/**/*
 !agents/explorer.md
@@ -18,6 +17,7 @@ context-mode/
 cursor-sdk-context-windows.json
 extensions/*
 !extensions/lean-footer
+!extensions/lean-preset
 !extensions/lean-usage
 !extensions/subagent
 gentle-ai/
