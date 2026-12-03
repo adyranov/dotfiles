@@ -1,4 +1,4 @@
-{{- /* Shared AI skills, extensions, and local-LLM chat template. */ -}}
+{{- /* AI skill library (wired per harness, never auto-discovered), extensions, and local-LLM chat template. */ -}}
 {{- if .toolchains.ai }}
 {{- $libraries := .ai.libraries }}
 {{- $repos := get $libraries "repositories" | default dict }}
@@ -9,7 +9,7 @@
 {{-   range $sub := get $skill "include" | default list }}
 {{ includeTemplate "base/github/external" (dict
     "type" "archive"
-    "target" (printf ".config/agents/skills/%s" $sub)
+    "target" (printf ".local/share/agents/skills/%s" $sub)
     "repo" $repoRef
     "stripComponents" (add (len (splitList "/" $prefix)) 2)
     "include" (list (printf "*/%s/%s/**" $prefix $sub))

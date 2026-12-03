@@ -1,0 +1,7 @@
+{
+  "id": "sandbox-launch-wrap",
+  "name": "Sandbox launch wrap",
+  "requirements": {
+    "paseo": ">=0.18.0"
+  }
+}

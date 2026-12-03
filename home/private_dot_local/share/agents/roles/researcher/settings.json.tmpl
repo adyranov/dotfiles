@@ -1,0 +1,30 @@
+{{- /* Claude Code role settings. Claude's --settings is single-valued,
+    so this file replaces the DCG overlay instead of adding to it: it carries the
+    shared DCG body (the guard hook, the built-in sandbox off) and adds the role's
+    plugin and skill switches. Every plugin and every library skill the role does
+    not list is named off here — which turns those plugins' hooks off with them.
+    The user-level DCG hooks are not plugins and stay active. */ -}}
+{{- $rd := index .ai.roles "researcher" -}}
+{{- $claude := .ai.agents.claude -}}
+{{- $wantedPlugins := get $rd "claude_plugins" | default list -}}
+{{- $plugins := dict -}}
+{{- range $p := $claude.plugins.enabled -}}
+{{-   $toolchain := get $p "toolchain" | default "" -}}
+{{-   if or (not $toolchain) (get $.toolchains $toolchain) -}}
+{{-     $_ := set $plugins (printf "%s@%s" $p.id $p.marketplace) (has $p.id $wantedPlugins) -}}
+{{-   end -}}
+{{- end -}}
+{{- /* "*" is every library skill, so nothing is off; any other list turns off the
+    library skills it does not name. */ -}}
+{{- $wantedSkills := get $rd "skills" | default list -}}
+{{- $skills := dict -}}
+{{- range $_, $lib := .ai.libraries.skills -}}
+{{-   range $s := $lib.include | default list -}}
+{{-     if and (not (has "*" $wantedSkills)) (not (has $s $wantedSkills)) -}}
+{{-       $_ := set $skills $s "off" -}}
+{{-     end -}}
+{{-   end -}}
+{{- end -}}
+{{- /* The DCG body wins any key it shares, so a role can never weaken the guard. */ -}}
+{{- $dcg := includeTemplate "base/ai/dcg/claude-settings.json" (dict "root" .) | mustFromJson -}}
+{{- mergeOverwrite (dict "enabledPlugins" $plugins "skillOverrides" $skills) $dcg | toPrettyJson }}

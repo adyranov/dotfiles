@@ -1,0 +1,16 @@
+{{- /* base/ai/dcg/claude-settings.json — the DCG-managed body of Claude's settings.
+
+  ~/.config/dcg/ is read-only inside nono, so a hook named here survives a
+  session that rewrites its own settings file. A role launch needs the same body
+  inside the role's settings file, because Claude's --settings is single-valued:
+  a second flag replaces the first, it does not merge.
+
+  Args (dict): root — template data root. */ -}}
+{{- $home := .root.chezmoi.homeDir -}}
+{{- $cmd := printf "sh -c 'd=\"%s/.local/share/mise/installs/node\"; n=\"$d/lts/bin/node\"; [ -x \"$n\" ] || n=\"$d/latest/bin/node\"; [ -x \"$n\" ] || n=\"$(command -v node || true)\"; [ -x \"$n\" ] || { echo \"Blocked by DCG: node missing\" >&2; exit 2; }; env -u NODE_OPTIONS \"$n\" \"%s/.config/dcg/claude-guard.mjs\" || exit 2'" $home $home -}}
+{{- dict
+  "autoMode" (dict "allow" .root.ai.agents.claude.auto_mode.allow "environment" (list "$defaults" "Host containment: runs inside a nono sandbox with an egress allowlist"))
+  "disableAllHooks" false
+  "hooks" (dict "PreToolUse" (list (dict "hooks" (list (dict "command" $cmd "type" "command")) "matcher" "Bash|Monitor|Write|Edit|MultiEdit|NotebookEdit")))
+  "sandbox" (dict "enabled" false)
+  | toJson -}}

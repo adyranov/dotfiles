@@ -6,16 +6,33 @@
   the flattened egress allowlist, the agent's credential routes, and the env
   deny globs.
 
-  Args (dict): root — template data root; agent — agent name.
+  A pack may be a built-in nono profile name (`default`) when the upstream has no
+  pack for that agent; the agent then names the groups it needs itself, in the
+  optional ai.sandbox.agents.<agent>.groups list (nono's groups.include, where an
+  entry is a name or a { name, when } table). An agent without that list renders
+  exactly the profile it rendered before, with no groups key.
+
+  Args (dict): root — template data root; agent — agent name; tier — optional
+  role tier from ai.sandbox.tiers. A tier names the profile `<agent>-<tier>` and
+  adds its cwd level, its localhost ports and its credential claim to the same
+  overlay; every other grant is the default profile's.
 */ -}}
 {{- $root := .root -}}
 {{- $agent := .agent -}}
+{{- $tier := index . "tier" | default "" -}}
 {{- $s := $root.ai.sandbox -}}
 {{- $a := index (index $s "agents" | default dict) $agent | default dict -}}
 {{- if not (index $a "pack") -}}
 {{-   fail (printf "render-profile: ai.sandbox.agents.%s.pack is required" $agent) -}}
 {{- end -}}
 {{- $home := trimSuffix "/" $root.chezmoi.homeDir -}}
+
+{{- /* Tier overlay: cwd access and extra localhost ports. */ -}}
+{{- $t := dict -}}
+{{- if $tier -}}
+{{-   $t = index (index $s "tiers" | default dict) $tier | default dict -}}
+{{-   if not $t -}}{{- fail (printf "render-profile: ai.sandbox.tiers.%s is required" $tier) -}}{{- end -}}
+{{- end -}}
 
 {{- $fs := dict -}}
 {{- range $k := list "allow" "read" "allow_file" "read_file" "deny" "unix_socket_dir" -}}
@@ -33,15 +50,25 @@
 {{- $hosts := includeTemplate "base/ai/sandbox/allow-domains" (dict "root" $root "agent" $agent) | mustFromJson -}}
 
 {{- /* Localhost ports reachable past the proxy: data ports (engram) plus the
-  local model gateway's port from ai.serving.local. */ -}}
+  local model gateway's port from ai.serving.local, plus the tier's own. */ -}}
 {{- $ports := index $s "open_port" | default list -}}
+{{- if $tier -}}{{- $ports = concat $ports (index $t "open_port" | default list) -}}{{- end -}}
 {{- $localPort := dig "ai" "profiles" $root.host.profile "serving" "local" "port" 0 $root -}}
 {{- if $localPort -}}{{- $ports = append $ports $localPort -}}{{- end -}}
 
+{{- /* Credential routes: the agent's own, minus the routes another tier claims
+  exclusively. The default profile and the claiming tier keep them all. */ -}}
+{{- $claimed := dict -}}
+{{- range $name, $td := (index $s "tiers" | default dict) -}}
+{{-   range $c := (index $td "credentials" | default list) -}}
+{{-     $_ := set $claimed $c (append (index $claimed $c | default list) $name) -}}
+{{-   end -}}
+{{- end -}}
 {{- $names := list -}}
 {{- $routes := dict -}}
 {{- range $name, $route := (index $s "credentials" | default dict) -}}
-{{-   if has $agent (index $route "agents" | default list) -}}
+{{-   $mine := or (not $tier) (not (hasKey $claimed $name)) (has $tier (index $claimed $name)) -}}
+{{-   if and $mine (has $agent (index $route "agents" | default list)) -}}
 {{-     $names = append $names $name -}}
 {{-     $_ := set $routes $name (omit $route "agents") -}}
 {{-   end -}}
@@ -62,10 +89,18 @@
 {{- if $setVars -}}{{- $_ := set $envCfg "set_vars" $setVars -}}{{- end -}}
 {{- if index $s "case_insensitive_vars" -}}{{- $_ := set $envCfg "case_insensitive_vars" true -}}{{- end -}}
 {{- $profile := dict
-      "meta" (dict "name" $agent)
+      "meta" (dict "name" (ternary $agent (printf "%s-%s" $agent $tier) (not $tier)))
       "extends" (concat (list $a.pack) (index $s "extends" | default list))
       "filesystem" $fs
       "network" $network
       "environment" $envCfg
 -}}
+{{- with index $a "groups" -}}
+{{-   $_ := set $profile "groups" (dict "include" .) -}}
+{{- end -}}
+{{- if $tier -}}
+{{-   $access := index $t "workdir" -}}
+{{-   if not $access -}}{{- fail (printf "render-profile: ai.sandbox.tiers.%s.workdir is required" $tier) -}}{{- end -}}
+{{-   $_ := set $profile "workdir" (dict "access" $access) -}}
+{{- end -}}
 {{- $profile | toPrettyJson -}}

@@ -1,0 +1,4 @@
+{{- /* Paseo's provider id for one (agent, role) pair: "<agent>-<role>", except the
+  cursor harness, whose id is exactly "cursor" because Paseo selects its Cursor
+  client on the provider id alone. Args (dict): agent, role. */ -}}
+{{- if eq .agent "cursor" -}}cursor{{- else -}}{{ printf "%s-%s" .agent .role }}{{- end -}}

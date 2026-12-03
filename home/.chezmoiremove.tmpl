@@ -4,7 +4,7 @@ Never removes logins, sessions, or runtime state.
 Sole exception: a retired harness's whole tree is removed, including its stored
 credentials, because a stale credential must not survive on hosts that used them.
 */ -}}
-{{- /* Legacy executed caches moved out of ~/.cache (R8). */}}
+{{- /* Legacy executed caches moved out of ~/.cache. */}}
 .cache/gitstatus
 .cache/gitstatus/**
 .cache/p10k-*
@@ -39,7 +39,7 @@ credentials, because a stale credential must not survive on hosts that used them
 .config/iterm2/**
 .config/rpiv-ask-user-question
 .config/rpiv-ask-user-question/**
-{{- /* Retired pi-claude-bridge state directory (R22). */}}
+{{- /* Retired pi-claude-bridge state directory. */}}
 .local/state/pi/claude-bridge
 .local/state/pi/claude-bridge/**
 {{- /* Retired wget config (wget dropped from core packages). */}}
@@ -66,6 +66,14 @@ Library/Application Support/greyproxy
 .config/opencode/oh-my-opencode-slim/oracle_append.md
 .config/opencode/oh-my-opencode-slim/verifier_append.md
 .config/opencode/oh-my-opencode-slim/librarian_append.md
+{{- /* Retired shared skills folder: skills live in ~/.local/share/agents/skills
+       now, so the old library directory is pruned here. Claude's own skills
+       folder needs no entry: per-skill links replace the old directory symlink when
+       the exact_ dir applies. chezmoi hard-fails with "inconsistent state" when a
+       remove entry matches a managed target, so a retirement that becomes a managed
+       exact_ directory must never also appear in .chezmoiremove. */}}
+.config/agents/skills
+.config/agents/skills/**
 {{- /* Retired harness trees: whole trees, including their state
        dirs, pruned on the next apply. */}}
 .omp
@@ -99,6 +107,13 @@ Library/Application Support/greyproxy
 .config/claude/roles/**
 .config/claude/workflows/factory-deepwork.js
 .config/claude/hooks/dcg-guard.mjs
+{{- /* Retired Claude role agents: role agents now render into
+       ~/.local/share/agents/roles/<role>/.claude/agents/ and reach a session
+       through the launcher's --add-dir, so the config root must not keep a
+       second copy that a plain session could still start. That source dir is
+       gone, so nothing here is a managed target. */}}
+.config/claude/agents
+.config/claude/agents/**
 .config/claude/worker-settings.json
 .config/dcg/claude-worker-settings.json
 .config/pi/agent/extensions/dcg-guard.ts

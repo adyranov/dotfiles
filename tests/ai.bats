@@ -13,7 +13,16 @@ bats_require_minimum_version 1.5.0
 
   if toolchain_enabled claude; then
     assert_symlink_resolves "$HOME/.config/claude/CLAUDE.md" "$HOME/.config/agents/AGENTS.md"
-    assert_symlink_resolves "$HOME/.config/claude/skills" "$HOME/.config/agents/skills"
+    # The skills folder holds one link per default skill, each into the
+    # unreferenced library; no harness auto-discovers the library itself.
+    local skill
+    while read -r skill; do
+      assert_symlink_resolves "$HOME/.config/claude/skills/$skill" "$HOME/.local/share/agents/skills/$skill"
+    done <<<"$(python3 - "$REPO_ROOT/home/.chezmoidata/ai/agents/claude.toml" <<'PY'
+import sys, tomllib
+print("\n".join(tomllib.load(open(sys.argv[1], "rb"))["ai"]["agents"]["claude"]["skills"]))
+PY
+)"
     assert_symlink_resolves "$HOME/.config/claude/plugins" "$HOME/.local/share/claude/plugins"
   fi
   if toolchain_enabled pi; then
@@ -21,12 +30,12 @@ bats_require_minimum_version 1.5.0
   fi
 }
 
-@test "deleted library skills are absent from the applied shared skills tree" {
+@test "deleted library skills are absent from the installed skill library" {
   toolchain_enabled ai || skip "ai toolchain disabled"
   local dir survivors=""
   for dir in deepwork reflect step-back verification-planning; do
-    if [ -e "$HOME/.config/agents/skills/$dir" ]; then
-      survivors="$survivors $HOME/.config/agents/skills/$dir"
+    if [ -e "$HOME/.local/share/agents/skills/$dir" ]; then
+      survivors="$survivors $HOME/.local/share/agents/skills/$dir"
     fi
   done
   [ -z "$survivors" ] || fail "the deleted library's skills are still installed:$survivors"
@@ -111,7 +120,7 @@ bats_require_minimum_version 1.5.0
   '
   [ "$status" -eq 0 ] || fail "guard-core ReDoS timing guard failed: $output"
 
-  # DCG_BYPASS=1 in hook env cannot weaken dcg (U8/R11)
+  # DCG_BYPASS=1 in hook env cannot weaken dcg
   if command -v dcg >/dev/null 2>&1; then
     run bash -c 'printf %s "$1" | env DCG_BYPASS=1 node "$2"' _ '{"tool_name":"Bash","tool_input":{"command":"rm -rf ~"}}' "$hook"
     [ "$status" -eq 2 ] || fail "DCG_BYPASS=1 weakened guard (exit $status, want 2)"
@@ -145,6 +154,25 @@ bats_require_minimum_version 1.5.0
   # Benign write -> allowed (exit 0)
   run bash -c 'printf %s "$1" | node "$2"' _ "{\"tool_name\":\"Write\",\"tool_input\":{\"file_path\":\"src/app.ts\"},\"cwd\":\"$BATS_TEST_TMPDIR\"}" "$hook"
   [ "$status" -eq 0 ] || fail "benign write exited $status (want 0)"
+
+  # Cursor's beforeShellExecution hook speaks Cursor's contract, not exit codes:
+  # {permission} on stdout, deny-only (Cursor ignores ask), and exit 0 even when
+  # it blocks, so a hook answer never reads as a hook failure.
+  local cguard="$REPO_ROOT/home/private_dot_config/exact_dcg/cursor-guard.mjs"
+  node --check "$cguard"
+  run bash -c 'printf %s "$1" | node "$2"' _ 'not-json' "$cguard"
+  [ "$status" -eq 0 ] || fail "cursor-guard exited $status on bad input (want 0)"
+  [[ "$output" == *'{"permission":"deny"}'* ]] || fail "cursor-guard did not deny a malformed payload: $output"
+  run bash -c 'printf %s "$1" | node "$2"' _ '{"cwd":"/tmp"}' "$cguard"
+  [[ "$output" == *'{"permission":"deny"}'* ]] || fail "cursor-guard did not deny a commandless payload: $output"
+
+  if command -v dcg >/dev/null 2>&1; then
+    run bash -c 'printf %s "$1" | node "$2"' _ '{"command":"git push -f origin main","cwd":"/tmp"}' "$cguard"
+    [ "$status" -eq 0 ] || fail "cursor-guard exited $status on a denied command (want 0)"
+    [[ "$output" == *'{"permission":"deny"}'* ]] || fail "cursor-guard allowed a destructive command: $output"
+    run bash -c 'printf %s "$1" | node "$2"' _ '{"command":"ls -la","cwd":"/tmp"}' "$cguard"
+    [[ "$output" == *'{"permission":"allow"}'* ]] || fail "cursor-guard denied a benign command: $output"
+  fi
 }
 
 @test "agent launcher routes harnesses, verifies guardrail integrity, and refuses tampered configs" {
@@ -173,6 +201,17 @@ bats_require_minimum_version 1.5.0
 
   run "$bin" nonexistent-agent --help
   [ "$status" -ne 0 ] || fail "expected unknown agent subcommand to fail"
+
+  # Cursor signs in through the file credential store — the token stays in
+  # ~/.config/cursor-agent/auth.json, no config-dir variable redirects it, and
+  # nothing prints a secret (a CURSOR_API_KEY route is the documented fallback, not
+  # an export).
+  run env AGENT_HOST_ROOT="$fake_home" "$bin" cursor --print-env
+  [ "$status" -eq 0 ] || fail "agent cursor --print-env failed: $output"
+  printf '%s\n' "$output" | grep -Fqx 'export AGENT_CLI_CREDENTIAL_STORE="file"' \
+    || fail "cursor print_env does not select the file credential store: $output"
+  ! printf '%s' "$output" | grep -qE 'CURSOR_CONFIG_DIR|CURSOR_API_KEY' \
+    || fail "cursor print_env moves the config root or exports a token: $output"
 
   # Seed read-only dcg fixtures and verify startup check refuses non-worktree and tampered configs
   printf '// core\n' >"$fake_cfg/dcg/guard-core.mjs"
@@ -303,7 +342,7 @@ bats_require_minimum_version 1.5.0
   [ "$status" -eq 0 ] || fail "agent completion offered no candidates: $output"
 
   local c
-  for c in pi claude cc; do
+  for c in pi claude cc cursor; do
     printf '%s\n' "$output" | grep -qx "$c" || fail "completion lost the $c candidate: $output"
   done
   for c in omp oc opencode; do
@@ -556,15 +595,61 @@ STUB
   [ "$status" -ne 0 ] || fail "a lane holding another branch must be refused: $output"
   [[ "$output" == *"holds feature/login"* ]] || fail "refusal must name the branch held: $output"
 
-  # o. sa is reserved: branch wt/sa is a directory ref that would block every
-  #    wt/sa/* lane, and a name git cannot use as a branch is refused too
-  run env -u AGENT_SANDBOX PATH="$stub" XDG_CONFIG_HOME="$fake_cfg" "$bin" pi --no-sandbox -w sa
-  [ "$status" -ne 0 ] || fail "the reserved lane name sa must be refused: $output"
-  [[ "$output" == *"Reserved worktree name"* ]] || fail "expected a reserved-name refusal: $output"
-  [ ! -e "$root/sa" ] || fail "a refused name must not create a lane"
+  # o. a name git cannot use as a branch is refused. `sa` is no longer reserved:
+  #    pi-subagents' wt/sa/* lanes are retired, so it is an ordinary name, covered
+  #    by "agent launcher -w accepts sa as an ordinary lane name" below.
   run env -u AGENT_SANDBOX PATH="$stub" XDG_CONFIG_HOME="$fake_cfg" "$bin" pi --no-sandbox -w 'at@{0}'
   [ "$status" -ne 0 ] || fail "a branch-invalid worktree name must be refused: $output"
   [[ "$output" == *"not a valid git branch name"* ]] || fail "expected a branch-name refusal: $output"
+}
+
+@test "agent launcher -w accepts sa as an ordinary lane name" {
+  local bin="$REPO_ROOT/home/private_dot_local/exact_bin/executable_agent"
+  local cfg="$BATS_TEST_TMPDIR/xdg" stub="$BATS_TEST_TMPDIR/bin" repo="$BATS_TEST_TMPDIR/repo"
+  local cmd_name cmd_path parent root
+  mkdir -p "$cfg/dcg" "$stub" "$repo"
+  printf '// core\n' >"$cfg/dcg/guard-core.mjs"
+  printf '// pi\n' >"$cfg/dcg/pi-guard.ts"
+  cat >"$stub/pi" <<'STUB'
+#!/bin/sh
+printf 'cwd %s\n' "$(pwd)"
+STUB
+  # worktrunk stub: records its argv, then lays the lane out the way the pinned
+  # worktree-path config does (<parent>/<repo>.wt/<name>).
+  cat >"$stub/wt" <<'STUB'
+#!/bin/sh
+branch=$(eval printf '%s' "\${$#}")
+name=${branch#wt/}
+common=$(git rev-parse --path-format=absolute --git-common-dir)
+main=${common%/*}
+dir="${main%/*}/${main##*/}.wt/$name"
+case " $* " in *" --create "*) git branch "$branch" HEAD || exit 1 ;; esac
+git worktree add -q "$dir" "$branch" || exit 1
+printf 'wt argv %s\n' "$*"
+STUB
+  chmod +x "$stub/pi" "$stub/wt"
+  for cmd_name in uname git sh date sed mktemp grep rm mkdir rmdir awk env jq; do
+    cmd_path="$(command -v "$cmd_name" || true)"
+    [ -n "$cmd_path" ] && ln -sf "$cmd_path" "$stub/$cmd_name"
+  done
+  # -b: this sandbox's git defaults to master, and this case is about the name.
+  git -C "$repo" init -q -b main
+  git -C "$repo" config user.email test@example.com
+  git -C "$repo" config user.name test
+  printf 'a\n' >"$repo/a.txt"
+  git -C "$repo" add -A
+  git -C "$repo" commit -qm init
+  parent="$(cd "$repo/.." && pwd -P)"
+  repo="$parent/repo"
+  root="$parent/repo.wt"
+  cd "$repo"
+
+  run env -u AGENT_SANDBOX PATH="$stub" XDG_CONFIG_HOME="$cfg" "$bin" pi --no-sandbox -w sa
+  [ "$status" -eq 0 ] || fail "pi -w sa was refused: $output"
+  [[ "$output" == *"wt argv switch --create --no-cd --no-hooks --base "*" wt/sa"* ]] ||
+    fail "sa did not go through worktrunk as an ordinary lane: $output"
+  [[ "$output" == *"cwd $root/sa"* ]] || fail "the sa lane is not the session cwd: $output"
+  [ "$(git -C "$root/sa" rev-parse --abbrev-ref HEAD)" = "wt/sa" ] || fail "the sa lane is not on wt/sa"
 }
 
 @test "agent launcher -w with real worktrunk runs no repo hook on the host" {
@@ -720,6 +805,384 @@ STUB
     fail "a symlinked lane root must not be granted through: $output"
   [[ "$output" == *"--allow $repo/.git "* ]] ||
     fail "a dropped lane grant must not drop the git grant: $output"
+}
+
+@test "agent launcher starts role sessions and tiered commands, and refuses every unsandboxed role path" {
+  local bin="$REPO_ROOT/home/private_dot_local/exact_bin/executable_agent"
+  local home="$BATS_TEST_TMPDIR/home" cfg="$BATS_TEST_TMPDIR/xdg" data="$BATS_TEST_TMPDIR/data"
+  local repo="$BATS_TEST_TMPDIR/repo" lane="$BATS_TEST_TMPDIR/lane" stub="$BATS_TEST_TMPDIR/home/.local/bin"
+  local skills="$BATS_TEST_TMPDIR/skills" exts="$BATS_TEST_TMPDIR/pi-extensions"
+  local argv="$BATS_TEST_TMPDIR/nono.argv" calls="$BATS_TEST_TMPDIR/nono.calls" eng="$BATS_TEST_TMPDIR/engram.calls"
+  local harness="$BATS_TEST_TMPDIR/harness.argv" want before cmd_name cmd_path
+  mkdir -p "$cfg/dcg" "$cfg/claude" "$cfg/pi/agent/roles" "$cfg/agents" "$home" "$repo" "$stub" \
+    "$data/agents/roles/reviewer" "$skills/ce-work" "$skills/ce-debug" \
+    "$exts/gentle-engram" "$exts/pi-lens/dist"
+
+  # Everything the launcher inspects before a role launch: the DCG guards (their
+  # files must exist and Claude's self-test must pass), the config root, and the
+  # rendered role table with its absolute paths, exactly as roles.json.tmpl
+  # writes them.
+  printf '// core\n' >"$cfg/dcg/guard-core.mjs"
+  printf '// pi\n' >"$cfg/dcg/pi-guard.ts"
+  printf '// guard\n' >"$cfg/dcg/claude-guard.mjs"
+  printf '{}\n' >"$cfg/dcg/claude-settings.json"
+  printf '{"hooks":{"PreToolUse":[{"hooks":[{"command":"node ~/.config/dcg/claude-guard.mjs"}]}]}}\n' >"$cfg/claude/settings.json"
+  # Cursor's guardrail pair: the guard the hook runs, and the hook file that puts
+  # it in front of Cursor's shell commands.
+  mkdir -p "$cfg/cursor-agent"
+  printf '// cursor guard\n' >"$cfg/dcg/cursor-guard.mjs"
+  printf '%s\n' '{"version":1,"hooks":{"beforeShellExecution":[{"command":"sh -c n=$(command -v node) $XDG_CONFIG_HOME/dcg/cursor-guard.mjs"}]}}' >"$cfg/cursor-agent/hooks.json"
+  printf 'worker role prompt\n' >"$cfg/pi/agent/roles/worker.md"
+  printf 'reviewer role prompt\n' >"$cfg/pi/agent/roles/reviewer.md"
+  printf 'orchestrator role prompt\n' >"$cfg/pi/agent/roles/orchestrator.md"
+  printf '{"skillOverrides":{}}\n' >"$data/agents/roles/reviewer/settings.json"
+  cat >"$cfg/agents/roles.json" <<JSON
+{
+  "roles": {
+    "orchestrator": {"claude_plugins": [], "extensions": [], "model": "big:medium", "prompt": "$cfg/pi/agent/roles/orchestrator.md", "provider": "anthropic", "sandbox": "orchestrator", "skills": [], "tools": ["read", "bash"]},
+    "reviewer": {"claude_plugins": ["engram"], "extensions": [], "model": "frontier:high", "prompt": "$cfg/pi/agent/roles/reviewer.md", "provider": "openrouter", "sandbox": "readonly", "skills": [], "tools": ["read", "grep"]},
+    "worker": {"claude_plugins": ["engram"], "extensions": ["$exts/gentle-engram/index.ts", "$exts/pi-lens/dist/index.js"], "model": "medium:high", "prompt": "$cfg/pi/agent/roles/worker.md", "provider": "local", "sandbox": "worker", "skills": ["$skills/ce-work", "$skills/ce-debug"], "tools": ["read", "edit", "write", "bash"]}
+  }
+}
+JSON
+
+  # Stub binaries: nono records its argv one per line and never sandboxes, the
+  # harness stubs would print their argv if anything reached them, engram/curl
+  # satisfy the supervision probe without a real daemon, and pkill/pgrep never
+  # signal one. The stub dir is $HOME/.local/bin, so the launcher's PATH
+  # bootstrap is what finds nono when PATH is launchd's.
+  cat >"$stub/nono" <<'STUB'
+#!/bin/sh
+: >"$NONO_ARGV"
+for a in "$@"; do printf '%s\n' "$a" >>"$NONO_ARGV"; done
+printf 'x\n' >>"$NONO_CALLS"
+STUB
+  for a in pi claude cursor-agent; do
+    printf '#!/bin/sh\nprintf "%s argv %%s\\n" "$*"\n' "$a" >"$stub/$a"
+  done
+  cat >"$stub/engram" <<'STUB'
+#!/bin/sh
+printf 'x\n' >>"$ENGRAM_CALLS"
+printf 'engram-stub 0.0.0\n'
+STUB
+  printf '#!/bin/sh\nexit 0\n' >"$stub/curl"
+  printf '#!/bin/sh\nexit 1\n' >"$stub/pgrep"
+  printf '#!/bin/sh\nexit 0\n' >"$stub/pkill"
+  chmod +x "$stub/nono" "$stub/pi" "$stub/claude" "$stub/cursor-agent" "$stub/engram" "$stub/curl" "$stub/pgrep" "$stub/pkill"
+  for cmd_name in uname git jq node sh mkdir cat stat seq sed grep awk tr rm mktemp date readlink head tail sort find nohup env; do
+    cmd_path="$(command -v "$cmd_name" || true)"
+    [ -n "$cmd_path" ] && ln -sf "$cmd_path" "$stub/$cmd_name"
+  done
+  export NONO_ARGV="$argv" NONO_CALLS="$calls" ENGRAM_CALLS="$eng"
+
+  # A throwaway repo plus one linked worktree: a role session refuses the
+  # primary checkout, where the git dir is the common dir.
+  git -C "$repo" init -q -b main
+  git -C "$repo" config user.email test@example.com
+  git -C "$repo" config user.name test
+  printf 'a\n' >"$repo/a.txt"
+  git -C "$repo" add -A
+  git -C "$repo" commit -qm init
+  git -C "$repo" worktree add -q "$lane" -b wt/lane HEAD
+
+  # The fixture host: the stub dir leads PATH, so no case can reach the host's
+  # real nono, engram or harnesses, and launchd_path reaches that dir only
+  # through the launcher's own bootstrap.
+  launch() {
+    env -u AGENT_SANDBOX HOME="$home" PATH="$stub:$PATH" XDG_CONFIG_HOME="$cfg" \
+      XDG_DATA_HOME="$data" XDG_STATE_HOME="$home/.local/state" ENGRAM_PORT=59436 "$bin" "$@"
+  }
+  launchd_path() {
+    env -u AGENT_SANDBOX HOME="$home" PATH=/usr/bin:/bin XDG_CONFIG_HOME="$cfg" \
+      XDG_DATA_HOME="$data" XDG_STATE_HOME="$home/.local/state" ENGRAM_PORT=59436 "$bin" "$@"
+  }
+  # What the launcher hands the harness: nono's own read/allow grants follow the
+  # `--`, so the harness argv starts at the harness word itself.
+  harness_argv() {
+    awk -v bin="$1" '/^--$/ { seen = 1 } seen && $0 == bin { go = 1 } go' "$argv" >"$harness"
+  }
+  argval() { awk -v want="$1" 'prev == want { print; exit } { prev = $0 }' "$2"; }
+  runs() { grep -c '' "$1" 2>/dev/null || true; }
+
+  # 1. pi worker: the worker tier, then the role's own argv in the listed order, with
+  #    Paseo's appended --mode last and nothing on stdout before the harness.
+  cd "$lane"
+  run --separate-stderr launch pi --role worker --mode rpc
+  [ "$status" -eq 0 ] || fail "pi worker role launch failed: $stderr"
+  [ -z "$output" ] || fail "a role launch wrote to stdout before the harness: $output"
+  [[ "$stderr" == *"Launch: nono run --profile pi-worker"* ]] || fail "pi worker did not head for the worker tier: $stderr"
+  # The pack hint names the harness's own pack, never the tier profile this
+  # launch loads: a worker told to pull `nolabs-ai/pi-worker` pulls nothing.
+  [[ "$stderr" == *"nono pack nolabs-ai/pi is not installed"* ]] ||
+    fail "the pack hint did not name the pi pack: $stderr"
+  [[ "$stderr" != *"nolabs-ai/pi-worker"* ]] ||
+    fail "the pack hint named the tier profile, not the harness: $stderr"
+  [ "$(argval --profile "$argv")" = pi-worker ] || fail "pi worker selected the wrong tier: $(cat "$argv")"
+  harness_argv pi
+  want="$(printf '%s\n' pi -ne -ns -e builtin:mcp \
+    --skill "$skills/ce-work" --skill "$skills/ce-debug" \
+    --extension "$exts/gentle-engram/index.ts" --extension "$exts/pi-lens/dist/index.js" \
+    --extension "$cfg/dcg/pi-guard.ts" --tools 'read,edit,write,bash' \
+    --provider local --model medium:high --append-system-prompt 'worker role prompt' --mode rpc)"
+  [ "$(cat "$harness")" = "$want" ] || fail "pi worker argv is wrong:
+$(cat "$harness")"
+
+  # 2. claude reviewer: the readonly tier, one --settings (the role folder's),
+  #    and the role flags that scope its agents, tools and permission mode. No
+  #    prompt flag at all: --agent carries the role body and the Paseo addendum.
+  run --separate-stderr launch claude --role reviewer
+  [ "$status" -eq 0 ] || fail "claude reviewer role launch failed: $stderr"
+  [ "$(argval --profile "$argv")" = claude-readonly ] || fail "claude reviewer selected the wrong tier: $(cat "$argv")"
+  [[ "$stderr" == *"nono pack nolabs-ai/claude is not installed"* ]] ||
+    fail "the pack hint did not name the claude pack: $stderr"
+  [[ "$stderr" != *"nolabs-ai/claude-readonly"* ]] ||
+    fail "the pack hint named the tier profile, not the harness: $stderr"
+  harness_argv claude
+  want="$(printf '%s\n' claude --add-dir "$data/agents/roles/reviewer" --agent reviewer \
+    --settings "$data/agents/roles/reviewer/settings.json" --disallowedTools Agent \
+    --permission-mode bypassPermissions)"
+  [ "$(cat "$harness")" = "$want" ] || fail "claude reviewer argv is wrong:
+$(cat "$harness")"
+  [ "$(grep -c -Fx -- --settings "$harness")" = 1 ] || fail "claude reviewer holds more than one --settings: $(cat "$harness")"
+  ! grep -q -- '--append-system-prompt' "$harness" ||
+    fail "claude role launch appended a prompt the agent file already carries: $(cat "$harness")"
+
+  # 2b. cursor orchestrator: the only tier Cursor renders, with the
+  #     workspace-trust flag and nothing else — the role prompt arrives through
+  #     the Paseo agent profile, and its skills stay at the default list.
+  run --separate-stderr launch cursor --role orchestrator acp
+  [ "$status" -eq 0 ] || fail "cursor orchestrator role launch failed: $stderr"
+  [ -z "$output" ] || fail "a cursor role launch wrote to stdout before the harness: $output"
+  [ "$(argval --profile "$argv")" = cursor-orchestrator ] || fail "cursor orchestrator selected the wrong tier: $(cat "$argv")"
+  harness_argv cursor-agent
+  [ "$(cat "$harness")" = "$(printf '%s\n' cursor-agent --trust acp)" ] || fail "cursor orchestrator argv is wrong:
+$(cat "$harness")"
+  # Cursor's profile extends nono's built-in `default`, so no pack hint may name
+  # a pack that does not exist.
+  [[ "$stderr" != *"nono pack"* ]] || fail "cursor got a hint for a pack it has no: $stderr"
+
+  # A host whose cursor guard is gone refuses before nono: with no guard file the
+  # hook cannot answer, so every shell command Cursor runs would be unguarded.
+  mv "$cfg/dcg/cursor-guard.mjs" "$cfg/dcg/cursor-guard.mjs.hold"
+  before="$(runs "$calls")"
+  run --separate-stderr launch cursor --role orchestrator acp
+  mv "$cfg/dcg/cursor-guard.mjs.hold" "$cfg/dcg/cursor-guard.mjs"
+  [ "$status" -ne 0 ] || fail "cursor started with no cursor-guard.mjs: $output"
+  [[ "$stderr" == *"Guardrail missing"* && "$stderr" == *"cursor-guard.mjs"* ]] ||
+    fail "expected a missing-guard refusal naming the cursor guard: $stderr"
+  [ "$(runs "$calls")" = "$before" ] || fail "a cursor launch refused for its guard still exec'd nono"
+
+  # A non-orchestrator tier is not rendered for cursor, so a role launch dies
+  # before nono instead of starting a sandbox the profile cannot name.
+  before="$(runs "$calls")"
+  run --separate-stderr launch cursor --role worker
+  [ "$status" -ne 0 ] || fail "--role worker was accepted for cursor: $output"
+  [[ "$stderr" == *"has no cursor tier"* ]] || fail "expected a cursor tier refusal: $stderr"
+  [ "$(runs "$calls")" = "$before" ] || fail "a refused cursor role launch still exec'd nono"
+
+  # 3. a default claude launch keeps the DCG settings file and takes no
+  #    permission mode (only a role session bypasses prompts).
+  run --separate-stderr launch claude
+  [ "$status" -eq 0 ] || fail "default claude launch failed: $stderr"
+  harness_argv claude
+  [ "$(argval --settings "$harness")" = "$cfg/dcg/claude-settings.json" ] ||
+    fail "the default claude launch lost its DCG settings: $(cat "$harness")"
+  [ "$(grep -c -Fx -- --settings "$harness")" = 1 ] || fail "the default claude launch holds more than one --settings: $(cat "$harness")"
+  ! grep -qF -- --permission-mode "$harness" || fail "a default claude launch must take no permission mode: $(cat "$harness")"
+  [ -z "$(grep -F -- --agent "$harness" || true)" ] || fail "a default claude launch must name no role agent: $(cat "$harness")"
+
+  # 4. every unsandboxed role path refuses before any exec, on stderr.
+  cd "$repo"
+  before="$(runs "$calls")"
+  run --separate-stderr launch pi --role worker --no-sandbox
+  [ "$status" -ne 0 ] || fail "--role accepted --no-sandbox: $output"
+  [ -z "$output" ] || fail "a refusal wrote to stdout: $output"
+  [[ "$stderr" == *"--role refuses --no-sandbox"* ]] || fail "expected a --no-sandbox refusal: $stderr"
+
+  run --separate-stderr launch pi --role worker -w
+  [ "$status" -ne 0 ] || fail "--role accepted -w: $output"
+  [[ "$stderr" == *"--role refuses -w"* ]] || fail "expected a -w refusal: $stderr"
+
+  run --separate-stderr launch pi --role worker
+  [ "$status" -ne 0 ] || fail "--role accepted the primary checkout: $output"
+  [[ "$stderr" == *"--role refuses the primary checkout"* ]] || fail "expected a primary-checkout refusal: $stderr"
+
+  # A host with no nono anywhere: a bare $HOME holds no ~/.local/bin, so the
+  # PATH bootstrap has nothing to find.
+  local bare_home="$BATS_TEST_TMPDIR/no-nono-home"
+  mkdir -p "$bare_home"
+  run --separate-stderr env -u AGENT_SANDBOX HOME="$bare_home" PATH=/usr/bin:/bin \
+    XDG_CONFIG_HOME="$cfg" XDG_DATA_HOME="$data" "$bin" pi --role worker
+  [ "$status" -ne 0 ] || fail "--role accepted a nono-absent host: $output"
+  [[ "$stderr" == *"--role needs nono"* ]] || fail "expected a nono refusal: $stderr"
+
+  run --separate-stderr launch pi --role nope
+  [ "$status" -ne 0 ] || fail "an unknown role was accepted: $output"
+  [[ "$stderr" == *'unknown role "nope"'* ]] || fail "expected an unknown-role refusal: $stderr"
+  [[ "$stderr" == *"known roles are orchestrator, reviewer, worker"* ]] || fail "the unknown-role refusal must name the known roles: $stderr"
+  [ "$(runs "$calls")" = "$before" ] || fail "a refused role launch still exec'd nono"
+
+  # 5. exec: a plain command in a tier, with no agent's supervision, guards or
+  #    harness argv around it.
+  before="$(runs "$eng")"
+  run --separate-stderr launch exec --tier worker -- sh -c true
+  [ "$status" -eq 0 ] || fail "agent exec --tier worker failed: $stderr"
+  [ -z "$output" ] || fail "agent exec wrote to stdout: $output"
+  [ "$(argval --profile "$argv")" = pi-worker ] || fail "agent exec did not use the worker tier: $(cat "$argv")"
+  grep -Fxq true "$argv" || fail "agent exec did not hand the command to nono: $(cat "$argv")"
+  ! grep -qF pi-guard.ts "$argv" || fail "agent exec loaded the DCG guard extension: $(cat "$argv")"
+  ! grep -qiF engram "$argv" || fail "agent exec put an engram word in the argv: $(cat "$argv")"
+  [ "$(runs "$eng")" = "$before" ] || fail "agent exec supervised engram"
+
+  run --separate-stderr launch exec -- sh -c true
+  [ "$status" -ne 0 ] || fail "agent exec accepted a missing --tier: $output"
+  [[ "$stderr" == *"--tier"* ]] || fail "expected a --tier refusal: $stderr"
+  run --separate-stderr launch exec --tier bogus -- sh -c true
+  [ "$status" -ne 0 ] || fail "agent exec accepted an unknown tier: $output"
+  [[ "$stderr" == *"unknown tier"* ]] || fail "expected an unknown-tier refusal: $stderr"
+
+  # 6. launchd's PATH: the bootstrap adds ~/.local/bin, so the role
+  #    path finds nono and jq from the stub dir alone, and the exec path runs the
+  #    stub nono itself. A whole role launch cannot run here: on that PATH the
+  #    host's real curl shadows the stub and nothing answers the engram probe.
+  cd "$lane"
+  run --separate-stderr launchd_path pi --role nope
+  [ "$status" -ne 0 ] || fail "a role launch on launchd's PATH found no nono: $stderr"
+  [[ "$stderr" == *'unknown role "nope"'* ]] || fail "the bootstrap did not find nono and jq: $stderr"
+  before="$(runs "$calls")"
+  run --separate-stderr launchd_path exec --tier readonly -- sh -c true
+  [ "$status" -eq 0 ] || fail "agent exec on launchd's PATH failed: $stderr"
+  [ "$(argval --profile "$argv")" = pi-readonly ] || fail "the bootstrap did not reach nono: $stderr"
+  [ "$(runs "$calls")" = "$((before + 1))" ] || fail "the bootstrap found no nono to exec"
+
+  # 7. Manifest check: a default or orchestrator launch checks the managed files,
+  #    a mismatch refuses and names the file, and a worker never reads it.
+  local manifest="$data/agents/managed.sha256" target="$cfg/agents/roles.json"
+  if command -v sha256sum >/dev/null 2>&1; then
+    digest() { sha256sum "$1" | awk '{ print $1 }'; }
+  else
+    digest() { shasum -a 256 "$1" | awk '{ print $1 }'; }
+  fi
+  printf '%s  %s\n' "$(digest "$target")" "$target" >"$manifest"
+  run --separate-stderr launch pi
+  [ "$status" -eq 0 ] || fail "a default launch refused a matching manifest: $stderr"
+  [ "$(argval --profile "$argv")" = pi ] || fail "a default launch selected the wrong profile: $(cat "$argv")"
+  run --separate-stderr launch pi --role orchestrator --mode rpc
+  [ "$status" -eq 0 ] || fail "an orchestrator launch refused a matching manifest: $stderr"
+  [ "$(argval --profile "$argv")" = pi-orchestrator ] || fail "an orchestrator launch selected the wrong tier: $(cat "$argv")"
+
+  printf '%064d  %s\n' 0 "$target" >"$manifest"
+  run --separate-stderr launch pi
+  [ "$status" -ne 0 ] || fail "a default launch ignored managed config drift: $output"
+  [[ "$stderr" == *"Managed config drift"* && "$stderr" == *"$target"* ]] || fail "the drift refusal must name the file: $stderr"
+  before="$(runs "$calls")"
+  run --separate-stderr launch pi --role worker --mode rpc
+  [ "$status" -eq 0 ] || fail "a worker role launch read the managed manifest: $stderr"
+  [ "$(argval --profile "$argv")" = pi-worker ] || fail "a worker role launch lost its tier: $(cat "$argv")"
+  [ "$(runs "$calls")" = "$((before + 1))" ] || fail "a worker role launch did not exec nono"
+
+  # 7b. The extensions tree is a closed set: one `# extensions-root` dir plus one
+  #     `# extensions-file` per recorded file. A matching listing launches, an
+  #     unlisted file and a listed file gone from disk each refuse and name the
+  #     path, and an older hash-only manifest verifies nothing and says nothing.
+  local ext_root="$exts" extra="$exts/planted.mjs"
+  local ext_a="$exts/gentle-engram/index.ts" ext_b="$exts/pi-lens/dist/index.js"
+  printf '// engram\n' >"$ext_a"
+  printf '// lens\n' >"$ext_b"
+  ext_manifest() {
+    {
+      printf '%s  %s\n' "$(digest "$target")" "$target"
+      printf '# extensions-root %s\n# extensions-file %s\n# extensions-file %s\n' "$ext_root" "$ext_a" "$ext_b"
+    } >"$manifest"
+  }
+
+  ext_manifest
+  run --separate-stderr launch pi
+  [ "$status" -eq 0 ] || fail "a launch refused a matching extensions listing: $stderr"
+
+  printf '// planted\n' >"$extra"
+  run --separate-stderr launch pi
+  [ "$status" -ne 0 ] || fail "a launch accepted an extension the manifest never lists: $output"
+  [[ "$stderr" == *"Managed config drift"* && "$stderr" == *"$extra"* ]] ||
+    fail "the extra-extension refusal must name the file: $stderr"
+
+  rm -f "$extra" "$ext_a"
+  ext_manifest
+  run --separate-stderr launch pi
+  [ "$status" -ne 0 ] || fail "a launch accepted a listed extension gone from disk: $output"
+  [[ "$stderr" == *"Managed config drift"* && "$stderr" == *"$ext_a"* ]] ||
+    fail "the missing-extension refusal must name the file: $stderr"
+
+  # An older manifest carries no listing: the tree is unchecked, so an extra file
+  # neither refuses the launch nor earns a word about itself.
+  printf '%s  %s\n' "$(digest "$target")" "$target" >"$manifest"
+  printf '// planted\n' >"$extra"
+  run --separate-stderr launch pi
+  [ "$status" -eq 0 ] || fail "an older hash-only manifest refused an extra extension file: $stderr"
+  [[ "$stderr" != *"$extra"* ]] || fail "an older manifest must say nothing about the tree: $stderr"
+}
+
+# The Claude role session reads its role body and its Paseo duties from the agent
+# file inside its role folder, so a Claude-plus-Paseo host that never rendered that
+# folder has neither: the launch must refuse and name the folder, not start a
+# session with no role text at all.
+@test "agent launcher refuses a claude role launch whose role folder is absent" {
+  local bin="$REPO_ROOT/home/private_dot_local/exact_bin/executable_agent"
+  local home="$BATS_TEST_TMPDIR/home" cfg="$BATS_TEST_TMPDIR/xdg" data="$BATS_TEST_TMPDIR/data"
+  local repo="$BATS_TEST_TMPDIR/repo" lane="$BATS_TEST_TMPDIR/lane" stub="$BATS_TEST_TMPDIR/home/.local/bin"
+  local argv="$BATS_TEST_TMPDIR/nono.argv" calls="$BATS_TEST_TMPDIR/nono.calls"
+  local role_dir="$data/agents/roles/reviewer" cmd_name cmd_path
+  mkdir -p "$cfg/dcg" "$cfg/claude" "$cfg/pi/agent/roles" "$cfg/agents" "$home" "$repo" "$stub"
+
+  # The role-launch fixture minus the role folder: guards and role table present,
+  # $role_dir never rendered, so no agent file and no role settings.
+  printf '// core\n' >"$cfg/dcg/guard-core.mjs"
+  printf '// guard\n' >"$cfg/dcg/claude-guard.mjs"
+  printf '{}\n' >"$cfg/dcg/claude-settings.json"
+  printf '{"hooks":{"PreToolUse":[{"hooks":[{"command":"node ~/.config/dcg/claude-guard.mjs"}]}]}}\n' >"$cfg/claude/settings.json"
+  cat >"$cfg/agents/roles.json" <<JSON
+{
+  "roles": {
+    "reviewer": {"claude_plugins": [], "extensions": [], "model": "frontier:high", "prompt": "$cfg/pi/agent/roles/reviewer.md", "provider": "openrouter", "sandbox": "readonly", "skills": [], "tools": ["read", "grep"]}
+  }
+}
+JSON
+
+  cat >"$stub/nono" <<STUB
+#!/bin/sh
+: >"$argv"
+for a in "\$@"; do printf '%s\n' "\$a" >>"$argv"; done
+printf 'x\n' >>"$calls"
+STUB
+  for cmd_name in claude engram curl pgrep pkill; do
+    printf '#!/bin/sh
+exit 0
+' >"$stub/$cmd_name"
+  done
+  chmod +x "$stub"/*
+  for cmd_name in uname git jq node sh mkdir cat stat seq sed grep awk tr rm mktemp date readlink head tail sort find nohup env; do
+    cmd_path="$(command -v "$cmd_name" || true)"
+    [ -n "$cmd_path" ] && ln -sf "$cmd_path" "$stub/$cmd_name"
+  done
+
+  # A role session runs in a linked worktree, never the primary checkout.
+  git -C "$repo" init -q -b main
+  git -C "$repo" config user.email test@example.com
+  git -C "$repo" config user.name test
+  printf 'a\n' >"$repo/a.txt"
+  git -C "$repo" add -A
+  git -C "$repo" commit -qm init
+  git -C "$repo" worktree add -q "$lane" -b wt/lane HEAD
+  cd "$lane"
+
+  run --separate-stderr env -u AGENT_SANDBOX HOME="$home" PATH="$stub:$PATH" XDG_CONFIG_HOME="$cfg" \
+    XDG_DATA_HOME="$data" XDG_STATE_HOME="$home/.local/state" ENGRAM_PORT=59436 \
+    "$bin" claude --role reviewer
+  [ "$status" -ne 0 ] || fail "a claude role launch accepted an absent role folder: $output"
+  [ -z "$output" ] || fail "a refusal wrote to stdout: $output"
+  [[ "$stderr" == *"--role reviewer needs its role folder"* && "$stderr" == *"$role_dir"* ]] ||
+    fail "the refusal must name the missing role folder: $stderr"
+  [ ! -e "$calls" ] || fail "a refused claude role launch still exec'd nono"
 }
 
 @test "nono why and live sandbox confirm read-only ~/.config/dcg guards and hidden ~/.ssh" {
@@ -883,6 +1346,57 @@ STUB
     | flatten | map(select(. == $p or startswith($p + "/"))) | length == 0
   ' "$HOME/.config/nono/profiles/pi.json" >/dev/null \
     || fail "rendered pi profile grants the retired claude-bridge path"
+}
+
+# Role-tier live probes. The git cases — a worker commit in a linked
+# worktree, refusal to write the repo's .git/hooks and .git/config, refusal to
+# replace a worktree's .git file, and the orchestrator's merge and push — live
+# with the launcher, which owns that narrow git grant; a static tier profile
+# cannot express them (see the "Role tiers" comment in sandbox.toml).
+
+@test "nono readonly tier holds its cwd read-only and no non-orchestrator tier reaches the daemon port" {
+  toolchain_enabled ai || skip "ai toolchain disabled"
+  [ "$(chezmoi --source "$REPO_ROOT" data | jq -r '.host.type // ""')" != "ephemeral" ] || skip "ephemeral container host"
+  require_cmd nono ai
+  [ -d "$HOME/.config/nono/packages/nolabs-ai/pi" ] || skip "pi pack not pulled"
+  [ -z "${AGENT_SANDBOX:-}" ] || skip "nested sandbox: live nono probe is host-authoritative"
+  local runtime_dir="$BATS_TEST_TMPDIR/runtime" probe="$BATS_TEST_TMPDIR/probe" tout
+  local tier
+  for tier in worker readonly orchestrator; do
+    [ -f "$HOME/.config/nono/profiles/pi-$tier.json" ] || skip "pi-$tier profile not applied"
+  done
+  tout="$(command -v gtimeout || command -v timeout || true)"
+  [ -n "$tout" ] || skip "no timeout binary"
+  mkdir -p "$runtime_dir" "$probe"
+  # A closed TCP port reports ECONNREFUSED, the sandbox's refusal EPERM, so the
+  # probe needs no listener and cannot be confused by a daemon that is running.
+  cat >"$probe/port.js" <<'JS'
+    const sock = require("net").connect(Number(process.argv[2]), "127.0.0.1");
+    sock.on("connect", () => { console.log("port-reached"); sock.destroy(); });
+    sock.on("error", (e) => console.log(e.code === "EPERM" || e.code === "EACCES" ? "port-denied" : "port-reached"));
+JS
+
+  # `--allow-cwd` grants the cwd at the profile's level, so a refused write here
+  # is the readonly level and not a missing grant.
+  run bash -c 'cd "$1" && "$2" 30 env XDG_RUNTIME_DIR="$3" NONO_NO_SAVE_PROMPT=1 nono run --profile pi-readonly --allow-cwd -- sh -c "printf y > created.txt"' \
+    _ "$probe" "$tout" "$runtime_dir"
+  [ "$status" -ne 0 ] || fail "the readonly tier wrote its cwd: $output"
+  [ ! -e "$probe/created.txt" ] || fail "the readonly tier created a file in its cwd"
+
+  # The daemon port is the orchestrator's alone.
+  run bash -c 'cd "$1" && "$2" 30 env XDG_RUNTIME_DIR="$3" NONO_NO_SAVE_PROMPT=1 nono run --profile pi-worker --allow-cwd -- node port.js 6767' \
+    _ "$probe" "$tout" "$runtime_dir"
+  [[ "$output" == *"port-denied"* ]] || fail "the worker tier reached the daemon port: $output"
+  run bash -c 'cd "$1" && "$2" 30 env XDG_RUNTIME_DIR="$3" NONO_NO_SAVE_PROMPT=1 nono run --profile pi-readonly --allow-cwd -- node port.js 6767' \
+    _ "$probe" "$tout" "$runtime_dir"
+  [[ "$output" == *"port-denied"* ]] || fail "the readonly tier reached the daemon port: $output"
+  run bash -c 'cd "$1" && "$2" 30 env XDG_RUNTIME_DIR="$3" NONO_NO_SAVE_PROMPT=1 nono run --profile pi-orchestrator --allow-cwd -- node port.js 6767' \
+    _ "$probe" "$tout" "$runtime_dir"
+  [[ "$output" == *"port-reached"* ]] || fail "the orchestrator tier cannot reach the daemon port: $output"
+  # Engram's port is a base grant, so every tier keeps it.
+  run bash -c 'cd "$1" && "$2" 30 env XDG_RUNTIME_DIR="$3" NONO_NO_SAVE_PROMPT=1 nono run --profile pi-readonly --allow-cwd -- node port.js 7437' \
+    _ "$probe" "$tout" "$runtime_dir"
+  [[ "$output" == *"port-reached"* ]] || fail "the readonly tier lost engram's port: $output"
 }
 
 @test "pi lean-footer reports state, cache, live child throughput and fit-to-width, stamps preset routes and guards /preset names" {
@@ -1614,12 +2128,12 @@ EOF
     || fail "pi can no longer write presets.json (nono says $status): config write protection is now enforced, update docs/agents/ai-stack.md"
 }
 
-@test "stored data naming the removed harnesses renders a clean two-harness config" {
+@test "stored data naming the removed harnesses renders a clean harness config" {
   require_cmd yq
   local out="$BATS_TEST_TMPDIR/chezmoi.yaml" probe="$BATS_TEST_TMPDIR/probe.md"
   # Same guard as the render cases beside this one: chezmoi needs its own config,
   # which a sandbox may not read, and that failure says nothing about the template.
-  if ! render_with_data "$REPO_ROOT/home/private_dot_config/exact_pi/exact_agent/exact_agents/worker.md.tmpl" "$probe" '{"host":{"profile":"personal"}}' </dev/null 2>/dev/null; then
+  if ! render_with_data "$REPO_ROOT/home/private_dot_config/exact_pi/exact_agent/exact_agents/explorer.md.tmpl" "$probe" '{"host":{"profile":"personal"}}' </dev/null 2>/dev/null; then
     skip "chezmoi cannot render templates here (config unreadable)"
   fi
 
@@ -1647,7 +2161,7 @@ EOF
   printf '%s\n' "$rendered" | yq -e '
     .data.toolchains
     | (keys | sort | join(",")) ==
-        "ai,claude,cloud,docker,extra,golang,iac,java,kubernetes,node,pi,python,rust"
+        "ai,claude,cloud,cursor,docker,extra,golang,iac,java,kubernetes,node,paseo,pi,python,rust"
   ' >/dev/null || fail "rendered toolchains are not the surviving set: $dump"
 
   # No stored agent entry names a removed harness, in the plain name or in the
@@ -1669,12 +2183,12 @@ EOF
   # config writable" in this file.
   local root="$HOME/.config/pi/agent/npm/node_modules"
   [ -d "$root" ] || skip "pi npm tree not installed at $root"
-  local out="$BATS_TEST_TMPDIR/pi-extensions" prof role file manifest
+  local out="$BATS_TEST_TMPDIR/pi-extensions" prof role file manifest missing
   mkdir -p "$out"
   # The render needs chezmoi's own config, which a sandbox may not read. Skip there
   # rather than fail: the render-only half of this invariant runs in render.bats,
   # and this case exists to resolve the paths against the installed tree.
-  if ! render_with_data "$REPO_ROOT/home/private_dot_config/exact_pi/exact_agent/exact_agents/worker.md.tmpl" "$out/probe.md" '{"host":{"profile":"personal"}}' 2>/dev/null; then
+  if ! render_with_data "$REPO_ROOT/home/private_dot_config/exact_pi/exact_agent/exact_agents/explorer.md.tmpl" "$out/probe.md" '{"host":{"profile":"personal"}}' 2>/dev/null; then
     skip "chezmoi cannot render templates here (config unreadable)"
   fi
   manifest="$out/manifest.tsv"
@@ -1685,18 +2199,20 @@ import sys, tomllib
 print(" ".join(tomllib.load(open(sys.argv[1], "rb"))["ai"]["profiles"]))
 PY
 )"
-  workers="$(python3 - "$REPO_ROOT/home/.chezmoidata/ai/roles.toml" <<'PY'
-import sys, tomllib
-ai = tomllib.load(open(sys.argv[1], "rb"))["ai"]
-print(" ".join(sorted(r for r, rd in ai["roles"].items() if rd["tools"] != "manage")))
-PY
-)"
+  # pi keeps one subagent file (the explorer); the other roles' extension
+  # lists reach their sessions through the launcher, so they are checked from the
+  # rendered role table below instead of a file that no longer exists.
+  workers="$(cd "$REPO_ROOT/home/private_dot_config/exact_pi/exact_agent/exact_agents" && printf '%s\n' *.md.tmpl | sed 's/\.md\.tmpl$//')"
   for prof in $profiles; do
     for role in $workers; do
       file="$out/pi-$prof-$role.md"
       render_with_data "$REPO_ROOT/home/private_dot_config/exact_pi/exact_agent/exact_agents/${role}.md.tmpl" "$file" "{\"host\":{\"profile\":\"$prof\"}}"
       printf '%s\t%s\t%s\n' "$prof" "$role" "$file" >>"$manifest"
     done
+    render_with_data "$REPO_ROOT/home/private_dot_config/exact_agents/roles.json.tmpl" "$out/roles-$prof.json" "{\"host\":{\"profile\":\"$prof\"}}"
+    missing="$(jq -r '.roles[].extensions[]' "$out/roles-$prof.json" | sort -u |
+      while read -r ext; do [ -e "$ext" ] || printf '%s\n' "$ext"; done)"
+    [ -z "$missing" ] || fail "launcher role table on $prof names uninstalled extensions: $missing"
   done
   python3 - "$manifest" "$root" <<'PY'
 import os, pathlib, sys
@@ -1894,4 +2410,127 @@ agent_ssh_run() {
   agent_ssh_run --list
   [ "$status" -eq 0 ] || fail "--list on a missing directory exited $status: $stderr"
   [ -z "$output" ] || fail "--list printed a missing directory: $output"
+}
+
+# The exec path is what Paseo's terminal and command wraps run, and tier_exec is
+# the only place its git grants are built: every grant must sit in front of the
+# `--` that ends option parsing, a primary checkout must never get its whole .git
+# (its hooks and config would then be writable from inside the sandbox), and a
+# -readonly tier reads that set instead of writing it.
+@test "agent exec grants git's narrow set in front of the -- and never the whole .git" {
+  local bin="$REPO_ROOT/home/private_dot_local/exact_bin/executable_agent"
+  local home="$BATS_TEST_TMPDIR/home" cfg="$BATS_TEST_TMPDIR/xdg" stub="$BATS_TEST_TMPDIR/bin"
+  local repo="$BATS_TEST_TMPDIR/repo" lane="$BATS_TEST_TMPDIR/lane"
+  local argv="$BATS_TEST_TMPDIR/nono.argv" cmd_name cmd_path tier path grant common gitdir
+  mkdir -p "$stub" "$home" "$cfg" "$repo"
+
+  cat >"$stub/nono" <<'STUB'
+#!/bin/sh
+: >"$NONO_ARGV"
+for a in "$@"; do printf '%s\n' "$a" >>"$NONO_ARGV"; done
+STUB
+  chmod +x "$stub/nono"
+  for cmd_name in uname git jq node sh mkdir cat stat seq sed grep awk tr rm mktemp date readlink head tail sort find nohup env; do
+    cmd_path="$(command -v "$cmd_name" || true)"
+    [ -n "$cmd_path" ] && ln -sf "$cmd_path" "$stub/$cmd_name"
+  done
+  export NONO_ARGV="$argv"
+
+  git -C "$repo" init -q -b main
+  git -C "$repo" config user.email test@example.com
+  git -C "$repo" config user.name test
+  printf 'a\n' >"$repo/a.txt"
+  git -C "$repo" add -A
+  git -C "$repo" commit -qm init
+  git -C "$repo" worktree add -q "$lane" -b wt/lane HEAD
+  # git resolves the cwd, and on macOS a $TMPDIR path arrives as /private/var/...,
+  # so the expected paths are compared in the form git itself reports them.
+  repo="$(cd "$repo" && pwd -P)"
+  lane="$(cd "$lane" && pwd -P)"
+  common="$repo/.git"
+  gitdir="$(git -C "$lane" rev-parse --absolute-git-dir)"
+  [ "$gitdir" != "$common" ] || fail "the linked worktree has no gitdir of its own, so case (c) tests nothing"
+
+  run_tier() {
+    cd "$1"
+    run env -u AGENT_SANDBOX HOME="$home" PATH="$stub:$PATH" XDG_CONFIG_HOME="$cfg" \
+      XDG_STATE_HOME="$home/.local/state" XDG_DATA_HOME="$home/.local/share" \
+      ENGRAM_PORT=59436 "$bin" exec --tier "$2" -- sh -c true
+  }
+  # $1 grant flag, $2 path: the pair as it reached nono, read back from the argv.
+  granted() { awk -v g="$1" -v p="$2" 'prev == g && $0 == p { hit = 1 } { prev = $0 } END { exit !hit }' "$argv"; }
+  narrow() {
+    grant=$1
+    granted --read "$common" || fail "$2: git's common dir is not read-granted: $(cat "$argv")"
+    for path in objects refs logs; do
+      granted "$grant" "$common/$path" || fail "$2: $common/$path is not $grant-granted: $(cat "$argv")"
+    done
+    ! granted --allow "$common" ||
+      fail "$2: the whole common dir is writable, so a planted hook or config runs on the host: $(cat "$argv")"
+    ! granted --allow "$repo/.git" || fail "$2: the primary .git is writable: $(cat "$argv")"
+  }
+  # (a) every grant precedes the `--`: behind it nono would read a grant as the
+  # command and the wrapped command would never run.
+  grant_order() {
+    awk '$0 == "--" && sep == 0 { sep = NR } ($0 == "--allow" || $0 == "--read") && sep > 0 { bad = 1 } END { exit bad ? 1 : 0 }' "$argv" ||
+      fail "$1: a grant sits behind the -- and would be read as the command: $(cat "$argv")"
+    [ "$(awk 'seen { printf "%s ", $0 } $0 == "--" { seen = 1 }' "$argv")" = "sh -c true " ] ||
+      fail "$1: what sits behind the -- is not the wrapped command: $(cat "$argv")"
+  }
+
+  for tier in worker readonly; do
+    case $tier in
+    readonly) grant=--read ;;
+    *) grant=--allow ;;
+    esac
+
+    run_tier "$repo" "$tier"
+    [ "$status" -eq 0 ] || fail "agent exec --tier $tier in the primary checkout failed: $stderr"
+    grant_order "primary/$tier"
+    # (d) a -readonly tier turns every one of the narrow grants into --read, so
+    # nothing in the git set is writable from a read-only session.
+    narrow "$grant" "primary/$tier"
+    if [ "$tier" = readonly ]; then
+      ! grep -Fxq -- --allow "$argv" || fail "a -readonly tier still holds an --allow grant: $(cat "$argv")"
+    else
+      # (c) a primary checkout gets no separate gitdir grant: there its gitdir IS
+      # the common dir, and granting it opens .git/hooks and .git/config.
+      [ "$(grep -c -Fx -- "$common" "$argv")" = 1 ] ||
+        fail "primary/$tier names the common dir more than once, as a grant and as a write: $(cat "$argv")"
+    fi
+
+    run_tier "$lane" "$tier"
+    [ "$status" -eq 0 ] || fail "agent exec --tier $tier in a lane failed: $stderr"
+    grant_order "lane/$tier"
+    narrow "$grant" "lane/$tier"
+    granted "$grant" "$gitdir" ||
+      fail "lane/$tier: the linked worktree's own gitdir ($gitdir) is not $grant-granted, so it cannot commit: $(cat "$argv")"
+  done
+}
+
+# A wrapped command must look exactly like a session to anything reading its
+# environment, so it goes through the same hygiene: marked sandboxed, nono's save
+# prompt off, and no inherited host tmux marker. Proven through the stub's own
+# environment rather than by reading the launcher.
+@test "agent exec hands the wrapped command the agent env hygiene" {
+  local bin="$REPO_ROOT/home/private_dot_local/exact_bin/executable_agent"
+  local home="$BATS_TEST_TMPDIR/home" cfg="$BATS_TEST_TMPDIR/xdg" stub="$BATS_TEST_TMPDIR/bin"
+  local env_file="$BATS_TEST_TMPDIR/nono.env" cmd_name cmd_path
+  mkdir -p "$stub" "$home" "$cfg"
+  printf '#!/bin/sh\nenv >"%s"\n' "$env_file" >"$stub/nono"
+  chmod +x "$stub/nono"
+  for cmd_name in uname git jq node sh mkdir cat stat seq sed grep awk tr rm mktemp date readlink head tail sort find nohup env; do
+    cmd_path="$(command -v "$cmd_name" || true)"
+    [ -n "$cmd_path" ] && ln -sf "$cmd_path" "$stub/$cmd_name"
+  done
+
+  run env -u AGENT_SANDBOX -u NONO_NO_SAVE_PROMPT HOME="$home" PATH="$stub:$PATH" XDG_CONFIG_HOME="$cfg" TMUX='host-pane' \
+    XDG_STATE_HOME="$home/.local/state" XDG_DATA_HOME="$home/.local/share" ENGRAM_PORT=59436 \
+    "$bin" exec --tier worker -- sh -c true
+  [ "$status" -eq 0 ] || fail "agent exec --tier worker failed: $stderr"
+  grep -Fxq AGENT_SANDBOX=1 "$env_file" ||
+    fail "the wrapped command does not see AGENT_SANDBOX=1: $(grep -E '^(AGENT|NONO|TMUX)' "$env_file" || true)"
+  grep -Fxq NONO_NO_SAVE_PROMPT=1 "$env_file" ||
+    fail "the wrapped command does not see NONO_NO_SAVE_PROMPT=1: $(grep -E '^(AGENT|NONO|TMUX)' "$env_file" || true)"
+  ! grep -q '^TMUX=' "$env_file" || fail "the wrapped command inherited the host tmux marker: $(grep '^TMUX=' "$env_file")"
 }

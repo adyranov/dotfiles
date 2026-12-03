@@ -1,4 +1,5 @@
-{{- /* Native Claude Code subagent frontmatter + shared role body. Args: root, role. */ -}}
+{{- /* Native Claude Code subagent frontmatter + shared role body + Paseo addendum.
+    Args: root, role. */ -}}
 {{- $root := .root -}}
 {{- $role := .role -}}
 {{- $claude := $root.ai.agents.claude -}}
@@ -10,13 +11,18 @@
 {{- $route := includeTemplate "base/ai/parse-route" (dict "spec" (first (index $preset.tiers $rd.tier)) "providers" $root.ai.providers) | mustFromJson -}}
 {{- $effort := ternary $claude.tier_routing.thinking_off_effort $route.thinking (eq $route.thinking "off") -}}
 {{- $tools := index (index $root.ai.tool_sets $rd.tools) "claude" -}}
+{{- /* Engram's grant is the role's own tool list, so no role receives more than
+    roles.toml gives it: the orchestrator writes memory, the rest read it. Any
+    role with engram_tools loads the engram server, whether or not mcps names it. */ -}}
 {{- $mcpTools := list -}}
-{{- range $m := $rd.mcps | default list -}}
+{{- range $t := get $rd "engram_tools" | default list -}}
+{{-   $mcpTools = append $mcpTools (printf "mcp__engram__%s" $t) -}}
+{{- end -}}
+{{- range $m := without ($rd.mcps | default list) "engram" -}}
 {{-   if hasKey ($claude.mcp_tools | default dict) $m -}}
 {{-     range $t := index $claude.mcp_tools $m -}}
 {{-       $mcpTools = append $mcpTools (printf "mcp__%s__%s" $m $t) -}}
 {{-     end -}}
-{{-     if and (eq $m "engram") (eq $rd.tools "write") -}}{{- $mcpTools = append $mcpTools "mcp__engram__mem_save" -}}{{- end -}}
 {{-   else if has $m ($claude.mcp_servers | default list) -}}
 {{-     $mcpTools = append $mcpTools (printf "mcp__%s__*" $m) -}}
 {{-   end -}}
@@ -37,3 +43,5 @@ skills: {{ join ", " . }}
 ---
 
 {{ includeTemplate (printf "base/ai/roles/%s" $role) $root | trim }}
+
+{{ includeTemplate "base/ai/prompt/paseo-addendum.md" (dict "root" $root "role" $role) | trim }}

@@ -1,7 +1,7 @@
 #!/usr/bin/env sh
 # Universal launcher for sandboxed AI coding agents: each agent runs under
 # `nono run --profile <agent>`. Usage:
-#   agent <pi|claude|cc> [flags...]
+#   agent <pi|claude|cc|cursor> [flags...]
 #   (-w [NAME] runs the session in a <parent>/<repo>.wt/NAME git worktree)
 # Each agent has exactly one config root; agent words are the only launcher
 # syntax besides the flags below, every other word or flag is forwarded to
@@ -11,6 +11,25 @@ set -eu
 
 # Single uname spawn for the Darwin PATH parity prepend.
 UNAME_S=$(uname -s)
+
+# Paseo starts the daemon from launchd with a minimal PATH, so the role
+# and exec paths prepend the install locations before they resolve nono, jq,
+# engram or the harness binary. An entry already on PATH keeps its place, so an
+# existing order survives. Scoped to those two paths on purpose: a default launch
+# must not gain directories that containers, restricted-PATH hosts and the
+# launcher's own refusal tests rely on being absent. Every entry is prepended, so
+# the list is lowest rank first and the mise shims end up ahead of the system
+# package dirs.
+path_bootstrap() {
+  for __dir in /opt/local/bin /usr/local/bin /opt/homebrew/bin "$HOME/.local/bin" "$HOME/.local/share/mise/shims"; do
+    [ -d "$__dir" ] || continue
+    case ":${PATH:-}:" in
+    *":$__dir:"*) ;;
+    *) PATH="$__dir:${PATH:-}" ;;
+    esac
+  done
+  export PATH
+}
 
 CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
 ENGRAM_STATE="${XDG_STATE_HOME:-$HOME/.local/state}/engram"
@@ -23,7 +42,8 @@ ENGRAM_URL="${ENGRAM_URL:-http://127.0.0.1:$ENGRAM_PORT}"
 ENGRAM_DATA_DIR="${ENGRAM_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/engram}"
 
 usage_hint() {
-  printf 'usage: agent <pi|claude|cc> [--no-sandbox] [--print-env] [--help]\n' >&2
+  printf 'usage: agent <pi|claude|cc|cursor> [--role <role>] [--no-sandbox] [--print-env] [--help]\n' >&2
+  printf '       agent exec --tier <orchestrator|worker|readonly> -- <command...>\n' >&2
   printf '       (-w [NAME] runs the session in a <parent>/<repo>.wt/NAME git worktree)\n' >&2
 }
 
@@ -45,6 +65,21 @@ claude | cc)
   AGENT_CONFIG_DIR="$CONFIG_HOME/claude"
   # CLAUDE_CONFIG_DIR from the shell exports.d layer is overridden by print_env.
   AGENT_SCRUB_DESC=''
+  ;;
+cursor)
+  shift
+  AGENT_NAME=cursor BINARY_NAME=cursor-agent NONO_PROFILE=cursor
+  # The CLI reads no config-dir variable, so print_env sets none: the root is
+  # only moved because chezmoi applies ~/.cursor as a symlink to this directory,
+  # which is what the hardcoded macOS path and the sandbox profile grant resolve to.
+  AGENT_CONFIG_DIR="$CONFIG_HOME/cursor-agent"
+  AGENT_SCRUB_DESC=''
+  ;;
+exec)
+  # Not a harness: `agent exec --tier <tier> -- <command...>` runs a plain
+  # command in a role tier. Dispatched below once die exists.
+  shift
+  LAUNCH_MODE='exec'
   ;;
 "")
   usage_hint
@@ -68,6 +103,107 @@ die() {
   exit 1
 }
 dim() { printf '   %s%s%s\n' "${_DI}" "$*" "${_NO}" >&2; }
+
+# Shared by every sandboxed launch, a harness session and an `agent exec` wrap
+# alike: a wrapped command must be marked and shaped exactly like a session, or
+# suites keying off AGENT_SANDBOX see a host shell inside the sandbox.
+agent_env_hygiene() {
+  # Agents never get a tmux server (no socket dir in the sandbox in any
+  # direction); unsetting keeps an inherited host-session marker out of the env.
+  unset TMUX
+
+  # Runner-context marker: suites gate live probes on it (loud skips
+  # in-sandbox); host shells stay marker-free and run for real.
+  export AGENT_SANDBOX=1
+
+  # Denials stay silent EPERM (agents report them): nono's post-run "Review
+  # denied paths" selector is the only prompt UI; also blocks saved-grant drift.
+  export NONO_NO_SAVE_PROMPT=1
+
+  # nono rejects a set-but-empty XDG_RUNTIME_DIR (some GUI-spawned shells
+  # export one); unset is fine.
+  [ -n "${XDG_RUNTIME_DIR:-}" ] || unset XDG_RUNTIME_DIR
+}
+
+# What Paseo's terminal and command wraps run: no agent starts here, so
+# there is no engram supervision, no DCG guard and no guardrail check — the
+# command, a tier of pi's sandbox and the agent env hygiene, nothing else. Handled
+# before pwd_guard and the agent paths, and diagnostics stay on stderr so the
+# wrapped command owns stdout.
+exec_tier() {
+  __tier=''
+  while [ $# -gt 0 ]; do
+    case "$1" in
+    --)
+      shift
+      break
+      ;;
+    --tier | --tier=*)
+      if [ "$1" = --tier ]; then
+        [ $# -ge 2 ] || die "agent exec: --tier needs a value (orchestrator|worker|readonly)"
+        __tier=$2
+        shift 2
+      else
+        __tier=${1#--tier=}
+        shift
+      fi
+      ;;
+    *) break ;;
+    esac
+  done
+  [ -n "$__tier" ] || die "agent exec: --tier <orchestrator|worker|readonly> is required"
+  case "$__tier" in
+  orchestrator | worker | readonly) ;;
+  *) die "agent exec: unknown tier \"$__tier\" (known: orchestrator, worker, readonly)" ;;
+  esac
+  [ $# -gt 0 ] || die "agent exec: no command given (agent exec --tier <tier> -- <command...>)"
+  path_bootstrap
+  command -v nono >/dev/null 2>&1 ||
+    die "agent exec: nono not found on PATH: a wrapped command never runs unsandboxed"
+  agent_env_hygiene
+  tier_exec "pi-$__tier" "${XDG_STATE_HOME:-$HOME/.local/state}/nono/pi-$__tier.log" "$@"
+}
+
+# The role and exec paths replace the default path's whole-common-dir grant with
+# the narrow git set: objects, refs and logs, plus this session's own gitdir when
+# it is a linked worktree's. Git still commits from a lane, while
+# <common>/hooks and <common>/config stay ungranted and a planted hook or config
+# never runs on the host. A -readonly tier reads that set instead of writing it.
+# Each entry only when it exists.
+tier_exec() {
+  __profile=$1
+  __log=$2
+  shift 2
+  mkdir -p "${__log%/*}"
+  dim "Launch: nono run --profile $__profile --allow-cwd -- $1 ..."
+  dim "Log:    $__log"
+  case "$__profile" in
+  *-readonly) __grant=--read ;;
+  *) __grant=--allow ;;
+  esac
+  __common=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || __common=''
+  __gitdir=$(git rev-parse --absolute-git-dir 2>/dev/null) || __gitdir=''
+  # nono stops option parsing at the first `--`, so the separator goes in before
+  # the grants are prepended: every grant lands in front of it, the command stays
+  # behind it.
+  set -- -- "$@"
+  # Only a linked worktree keeps HEAD and the index in its own gitdir, so only
+  # there does that dir need the write. In a primary checkout the two resolve to
+  # the same directory and granting it would open .git/hooks and .git/config; the
+  # narrow set below plus --read covers git there.
+  if [ -d "$__gitdir" ] && [ "$__gitdir" != "$__common" ]; then
+    set -- "$__grant" "$__gitdir" "$@"
+  fi
+  if [ -n "$__common" ] && [ -d "$__common/logs" ]; then set -- "$__grant" "$__common/logs" "$@"; fi
+  if [ -n "$__common" ] && [ -d "$__common/refs" ]; then set -- "$__grant" "$__common/refs" "$@"; fi
+  if [ -n "$__common" ] && [ -d "$__common/objects" ]; then set -- "$__grant" "$__common/objects" "$@"; fi
+  if [ -n "$__common" ] && [ -d "$__common" ]; then set -- --read "$__common" "$@"; fi
+  exec nono run --profile "$__profile" --allow-cwd --log-file "$__log" "$@"
+}
+
+if [ "${LAUNCH_MODE:-}" = exec ]; then
+  exec_tier "$@"
+fi
 
 # Per-agent env: print_env prints these export lines, set_runtime_env evals
 # them. Single quotes are deliberate: the emitted lines expand at eval time.
@@ -98,6 +234,14 @@ print_env() {
     # shellcheck disable=SC2016  # emitted for eval by the consumer
     printf 'export CLAUDE_CODE_TMPDIR="${CLAUDE_CODE_TMPDIR:-${TMPDIR:-/tmp}}"\n'
     ;;
+  cursor)
+    # The file credential store keeps the token in the config root's auth.json
+    # (~/.config/cursor-agent/auth.json), which the profile reads; the macOS
+    # Keychain is unreachable under nono. No
+    # token is exported: CURSOR_API_KEY stays denied and a session signs in with
+    # one `cursor-agent login` outside the sandbox.
+    printf 'export AGENT_CLI_CREDENTIAL_STORE="file"\n'
+    ;;
   esac
   printf 'export ENGRAM_DATA_DIR="%s"\n' "$ENGRAM_DATA_DIR"
   printf 'export ENGRAM_PORT="%s"\n' "$ENGRAM_PORT"
@@ -123,6 +267,9 @@ usage() {
   printf '  --print-env         print env vars for the config root (safe to eval)\n'
   printf '  --help              this message\n'
   printf '  --no-sandbox        launch without the nono sandbox (DCG guards stay active)\n'
+  printf '  --role <role>       start a Paseo role (its tier, skills, plugins, model and\n'
+  printf '                      prompt) instead of the default agent; refuses --no-sandbox\n'
+  printf '                      and -w, and needs a linked worktree\n'
   printf '  -w [NAME]           session git worktree <parent>/<repo>.wt/NAME on wt/NAME\n'
   printf '                      (reused when present; a bare -w auto-names a codename)\n'
   printf '  --wip               with -w: carry uncommitted changes in on a wip/NAME branch\n'
@@ -355,6 +502,7 @@ no_sandbox=false
 wt=false
 wt_name=""
 wt_wip=false
+role=''
 
 # Only launcher flags are consumed here; the first other word starts the
 # forwarded argv and everything from it on reaches the binary untouched.
@@ -384,6 +532,25 @@ while [ $# -gt 0 ]; do
     wt_wip=true
     shift
     ;;
+  --role | --role=*)
+    # The role is a launcher flag, consumed before the first forwarded word;
+    # Paseo's own appended flags stay after it and pass through untouched.
+    if [ "$1" = --role ]; then
+      case "${2:-}" in
+      '' | -*)
+        die "--role needs a role name"
+        ;;
+      *)
+        role=$2
+        shift 2
+        ;;
+      esac
+    else
+      role=${1#--role=}
+      [ -n "$role" ] || die "--role needs a role name"
+      shift
+    fi
+    ;;
   *)
     # Compatibility shim: the shipped greywall-era flag dies with a hint.
     [ "$1" != --no-greywall ] || die "--no-greywall was renamed --no-sandbox"
@@ -398,9 +565,59 @@ if [ "$wt" != true ] && [ "$wt_wip" = true ]; then
   die "--wip requires -w"
 fi
 
+# --role: one Paseo role session. Every unsandboxed exit is refused
+# before any exec: a role always runs inside nono at its own tier, Paseo creates
+# the session's worktree, and that worktree is a linked one so the repo's hooks
+# and config never sit on a writable path.
+resolve_role() {
+  [ "$no_sandbox" != true ] ||
+    die "--role refuses --no-sandbox: a role session always runs inside nono at its tier"
+  [ "$wt" != true ] ||
+    die "--role refuses -w: Paseo creates the session worktree, not the launcher"
+  path_bootstrap
+  command -v nono >/dev/null 2>&1 ||
+    die "--role needs nono: the nono-absent container path never applies to a role session"
+  command -v jq >/dev/null 2>&1 ||
+    die "--role needs jq on PATH to read $CONFIG_HOME/agents/roles.json"
+  [ -r "$CONFIG_HOME/agents/roles.json" ] ||
+    die "--role needs the rendered role table $CONFIG_HOME/agents/roles.json (run chezmoi apply)"
+  jq -e --arg r "$role" '.roles[$r]' "$CONFIG_HOME/agents/roles.json" >/dev/null 2>&1 ||
+    die "unknown role \"$role\": known roles are $(jq -r '.roles | keys | join(", ")' "$CONFIG_HOME/agents/roles.json")"
+  ROLE_SANDBOX=$(jq -r --arg r "$role" '.roles[$r].sandbox' "$CONFIG_HOME/agents/roles.json")
+  ROLE_PROMPT=$(jq -r --arg r "$role" '.roles[$r].prompt' "$CONFIG_HOME/agents/roles.json")
+  ROLE_TOOLS=$(jq -r --arg r "$role" '.roles[$r].tools | join(",")' "$CONFIG_HOME/agents/roles.json")
+  ROLE_ROUTE=$(jq -r --arg r "$role" '.roles[$r] | "\(.provider) \(.model)"' "$CONFIG_HOME/agents/roles.json")
+  ROLE_PROVIDER=${ROLE_ROUTE%% *}
+  ROLE_MODEL=${ROLE_ROUTE#* }
+  NONO_PROFILE="$AGENT_NAME-$ROLE_SANDBOX"
+  # A linked worktree is the role session's home: in the primary checkout the
+  # git dir is the common dir, so a planted hook or config would be writable.
+  __common=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || __common=''
+  __gitdir=$(git rev-parse --absolute-git-dir 2>/dev/null) || __gitdir=''
+  [ -n "$__gitdir" ] || die "--role needs a git checkout: $(pwd) has no resolvable git dir"
+  [ "$__gitdir" != "$__common" ] ||
+    die "--role refuses the primary checkout $__gitdir: a role session runs in a linked worktree"
+}
+
+if [ -n "$role" ]; then
+  resolve_role
+fi
+
 pwd_guard
 
 set_runtime_env
+
+# Node for the guard self-tests: the mise install wins, because a guard spawned
+# by an app or a hook carries no useful PATH; `command -v` is the fallback. Prints
+# the resolved path, or returns 1 when nothing is executable.
+guard_node() {
+  __node_dir="${XDG_DATA_HOME:-$HOME/.local/share}/mise/installs/node"
+  __node="$__node_dir/lts/bin/node"
+  [ -x "$__node" ] || __node="$__node_dir/latest/bin/node"
+  [ -x "$__node" ] || __node=$(command -v node 2>/dev/null || true)
+  [ -x "$__node" ] || return 1
+  printf '%s\n' "$__node"
+}
 
 # Startup guardrail integrity check: all guard scripts and Claude's override
 # settings live in read-only ~/.config/dcg/. Verify they are intact and that
@@ -412,11 +629,7 @@ verify_guardrails() {
 
   case "$AGENT_NAME" in
   claude)
-    __node_dir="${XDG_DATA_HOME:-$HOME/.local/share}/mise/installs/node"
-    __node="$__node_dir/lts/bin/node"
-    [ -x "$__node" ] || __node="$__node_dir/latest/bin/node"
-    [ -x "$__node" ] || __node=$(command -v node 2>/dev/null || true)
-    [ -x "$__node" ] ||
+    __node=$(guard_node) ||
       die "Guardrail runtime missing: node not found on PATH (required for claude-guard.mjs)"
     [ -r "$__dcg_dir/claude-guard.mjs" ] ||
       die "Guardrail missing: $__dcg_dir/claude-guard.mjs (run chezmoi apply)"
@@ -475,10 +688,76 @@ verify_guardrails() {
     [ -r "$__dcg_dir/pi-guard.ts" ] ||
       die "Guardrail missing: $__dcg_dir/pi-guard.ts (run chezmoi apply)"
     ;;
+  cursor)
+    __node=$(guard_node) ||
+      die "Guardrail runtime missing: node not found on PATH (required for cursor-guard.mjs)"
+    [ -r "$__dcg_dir/cursor-guard.mjs" ] ||
+      die "Guardrail missing: $__dcg_dir/cursor-guard.mjs (run chezmoi apply)"
+    # The hook file is what puts the guard in front of Cursor's shell commands; a
+    # missing one leaves every command unguarded inside the sandbox.
+    __hooks="$AGENT_CONFIG_DIR/hooks.json"
+    [ -r "$__hooks" ] ||
+      die "Guardrail config missing: $__hooks (run chezmoi apply ~/.config/cursor-agent/hooks.json)"
+    # Guard self-test: refuse to start if the hook cannot run a benign payload.
+    # The guard answers deny and still exits 0 on any internal error, so a
+    # non-zero exit is node failing to run the guard at all.
+    if ! printf '%s\n' '{"command":"echo dcg-selftest","cwd":"/tmp","sandbox":false}' | env -u NODE_OPTIONS "$__node" "$__dcg_dir/cursor-guard.mjs" >/dev/null 2>&1; then
+      die "Guardrail self-test failed: $__dcg_dir/cursor-guard.mjs errored on a benign payload"
+    fi
+    ;;
   esac
 }
 
 verify_guardrails
+
+# The documented fallback: a default or orchestrator session loads the managed config
+# files, so both check them against the hash manifest chezmoi writes to
+# ~/.local/share/agents first. A worker, reviewer, explorer or researcher session
+# loads its own role settings instead and skips the check, and a missing manifest
+# verifies nothing and says nothing.
+verify_agents_manifest() {
+  __manifest="${XDG_DATA_HOME:-$HOME/.local/share}/agents/managed.sha256"
+  [ -r "$__manifest" ] || return 0
+  __drift=''
+  if command -v sha256sum >/dev/null 2>&1; then
+    __out=$(sha256sum -c --quiet "$__manifest" 2>&1) || __drift=1
+  elif command -v shasum >/dev/null 2>&1; then
+    __out=$(shasum -a 256 -c "$__manifest" 2>&1) || __drift=1
+  else
+    die "Manifest check needs shasum or sha256sum to verify $__manifest"
+  fi
+  [ -z "$__drift" ] ||
+    die "Managed config drift: $(printf '%s\n' "$__out" | grep -m1 -E 'FAILED|failed' || printf '%s\n' "$__out" | head -n1) (restore with: chezmoi apply)"
+
+  # The hash check only proves the files it lists are intact: a file added to
+  # the writable extensions tree after apply passes it. The manifest closes
+  # that set instead: one `# extensions-file` line per recorded file under a
+  # `# extensions-root` dir. Compare the live `find` set against the recorded
+  # set in both directions (a fixed-string membership test; order is
+  # irrelevant); the first offender in either direction is drift. An older
+  # manifest carries no listing and verifies nothing here.
+  __ext_root=$(sed -n 's/^# extensions-root //p' "$__manifest" | head -n 1)
+  [ -n "$__ext_root" ] || return 0
+  __ext_recorded=$(sed -n 's/^# extensions-file //p' "$__manifest")
+  while IFS= read -r __ext_path; do
+    [ -n "$__ext_path" ] || continue
+    if printf '%s\n' "$__ext_recorded" | grep -Fxq "$__ext_path"; then continue; fi
+    die "Managed config drift: $__ext_path is not in $__manifest (restore with: chezmoi apply)"
+  done <<EOF
+$(find "$__ext_root" -type f 2>/dev/null || true)
+EOF
+  while IFS= read -r __ext_path; do
+    [ -n "$__ext_path" ] || continue
+    if [ -f "$__ext_path" ]; then continue; fi
+    die "Managed config drift: $__ext_path is listed in $__manifest but gone from disk (restore with: chezmoi apply)"
+  done <<EOF
+$__ext_recorded
+EOF
+}
+
+if [ -z "$role" ] || [ "${ROLE_SANDBOX:-}" = orchestrator ]; then
+  verify_agents_manifest
+fi
 
 # Codenames for a bare -w. The name rules in session_worktree apply: two words,
 # no '/', no '..', no leading '-'.
@@ -587,11 +866,6 @@ session_worktree() {
   '' | -* | */* | *..*)
     die "Invalid worktree name \"$wt_name\": must be non-empty and hold no '/', no '..', no leading '-'"
     ;;
-  # wt/sa is a directory ref, so a lane named sa can never coexist with the
-  # wt/sa/* lanes pi-subagents takes.
-  sa)
-    die 'Reserved worktree name "sa": branch wt/sa would block every wt/sa/* lane'
-    ;;
   esac
   __dir="$__wt_root/$__name"
   __branch="wt/$__name"
@@ -691,7 +965,7 @@ $(printf '%s\n' "$__dirty" | sed 's/^/    /')
   else
     set -- switch --create --no-cd --no-hooks --base "$__base" "$__branch"
   fi
-  if ! wt "$@"; then
+  if ! wt "$@" >&2; then
     drop_wip_snapshot
     die "wt $* failed for $__branch in $(pwd)"
   fi
@@ -750,20 +1024,82 @@ if [ "$wt" = true ]; then
   fi
 fi
 
+# The role's own argv, prepended above the forwarded (Paseo-appended) args. Inline
+# rather than a function: POSIX sh's set -- only moves a function's own params.
+# The prepends run in reverse of the documented order.
+if [ -n "$role" ]; then
+  case "$AGENT_NAME" in
+  pi)
+    [ -r "$ROLE_PROMPT" ] ||
+      die "--role $role needs its prompt file $ROLE_PROMPT (run chezmoi apply)"
+    set -- --append-system-prompt "$(cat "$ROLE_PROMPT")" "$@"
+    set -- --provider "$ROLE_PROVIDER" --model "$ROLE_MODEL" "$@"
+    set -- --tools "$ROLE_TOOLS" "$@"
+    # The DCG guard rides here, after the role's own extensions.
+    set -- --extension "$CONFIG_HOME/dcg/pi-guard.ts" "$@"
+    # reverse restores data order after the prepend, and a role with no
+    # extensions or skills adds no flag at all.
+    __list=$(jq -r --arg r "$role" '.roles[$r].extensions | reverse | .[]' "$CONFIG_HOME/agents/roles.json")
+    if [ -n "$__list" ]; then
+      while IFS= read -r __p; do set -- --extension "$__p" "$@"; done <<EOF
+$__list
+EOF
+    fi
+    __list=$(jq -r --arg r "$role" '.roles[$r].skills | reverse | .[]' "$CONFIG_HOME/agents/roles.json")
+    if [ -n "$__list" ]; then
+      while IFS= read -r __p; do set -- --skill "$__p" "$@"; done <<EOF
+$__list
+EOF
+    fi
+    set -- -ne -ns -e builtin:mcp "$@"
+    ;;
+  claude)
+    __role_dir="${XDG_DATA_HOME:-$HOME/.local/share}/agents/roles/$role"
+    [ -d "$__role_dir" ] ||
+      die "--role $role needs its role folder $__role_dir (run chezmoi apply)"
+    [ -f "$__role_dir/settings.json" ] ||
+      die "--role $role needs its settings file $__role_dir/settings.json (run chezmoi apply)"
+    # The role body and the Paseo addendum both ride in the agent file --agent
+    # selects, so nothing is appended here: the pi prompt would deliver the role
+    # text twice, and an append flag would only repeat the addendum.
+    set -- --permission-mode bypassPermissions "$@"
+    set -- --disallowedTools Agent "$@"
+    set -- --settings "$__role_dir/settings.json" "$@"
+    set -- --agent "$role" "$@"
+    set -- --add-dir "$__role_dir" "$@"
+    ;;
+  cursor)
+    # Only the orchestrator tier is rendered: Cursor is curated for that role
+    # alone, so any other tier is a configuration mistake, not a launch.
+    [ "$ROLE_SANDBOX" = orchestrator ] ||
+      die "--role $role has no cursor tier: only the orchestrator tier renders for cursor-agent"
+    # The role prompt and the conduct core both arrive through the Paseo agent
+    # profile's system prompt (cursor-agent reads no global file), so the launcher
+    # adds only the flag that skips the workspace-trust prompt.
+    set -- --trust "$@"
+    ;;
+  esac
+fi
+
 # Inject read-only guardrails via CLI flags (skipped for utility subcommands
 # that do not start a session). Because ~/.config/dcg/ is read-only inside nono,
 # these guards survive even if the agent rewrites its own user settings file.
+# A role launch already carries its own injection (above): the pi guard sits in
+# the role argv, and the role settings file replaces the DCG --settings flag
+# because Claude's --settings is single-valued.
+# cursor takes no flag at all: its guard is the beforeShellExecution hook in
+# ~/.cursor/hooks.json, which points into the same read-only ~/.config/dcg/.
 case "$AGENT_NAME" in
 claude)
   case "${1:-}" in
   auth | doctor | install | mcp | plugin | setup-token | update | upgrade | -v | --version) ;;
-  *) set -- --settings "$CONFIG_HOME/dcg/claude-settings.json" "$@" ;;
+  *) [ -n "$role" ] || set -- --settings "$CONFIG_HOME/dcg/claude-settings.json" "$@" ;;
   esac
   ;;
 pi)
   case "${1:-}" in
   auth | config | install | list | mcp | remove | uninstall | update | -v | --version) ;;
-  *) set -- --extension "$CONFIG_HOME/dcg/pi-guard.ts" "$@" ;;
+  *) [ -n "$role" ] || set -- --extension "$CONFIG_HOME/dcg/pi-guard.ts" "$@" ;;
   esac
   ;;
 esac
@@ -772,6 +1108,8 @@ esac
 # verify read-only sandbox containment via the canary before trusting AGENT_SANDBOX.
 __canary="$CONFIG_HOME/dcg/sandbox-ro-canary"
 if [ -n "${AGENT_SANDBOX:-}" ] && [ -f "$__canary" ] && ! (: >>"$__canary") 2>/dev/null; then
+  [ -z "$role" ] ||
+    die "--role refuses a nested launch: a role session runs in its own sandbox at its own tier"
   ok "Sandbox: inherited (nested launch); DCG guards: active"
   exec "$BINARY_NAME" "$@"
 fi
@@ -822,11 +1160,20 @@ if ! command -v nono >/dev/null 2>&1; then
   die "nono not found on PATH: install nono (chezmoi-managed) or pass --no-sandbox"
 fi
 
-# The profile extends the upstream pack, which nono does not fetch on its own;
-# name the fix before nono fails with "Profile not found".
-NONO_PACK_DIR="${NONO_CONFIG:-$CONFIG_HOME/nono}/packages/nolabs-ai/$NONO_PROFILE"
-[ -d "$NONO_PACK_DIR" ] ||
-  info "nono pack nolabs-ai/$NONO_PROFILE is not installed: run 'nono pull nolabs-ai/$NONO_PROFILE' in your terminal"
+# The profile extends an upstream pack, which nono does not fetch on its own;
+# name the fix before nono fails with "Profile not found". The pack is the
+# harness's own (`nolabs-ai/pi`, `nolabs-ai/claude`), never the tier profile a
+# role launch selects, so the hint names $AGENT_NAME while nono loads
+# $NONO_PROFILE. cursor has no nolabs-ai pack (its profile extends nono's
+# built-in `default`), so it gets no hint that would name a pack which does not
+# exist.
+case "$AGENT_NAME" in
+pi | claude)
+  NONO_PACK_DIR="${NONO_CONFIG:-$CONFIG_HOME/nono}/packages/nolabs-ai/$AGENT_NAME"
+  [ -d "$NONO_PACK_DIR" ] ||
+    info "nono pack nolabs-ai/$AGENT_NAME is not installed: run 'nono pull nolabs-ai/$AGENT_NAME' in your terminal"
+  ;;
+esac
 
 # Engram must start before the sandboxed launch: its curl health-check must
 # reach localhost directly, not through the nono proxy.
@@ -851,31 +1198,19 @@ if [ -n "${TMUX_PANE:-}" ] && command -v tmux >/dev/null 2>&1; then
   tmux set-window-option -t "$TMUX_PANE" automatic-rename off 2>/dev/null || true
 fi
 
-# Agents never get a tmux server (no socket dir in the sandbox in any
-# direction); unsetting keeps an inherited host-session marker out of the env.
-unset TMUX
-
-# Runner-context marker: suites gate live probes on it (loud skips
-# in-sandbox); host shells stay marker-free and run for real.
-export AGENT_SANDBOX=1
-
-# Denials stay silent EPERM (agents report them): nono's post-run "Review
-# denied paths" selector is the only prompt UI; also blocks saved-grant drift.
-export NONO_NO_SAVE_PROMPT=1
-
-# nono rejects a set-but-empty XDG_RUNTIME_DIR (some GUI-spawned shells
-# export one); unset is fine.
-[ -n "${XDG_RUNTIME_DIR:-}" ] || unset XDG_RUNTIME_DIR
+agent_env_hygiene
 
 # nono's runtime logs go to a file: on stderr they print into the agent TUI.
 NONO_LOG="${XDG_STATE_HOME:-$HOME/.local/state}/nono/$NONO_PROFILE.log"
 mkdir -p "${NONO_LOG%/*}"
 
-# nono silently drops an allow entry whose path does not exist yet, so the pi
-# session root must exist before the sandbox starts (created here, unsandboxed).
-if [ "$AGENT_NAME" = pi ]; then
-  mkdir -p "$HOME/.local/state/pi/sessions"
-fi
+# nono silently drops an allow entry whose path does not exist yet, so the roots
+# a profile grants must exist before the sandbox starts (created here,
+# unsandboxed): pi's session root and the per-harness cache and state dirs.
+case "$AGENT_NAME" in
+pi) mkdir -p "$HOME/.local/state/pi/sessions" "$HOME/.cache/pi" ;;
+cursor) mkdir -p "$HOME/.cache/cursor" "$HOME/.local/state/cursor" ;;
+esac
 
 # --allow-cwd: pwd_guard already limited launches to a git worktree, and the
 # pack sets the cwd access level; without it nono blocks on a y/N prompt,
@@ -919,6 +1254,13 @@ sandbox_exec() {
   [ -z "$git_grant" ] || set -- --allow "$git_grant" "$@"
   exec nono run --profile "$NONO_PROFILE" --allow-cwd "$@"
 }
+
+# A role launch replaces the default path's whole-common-dir grant with the
+# narrow git set (tier_exec), because the tier's cwd is read-write and the
+# repo's hooks and config must stay out of reach.
+if [ -n "$role" ]; then
+  tier_exec "$NONO_PROFILE" "$NONO_LOG" "$BINARY_NAME" "$@"
+fi
 
 dim "Launch: nono run --profile $NONO_PROFILE --allow-cwd${git_grant:+ --allow $git_grant}${wt_grant:+ --allow $wt_grant} -- $BINARY_NAME ..."
 dim "Log:    $NONO_LOG"

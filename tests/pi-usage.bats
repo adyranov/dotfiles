@@ -193,6 +193,6 @@ EOF
   toolchain_enabled pi || skip "pi toolchain disabled"
   # extensions/* ignores the whole dir, so the extension is only applied because
   # .chezmoiignore re-includes it by name.
-  chezmoi --source "$REPO_ROOT" managed | grep -Fxq '.config/pi/agent/extensions/lean-usage/index.ts' \
+  chezmoi --source "$REPO_ROOT" managed --exclude=externals | grep -Fxq '.config/pi/agent/extensions/lean-usage/index.ts' \
     || fail "pi lean-usage path not managed"
 }

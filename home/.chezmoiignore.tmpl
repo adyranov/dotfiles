@@ -74,6 +74,22 @@ Library
 .config/nono/**
 {{- end }}
 {{- /* Per-agent toolchains: stop managing the whole agent tree when disabled. */ -}}
+{{- if not (get .toolchains "cursor" | default false) }}
+.config/cursor-agent
+.config/cursor-agent/**
+.cursor
+.cursor/**
+.config/nono/profiles/cursor.json
+.config/nono/profiles/cursor-orchestrator.json
+{{- else }}
+{{- /* Applying the ~/.cursor symlink over the CLI's own real directory deletes the
+       auth.json token inside it, so the link stays unmanaged until that path is
+       absent or already a link (the before-apply XDG hint prints the mv). */ -}}
+{{- $cursor := lstat (printf "%s/.cursor" .chezmoi.homeDir) -}}
+{{- if and $cursor (ne $cursor.type "symlink") }}
+.cursor
+{{- end }}
+{{- end }}
 {{- if not (get .toolchains "pi" | default false) }}
 .config/pi
 .config/pi/**
@@ -92,6 +108,14 @@ Library
 .local/state/claude/**
 .local/share/claude
 .local/share/claude/**
+{{- /* Paseo role folders hold nothing but Claude's --add-dir agent, skills link
+        and --settings file, so they follow Claude's gate. */}}
+.local/share/agents/roles
+.local/share/agents/roles/**
+{{- end }}
+{{- if not (get .toolchains "paseo" | default false) }}
+.paseo
+.paseo/**
 {{- end }}
 {{- /* Launcher gate: manage ~/.local/bin/agent while any agent toolchain is
         enabled; the predicate is the shared any-agent-toolchain partial. */ -}}

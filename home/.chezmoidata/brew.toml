@@ -45,6 +45,10 @@ maccy = { description = "Clipboard manager", name = "Maccy", url = "https://macc
 macfuse = { description = "Filesystem in userspace support", name = "macFUSE", url = "https://github.com/macfuse/macfuse" }
 monitorcontrol = { description = "External display controls", name = "MonitorControl", url = "https://github.com/MonitorControl/MonitorControl" }
 onyx = { description = "macOS maintenance utility", name = "OnyX", url = "https://www.titanium-software.fr/en/onyx.html" }
+# Paseo is the macOS GUI install and only personal Macs take it, because work
+# hosts get GUI apps from central deployment. Linux and WSL2 render
+# @getpaseo/cli from home/.chezmoidata/base/packages/paseo.toml and never a cask.
+paseo = { description = "Multi-agent control plane for coding agents", name = "Paseo", url = "https://paseo.sh", include = { toolchains = ["paseo"] } }
 pearcleaner = { description = "Remove app leftovers", name = "Pearcleaner", url = "https://github.com/alienator88/Pearcleaner" }
 rectangle = { description = "Window manager", name = "Rectangle", url = "https://rectangleapp.com" }
 rustdesk = { description = "Open-source remote desktop", name = "RustDesk", url = "https://rustdesk.com" }
@@ -61,3 +65,10 @@ visual-studio-code = { description = "Code editor", name = "Visual Studio Code",
 xnviewmp = { description = "Image viewer and organizer", name = "XnView MP", url = "https://www.xnview.com/en/xnviewmp" }
 yandex-disk = { description = "Cloud storage desktop client", name = "Yandex Disk", url = "https://disk.yandex.com" }
 zoom = { description = "Video conferencing", name = "Zoom", url = "https://zoom.us/download" }
+
+[brew.work.casks]
+# Work gets the Cursor GUI from central deployment, so no GUI cask is listed
+# here. cursor-cli stays: the app cask ships no `cursor-agent`, and the
+# launcher's `cursor` harness needs that binary on PATH. The curl installer is
+# never used because it replaces ~/.local/bin/agent.
+cursor-cli = { description = "Cursor agent CLI", name = "Cursor CLI", url = "https://cursor.com/docs/cli", include = { toolchains = ["cursor"] } }

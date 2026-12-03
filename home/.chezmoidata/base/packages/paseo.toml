@@ -1,0 +1,5 @@
+# The mise CLI is installed on Linux (WSL2 included) only. This file serves no
+# macOS package: the `paseo` cask lives under [brew.personal.casks] (brew.toml),
+# so a work Mac gets neither a cask nor a CLI from here.
+[packages.base.paseo]
+paseo = { description = "Multi-agent control plane for coding agents", include = { os = ["linux"] }, manager = "mise", name = "Paseo CLI", package = "npm:@getpaseo/cli", url = "https://paseo.sh" }

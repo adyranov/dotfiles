@@ -1,0 +1,65 @@
+{{- /* Launcher role table: every Paseo role with exactly what its
+    session loads. The launcher is POSIX sh plus jq, so each field is a finished
+    value — absolute paths, a resolved route — and no data lookup stays there. */ -}}
+{{- $home := .chezmoi.homeDir -}}
+{{- $pi := .ai.agents.pi -}}
+{{- $prof := index .ai.profiles .host.profile -}}
+{{- $roleRoutes := get $prof "role_routes" | default dict -}}
+{{- /* The whole library, in data order: a role's "*" means every skill in it. */ -}}
+{{- $library := list -}}
+{{- range $_, $lib := .ai.libraries.skills -}}
+{{-   $library = concat $library ($lib.include | default list) -}}
+{{- end -}}
+{{- $roles := dict -}}
+{{- range $role, $rd := .ai.roles -}}
+{{- /* A role named in role_routes is pinned to its own route, so neither /preset
+        nor the profile default can move it. Every other role takes the profile's
+        default preset at its own tier. The pi alias is applied here. */ -}}
+{{-   $spec := get $roleRoutes $role -}}
+{{-   if not $spec -}}
+{{-     $spec = first (index (index $prof.presets $prof.default_preset).tiers $rd.tier) -}}
+{{-   end -}}
+{{-   $route := includeTemplate "base/ai/parse-route" (dict "spec" $spec "providers" $.ai.providers) | mustFromJson -}}
+{{-   $names := list -}}
+{{-   range $s := get $rd "skills" | default list -}}
+{{-     if eq $s "*" -}}{{- $names = concat $names $library -}}
+{{-     else if has $s $library -}}{{- $names = append $names $s -}}{{- end -}}
+{{-   end -}}
+{{-   $skills := list -}}
+{{-   range $s := $names | uniq -}}
+{{-     $skills = append $skills (printf "%s/.local/share/agents/skills/%s" $home $s) -}}
+{{-   end -}}
+{{- /* The same absolute entry files the pi role agent renders, plus the extension
+        that registers the role's route provider. */ -}}
+{{-   $extensions := list -}}
+{{-   range $e := get $rd "pi_extensions" | default list -}}
+{{-     $extensions = append $extensions (printf "%s/.config/pi/agent/npm/node_modules/%s" $home $e) -}}
+{{-   end -}}
+{{-   range $prov, $exts := get $pi "provider_extensions" | default dict -}}
+{{-     if eq $prov $route.pi_provider -}}
+{{-       range $e := $exts -}}
+{{-         $extensions = append $extensions (printf "%s/.config/pi/agent/npm/node_modules/%s" $home $e) -}}
+{{-       end -}}
+{{-     end -}}
+{{-   end -}}
+{{- /* Each declared MCP reaches pi as an mcp:<name> selector: the launcher loads
+        pi's built-in MCP server, and only a named server answers for this role. */ -}}
+{{-   $mcpTools := list -}}
+{{-   range $m := get $rd "mcps" | default list -}}
+{{-     $mcpTools = append $mcpTools (printf "mcp:%s" $m) -}}
+{{-   end -}}
+{{- /* pi takes `prompt` (its role body plus the addendum, one file); a Claude role
+    session takes the same two halves through its own agent file, which `--agent`
+    loads, so neither harness receives the role text twice. */ -}}
+{{-   $_ := set $roles $role (dict
+    "claude_plugins" (get $rd "claude_plugins" | default list)
+    "extensions" ($extensions | uniq)
+    "model" (printf "%s:%s" $route.model $route.thinking)
+    "prompt" (printf "%s/.config/pi/agent/roles/%s.md" $home $role)
+    "provider" $route.pi_provider
+    "sandbox" $rd.sandbox
+    "skills" $skills
+    "tools" (concat (index (index $.ai.tool_sets $rd.tools) "pi") (get $rd "engram_tools" | default list) $mcpTools | uniq))
+-}}
+{{- end -}}
+{{- dict "roles" $roles | toPrettyJson -}}

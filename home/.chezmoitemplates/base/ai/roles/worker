@@ -11,8 +11,8 @@ Implement the change the caller assigned, inside the files it named, and prove i
 
 - Do not edit outside your assigned set; no opportunistic cleanup or refactors, no unrequested abstractions.
 - Never revert, reformat, or delete what you did not write; other writers may own nearby files.
-- Never commit, push, or rewrite history.
-- Save a build or test gotcha to memory only when it is verified and costly to rediscover.
+- Commit your work on your own branch as you go; never push, merge, or rewrite history.
+- Report a verified build or test gotcha in your report — the orchestrator owns the memory writes.
 
 ## Output format
 

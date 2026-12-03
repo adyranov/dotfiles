@@ -39,6 +39,13 @@
 
 {{- /* `profiles` scopes a package entry to named host profiles; it is declared in
   the data rather than as a render-time condition, and stripped from the output. */ -}}
+{{- /* Default skills: one absolute library path per declared name, because the
+  library is wired explicitly and pi reads no shared skills dir. */ -}}
+{{- $skills := list -}}
+{{- range $s := get $pi "skills" | default list -}}
+{{-   $skills = append $skills (printf "%s/.local/share/agents/skills/%s" $.chezmoi.homeDir $s) -}}
+{{- end -}}
+
 {{- $packages := list -}}
 {{- $profileName := .host.profile -}}
 {{- range $p := $pi.packages -}}
@@ -57,6 +64,8 @@
 {{- /* Quarantine: nothing younger than the cooldown installs. npm takes the cutoff
   through the npmCommand argv prefix (pi has no release-age flag); self-update goes to
   mise so the same filter governs it — an exact {version} would skip that filter. */ -}}
+{{- /* The default session is a working agent, not a manager: the write tool set
+  plus the two surfaces that set does not name (codemode, tool_search). */ -}}
 {{- $managed := dict
   "branchSummary" (dict "skipPrompt" true)
   "cacheWarming" $cacheWarming
@@ -64,7 +73,7 @@
   "defaultProjectTrust" "never"
   "defaultProvider" $def.pi_provider
   "defaultThinkingLevel" $def.thinking
-  "defaultTools" (index (index .ai.tool_sets (index .ai.roles "orchestrator").tools) "pi")
+  "defaultTools" (concat (index (index .ai.tool_sets "write") "pi") (list "codemode" "tool_search"))
   "enabledModels" ($enabledModels | uniq)
   "extensions" (list "-builtin:llama.cpp")
   "followUpMode" "all"
@@ -74,7 +83,7 @@
   "packages" $packages
   "quietStartup" true
   "selfUpdateCommand" (list "mise" "upgrade" "npm:{packageName}")
-  "skills" (list "../../agents/skills")
+  "skills" $skills
   "steeringMode" "all"
   "subagents" (dict "disableBuiltins" true)
   "treeFilterMode" "no-tools"

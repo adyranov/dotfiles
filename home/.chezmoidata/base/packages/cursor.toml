@@ -1,0 +1,9 @@
+# cursor-agent ships only as the `cursor-cli` Homebrew cask (brew.toml), so it has
+# no mise/brew package here: the entry is `external` so the tool still appears in
+# the generated inventory with a smoke test, and nothing else installs it. The
+# cask auto-updates through `brew upgrade`, so there is no pin and no updater env.
+# The darwin gate is the cask's own reach: selection knows nothing about the
+# manager, so a Linux host would list the tool and smoke test a binary nothing
+# there installs.
+[packages.base.cursor]
+cursor-agent = { bin = "cursor-agent", description = "Cursor agent CLI", include = { os = ["darwin"] }, manager = "external", name = "Cursor CLI", url = "https://cursor.com/docs/cli", version = "cursor-agent --version" }
