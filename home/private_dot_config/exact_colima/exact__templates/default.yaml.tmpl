@@ -26,6 +26,7 @@ network:
 vmType: vz
 # amd64 emulation on Apple Silicon; requires vmType vz.
 rosetta: {{ eq .host.arch "arm64" }}
+{{- if get .host "corporate_ca" }}
 
 # Trust the host's CA bundle (corporate MITM root) inside the VM so daemon-side
 # pulls work. The host home is mounted at the same path (virtiofs), so the bundle
@@ -45,6 +46,7 @@ provision:
       update-ca-certificates
       cp "$src" "$dir/.host-ca-bundle.src"
       systemctl restart docker || true
+{{- end }}
 
 # Keep ~/.ssh/config clean; colima still writes $COLIMA_HOME/ssh_config.
 sshConfig: false

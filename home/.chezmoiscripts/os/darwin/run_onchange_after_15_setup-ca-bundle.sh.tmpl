@@ -1,4 +1,5 @@
 {{- includeTemplate "base/headers/script" (dict "root" .) -}}
+{{ if get .host "corporate_ca" -}}
 # keychain certs hash: {{ output "sh" "-c" "security find-certificate -a -p /Library/Keychains/System.keychain /System/Library/Keychains/SystemRootCertificates.keychain 2>/dev/null | shasum -a 256 || true" | trim }}
 
 {{ $ca_bundle := joinPath .host.home ".config/certificates/ca-bundle.pem" -}}
@@ -129,3 +130,7 @@ else
 fi
 
 echo "✅ CA bundle setup complete."
+{{ else -}}
+# Corporate CA is off for this host: nothing to build, but keep a valid script.
+exit 0
+{{ end -}}

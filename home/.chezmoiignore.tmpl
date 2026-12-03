@@ -8,9 +8,6 @@ install.sh
 {{- if .toolchains.ai }}
 !.chezmoiscripts/toolchains/ai/**
 {{- end }}
-{{- if .toolchains.java }}
-!.chezmoiscripts/toolchains/java/**
-{{- end }}
 {{- if ne .host.distro.family "darwin" }}
 Library
 .config/brew

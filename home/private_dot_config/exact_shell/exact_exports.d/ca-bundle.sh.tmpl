@@ -1,3 +1,4 @@
+{{- if get .host "corporate_ca" }}
 # shellcheck shell=sh
 CA_BUNDLE_PATH="${XDG_CONFIG_HOME:-$HOME/.config}/certificates/ca-bundle.pem"
 
@@ -21,16 +22,15 @@ if [ -f "$CA_BUNDLE_PATH" ]; then
   # Used by: git clone, git push, git pull over https
   export GIT_SSL_CAINFO="$CA_BUNDLE_PATH"
 
-  # Java / Maven / Gradle / All JVM tools
-  # JAVA_TOOL_OPTIONS affects all Java processes automatically
-  JAVA_TRUSTSTORE="${XDG_DATA_HOME:-$HOME/.local/share}/java/truststore.jks"
-  if [ -f "$JAVA_TRUSTSTORE" ]; then
-    case " ${JAVA_TOOL_OPTIONS:-} " in
-    *"-Djavax.net.ssl.trustStore=$JAVA_TRUSTSTORE"*) ;;
-    *)
-      export JAVA_TOOL_OPTIONS="${JAVA_TOOL_OPTIONS:+$JAVA_TOOL_OPTIONS }-Djavax.net.ssl.trustStore=$JAVA_TRUSTSTORE -Djavax.net.ssl.trustStorePassword=changeit"
-      ;;
-    esac
-  fi
+  # Java / Maven / Gradle / All JVM tools: a PEM file is not a truststore, so
+  # point the JVM at the macOS keychain instead; append so flags already in
+  # JAVA_TOOL_OPTIONS survive.
+  case " ${JAVA_TOOL_OPTIONS:-} " in
+  *trustStoreType=KeychainStore-ROOT*) ;;
+  *)
+    export JAVA_TOOL_OPTIONS="${JAVA_TOOL_OPTIONS:+$JAVA_TOOL_OPTIONS }-Djavax.net.ssl.trustStoreType=KeychainStore-ROOT -Djavax.net.ssl.trustStore=NONE"
+    ;;
+  esac
 fi
-unset CA_BUNDLE_PATH JAVA_TRUSTSTORE
+unset CA_BUNDLE_PATH
+{{- end -}}
