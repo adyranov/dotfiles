@@ -1,6 +1,6 @@
 # AI agents, sandbox and launcher
 
-Read this before editing `home/.chezmoidata/ai/**`, `home/.chezmoitemplates/base/ai/**`, either agent config root (`claude`, `pi`), nono or DCG files, AI `run_onchange` scripts, or `home/private_dot_local/exact_bin/executable_{agent,agent-ssh,llm-*}`.
+Read this before editing `home/.chezmoidata/ai/**`, `home/.chezmoitemplates/base/ai/**`, either agent config root (`claude`, `pi`), nono or DCG files, AI `run_onchange` scripts, or `home/private_dot_local/exact_bin/executable_{agent,agent-ssh,llm}`.
 
 | To change | Edit |
 | --- | --- |
@@ -15,7 +15,7 @@ Read this before editing `home/.chezmoidata/ai/**`, `home/.chezmoitemplates/base
 | The launcher | `home/private_dot_local/exact_bin/executable_agent`; a new agent also touches `.chezmoi.yaml.tmpl`, `base/helpers/any-agent-toolchain`, `home/.chezmoiignore.tmpl`, the nono pack loop in `.mise/tasks/update`, `base/packages/<agent>.toml`, a `sandbox.toml` agent entry, and `exact_zsh/exact_completions/_agent` |
 | A harness's own settings or config | `home/.chezmoitemplates/ai/claude/settings.json` or `ai/pi/settings.<profile>.json` and `auth.<profile>.json`, merged by the matching `modify_` script; a profile-only fact stays in `home/.chezmoidata/ai/agents/<harness>.toml` |
 | Shared skills and their upstream sources | `home/.chezmoidata/ai/libraries.toml`, turned into `.config/agents/skills/<name>` externals by `home/.chezmoiexternals/ai.toml.tmpl` |
-| The local model server, served models, or benchmarks | `home/private_dot_config/local-llm/config.json.tmpl` and `llama.cpp/models.ini.tmpl`; `llm-serve`, `llm-pull`, and `llm-bench` read them via `jq` |
+| The local model catalog or a host's served model | `home/.chezmoidata/ai/models.toml` (`[ai.local]`, one entry per model with both engine artifacts) and the host's `llm_model` in `hosts.toml`; `llm` serves, pulls and benchmarks that model, rendering `local-llm/config.json` and `llama.cpp/models.ini` |
 
 - `agent <harness>` runs `nono run --profile <harness>`; `--no-sandbox` skips nono for debugging while DCG stays on. Worktrees are `wt`'s business: create the lane, then launch the agent from it.
 

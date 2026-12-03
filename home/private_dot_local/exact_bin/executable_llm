@@ -1,0 +1,189 @@
+#!/usr/bin/env sh
+# llm — serve, fetch, inspect and benchmark this host's local model.
+set -eu
+
+CONFIG_FILE="${LOCAL_LLM_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/local-llm/config.json}"
+if [ ! -f "$CONFIG_FILE" ]; then
+  printf 'llm: config not found: %s (run chezmoi apply)\n' "$CONFIG_FILE" >&2
+  exit 1
+fi
+if ! command -v jq >/dev/null 2>&1; then
+  printf 'llm: jq not found on PATH\n' >&2
+  exit 1
+fi
+
+# Apple Silicon serves the MLX artifact with omlx, every other machine the GGUF
+# one with llama.cpp; there is no override.
+case "$(uname -s)/$(uname -m)" in
+Darwin/arm64)
+  ENGINE=omlx
+  STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/omlx"
+  MODEL_DIR="${OMLX_MODEL_DIR:-$STATE_DIR/models}"
+  CACHE_DIR="${OMLX_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/omlx}"
+  ;;
+*)
+  ENGINE=llamacpp
+  STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/llama.cpp"
+  PRESET="${LLAMA_CPP_MODELS_PRESET:-${XDG_CONFIG_HOME:-$HOME/.config}/llama.cpp/models.ini}"
+  SLOT_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/llama.cpp/slots"
+  ;;
+esac
+HOST=127.0.0.1
+PORT="$(jq -r '.port // 8321' "$CONFIG_FILE")"
+MODEL="$(jq -r '.default_model // ""' "$CONFIG_FILE")"
+BASE_URL="http://$HOST:$PORT"
+PID_FILE="$STATE_DIR/server.pid"
+LOG_FILE="$STATE_DIR/server.log"
+
+usage() {
+  cat <<EOF
+Usage: llm <command>
+
+  serve   Start this host's default model in the background
+  stop    Stop the background server
+  status  Report the served models; exits nonzero when the server is down
+  logs    Tail the server log
+  pull    Download the artifact for this machine's engine
+  bench   Run the engine's own benchmark tool
+
+Engine: omlx on Apple Silicon, llama.cpp elsewhere.
+Config: $CONFIG_FILE
+EOF
+}
+
+die() {
+  printf 'llm: %s\n' "$1" >&2
+  exit 1
+}
+
+artifact() {
+  jq -r --arg id "$MODEL" ".models[] | select(.id == \$id) | .$1 // \"\"" "$CONFIG_FILE"
+}
+
+server_up() {
+  curl -sf --connect-timeout 2 --max-time 5 "$BASE_URL/v1/models" >/dev/null 2>&1
+}
+
+serve() {
+  [ -n "$MODEL" ] || die "config has no default_model"
+  mkdir -p "$STATE_DIR"
+  if server_up; then
+    printf 'llm: already running on %s\n' "$BASE_URL"
+    return 0
+  fi
+  if [ "$ENGINE" = "omlx" ]; then
+    command -v omlx >/dev/null 2>&1 || die "omlx not found on PATH"
+    mkdir -p "$CACHE_DIR"
+    set -- omlx serve --model-dir "$MODEL_DIR" --host "$HOST" --port "$PORT" \
+      --max-concurrent-requests 1 --paged-ssd-cache-dir "$CACHE_DIR"
+    guard="$(jq -r '.omlx_memory_guard_gb // 0' "$CONFIG_FILE")"
+    if [ "$guard" -gt 0 ]; then
+      set -- "$@" --memory-guard-gb "$guard"
+    fi
+  else
+    command -v llama-server >/dev/null 2>&1 || die "llama-server not found on PATH"
+    [ -f "$PRESET" ] || die "model preset not found: $PRESET (run chezmoi apply)"
+    mkdir -p "$SLOT_DIR"
+    set -- llama-server --models-preset "$PRESET" --models-max 1 --models-autoload \
+      --slot-save-path "$SLOT_DIR" --host "$HOST" --port "$PORT"
+  fi
+  printf 'llm: starting %s on %s with %s\n' "$ENGINE" "$BASE_URL" "$MODEL"
+  nohup "$@" </dev/null >>"$LOG_FILE" 2>&1 &
+  pid=$!
+  printf '%s\n' "$pid" >"$PID_FILE"
+  attempts=0
+  until server_up; do
+    if ! kill -0 "$pid" 2>/dev/null; then
+      rm -f "$PID_FILE"
+      die "engine exited before it was ready (see $LOG_FILE)"
+    fi
+    attempts=$((attempts + 1))
+    if [ "$attempts" -ge 60 ]; then
+      die "not ready after 60s (see $LOG_FILE)"
+    fi
+    sleep 1
+  done
+  printf 'llm: ready on %s/v1\n' "$BASE_URL"
+}
+
+stop() {
+  if [ ! -f "$PID_FILE" ]; then
+    printf 'llm: not running\n'
+    return 0
+  fi
+  pid="$(cat "$PID_FILE")"
+  rm -f "$PID_FILE"
+  if kill "$pid" 2>/dev/null; then
+    printf 'llm: stopped\n'
+  else
+    printf 'llm: not running\n'
+  fi
+}
+
+status() {
+  if ! response="$(curl -sf --connect-timeout 2 --max-time 5 "$BASE_URL/v1/models" 2>/dev/null)"; then
+    printf 'llm: not running (%s)\n' "$BASE_URL"
+    exit 1
+  fi
+  printf 'llm: %s serving %s on %s\n' "$ENGINE" "$MODEL" "$BASE_URL"
+  printf '%s' "$response" | jq -r '(.data // [])[].id' | sed 's/^/  /'
+}
+
+logs() {
+  if [ ! -f "$LOG_FILE" ]; then
+    printf 'llm: no log file at %s\n' "$LOG_FILE" >&2
+    exit 1
+  fi
+  tail -f "$LOG_FILE"
+}
+
+pull() {
+  [ -n "$MODEL" ] || die "config has no default_model"
+  command -v hf >/dev/null 2>&1 || die "hf CLI not found on PATH"
+  if [ "$ENGINE" = "omlx" ]; then
+    repo="$(artifact mlx.repo)"
+    [ -n "$repo" ] || die "$MODEL has no mlx artifact"
+    exec hf download "$repo"
+  fi
+  repo="$(artifact gguf.repo)"
+  file="$(artifact gguf.file)"
+  [ -n "$repo" ] || die "$MODEL has no gguf artifact"
+  if [ -n "$file" ]; then
+    exec hf download "$repo" "$file"
+  fi
+  exec hf download "$repo"
+}
+
+bench() {
+  if [ "$ENGINE" = "omlx" ]; then
+    repo="$(artifact mlx.repo)"
+    [ -n "$repo" ] || die "$MODEL has no mlx artifact"
+    prefix="$(brew --prefix omlx 2>/dev/null || true)"
+    python="$prefix/libexec/bin/python3"
+    [ -x "$python" ] || python=python3
+    exec "$python" -m mlx_lm generate --model "$repo" --temp 0 --max-tokens 512 --verbose \
+      --prompt "$(printf 'The quick brown fox jumps over the lazy dog near the riverbank. %.0s' 1 2 3 4 5 6 7 8)"
+  fi
+  command -v llama-bench >/dev/null 2>&1 || die "llama-bench not found on PATH"
+  repo="$(artifact gguf.repo)"
+  file="$(artifact gguf.file)"
+  [ -n "$repo" ] || die "$MODEL has no gguf artifact"
+  if [ -n "$file" ]; then
+    exec llama-bench -hf "$repo" -hff "$file" -p 512 -n 512 -r 3
+  fi
+  exec llama-bench -hf "$repo" -p 512 -n 512 -r 3
+}
+
+case "${1:-}" in
+serve) serve ;;
+stop) stop ;;
+status) status ;;
+logs) logs ;;
+pull) pull ;;
+bench) bench ;;
+help | -h | --help) usage ;;
+*)
+  usage >&2
+  exit 2
+  ;;
+esac

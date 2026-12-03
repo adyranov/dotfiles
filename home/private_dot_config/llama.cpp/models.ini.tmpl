@@ -1,10 +1,10 @@
-{{- $local := dig "ai" "profiles" .host.profile "serving" "local" dict . -}}
+{{- $local := dig "ai" "local" dict . -}}
 {{- $defaultEngine := ternary "omlx" "llamacpp" (and (eq .host.distro.family "darwin") (eq .host.arch "arm64")) -}}
-{{- $engine := get $local "engine" | default $defaultEngine -}}
-{{- if and .toolchains.ai (eq $engine "llamacpp") -}}
+{{- if and .toolchains.ai (eq $defaultEngine "llamacpp") -}}
 {{- $intelMac := and (eq .host.distro.family "darwin") (eq .host.arch "amd64") -}}
-{{- $defaultModel := get $local "default_model" | default "" -}}
 {{- $models := get $local "models" | default list -}}
+{{- $defaultModel := get .host "llm_model" | default "" -}}
+{{- if not $defaultModel -}}{{- $defaultModel = (index $models 0).id -}}{{- end -}}
 {{- $qwenTemplate := printf "%s/.config/llama.cpp/qwen-froggeric.jinja" .host.home -}}
 version = 1
 

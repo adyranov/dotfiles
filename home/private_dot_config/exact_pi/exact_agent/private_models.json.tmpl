@@ -1,16 +1,15 @@
-{{- /* Render Pi models.json: local provider plus each declared OpenAI-compatible
-   serving provider. Remote entries use the literal `no-auth` apiKey sentinel
-   required by Pi's model picker; never an env var or real credential. */ -}}
+{{- /* Render Pi models.json: the local serving catalog plus each declared
+   OpenAI-compatible provider. Remote entries use the literal `no-auth` apiKey
+   sentinel required by Pi's model picker; never an env var or a credential. */ -}}
 {{- $root := . -}}
 {{- $providers := dict -}}
 
-{{- /* Serving providers with enabled=false are opted out (default enabled). */ -}}
-{{- $serving := dig "ai" "profiles" $root.host.profile "serving" dict $root -}}
-{{- $localServing := index $serving "local" | default dict -}}
-{{- $localEnabled := dig "enabled" true $localServing -}}
+{{- /* The local catalog with enabled=false is opted out (default enabled). */ -}}
+{{- $local := dig "ai" "local" dict $root -}}
+{{- $localEnabled := dig "enabled" true $local -}}
 
 {{- $localModelList := list -}}
-{{- range $m := get $localServing "models" | default list -}}
+{{- range $m := get $local "models" | default list -}}
 {{-   $localModelList = append $localModelList (dict
         "id" $m.id
         "name" (get $m "name" | default $m.id)
@@ -21,7 +20,7 @@
         "cost" (dict "input" 0 "output" 0 "cacheRead" 0 "cacheWrite" 0)
       ) -}}
 {{- end -}}
-{{- $port := get $localServing "port" | default 8321 -}}
+{{- $port := get $local "port" | default 8321 -}}
 {{- if and $localEnabled $localModelList -}}
 {{-   $_ := set $providers "local" (dict
         "baseUrl" (printf "http://127.0.0.1:%v/v1" $port)
@@ -31,23 +30,23 @@
       ) -}}
 {{- end -}}
 
-{{- /* Declared OpenAI-compatible endpoints: explicit upstream model IDs, no
+{{- /* Declared OpenAI-compatible providers: explicit upstream model IDs, no
        runtime discovery. maxTokens is intentionally omitted so Pi applies its
        own client defaults rather than a guessed output cap. */ -}}
-{{- range $spId, $sp := $serving -}}
+{{- range $spId, $sp := dig "ai" "providers" dict $root -}}
 {{-   if not (kindIs "map" $sp) -}}{{ continue }}{{- end -}}
 {{-   if ne (get $sp "kind" | default "") "openai-compatible" -}}{{ continue }}{{- end -}}
 {{-   $spEnabled := dig "enabled" true $sp -}}
 {{-   if not $spEnabled -}}{{ continue }}{{- end -}}
 {{-   $baseUrl := get $sp "base_url" | default "" -}}
 {{-   if not $baseUrl -}}
-{{-     fail (printf "serving provider %q is openai-compatible but has no base_url" $spId) -}}
+{{-     fail (printf "provider %q is openai-compatible but has no base_url" $spId) -}}
 {{-   end -}}
 {{-   $remoteModels := list -}}
 {{-   range $m := get $sp "models" | default list -}}
 {{-     $id := get $m "id" | default "" -}}
 {{-     if not $id -}}
-{{-       fail (printf "serving provider %q has a model entry without an id" $spId) -}}
+{{-       fail (printf "provider %q has a model entry without an id" $spId) -}}
 {{-     end -}}
 {{-     $cost := get $m "cost" | default dict -}}
 {{-     $entry := dict
