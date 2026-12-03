@@ -96,7 +96,7 @@ zsh (plain, no framework) with a starship prompt; bash shares the same exports, 
 | --- | --- |
 | `home/.chezmoi.yaml.tmpl` | Host config template (detection, prompts, toolchains, `secrets.age`); rendered only by `chezmoi init` |
 | `home/.chezmoidata/` | Flat domain TOML (`ai/`, `brew.toml`, `editors.toml`, `repositories.toml`, `supply-chain.toml`) and layered package catalogs (`base/packages/`, `os/<distro>/packages.toml`) |
-| `home/.chezmoiexternals/` | External archives and repos (`fonts`, `themes`, `ai`, `zsh`) |
+| `home/.chezmoiexternals/` | External archives and repos (`themes`, `ai`, `zsh`) |
 | `home/.chezmoitemplates/` | Shared partials under `base/` and `os/<distro>/` |
 | `home/.chezmoiscripts/` | Ordered scripts: `before/` -> `common/` -> `os/<distro>/` -> `toolchains/` |
 | `home/.chezmoiignore.tmpl` | Per-host path gating |
@@ -177,6 +177,7 @@ Install Manager Legend:
 | [jq](https://jqlang.org) | JSON processor | `mise ✅` | ✅ | ✅ | ✅ | ✅ |
 | [lazygit](https://github.com/jesseduffield/lazygit) | Terminal UI for Git | `mise ✅` (Arch: `pacman`) | ✅ | ✅ | ✅ | ✅ |
 | [mas](https://github.com/mas-cli/mas) | Mac App Store CLI | `brew` | ✅ | ❌ | ❌ | ❌ |
+| [Meslo LG Nerd Font](https://github.com/ryanoasis/nerd-fonts) | Monospaced Nerd Font for terminals and editors | `system` | ❌ | ❌ | ❌ | ✅ |
 | [mise](https://mise.jdx.dev) | Runtime and tool version manager | `external` | ✅ | ✅ | ✅ | ✅ |
 | [mkcert](https://github.com/FiloSottile/mkcert) | Local TLS certificate generator | `mise ✅` (Arch: `pacman`) | ✅ | ✅ | ✅ | ✅ |
 | [Neovim](https://neovim.io) | Modal code editor | `mise ✅` | ✅ | ✅ | ✅ | ✅ |
@@ -338,6 +339,7 @@ Apple Silicon Mac, personal profile.
 | [LuLu](https://objective-see.org/products/lulu.html) | Outbound firewall |
 | [Maccy](https://maccy.app) | Clipboard manager |
 | [macFUSE](https://github.com/macfuse/macfuse) | Filesystem in userspace support |
+| [Meslo LG Nerd Font](https://github.com/ryanoasis/nerd-fonts) | Monospaced Nerd Font for terminals and editors |
 | [MonitorControl](https://github.com/MonitorControl/MonitorControl) | External display controls |
 | [OnyX](https://www.titanium-software.fr/en/onyx.html) | macOS maintenance utility |
 | [Pearcleaner](https://github.com/alienator88/Pearcleaner) | Remove app leftovers |

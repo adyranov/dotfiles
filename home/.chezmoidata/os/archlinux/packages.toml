@@ -13,6 +13,7 @@ openssh-client = { package = "openssh" }
 ouch = { manager = "system" }
 rage = { manager = "system", package = "rage-encryption" }
 sd = { manager = "system" }
+ttf-meslo-nerd = { description = "Monospaced Nerd Font for terminals and editors", name = "Meslo LG Nerd Font", url = "https://github.com/ryanoasis/nerd-fonts", exclude = { mode = ["headless"], type = ["ephemeral"] }, manager = "system" }
 vivid = { manager = "system" }
 xh = { manager = "system" }
 yazi = { manager = "system" }
