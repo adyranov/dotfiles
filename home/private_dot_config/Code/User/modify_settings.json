@@ -1,2 +1,11 @@
 {{- /* chezmoi:modify-template */ -}}
-{{- includeTemplate "base/editors/vscode-settings" . -}}
+{{- $current := dict -}}
+{{- if and (hasKey .chezmoi "stdin") (not (empty (trim .chezmoi.stdin))) -}}
+{{-   $current = fromJsonc .chezmoi.stdin -}}
+{{-   if not $current -}}{{- $current = dict -}}{{- end -}}
+{{- end -}}
+{{- $managed := includeTemplate "editors/settings.json" . | fromJson -}}
+{{- range $key, $value := $managed -}}
+{{-   $_ := set $current $key $value -}}
+{{- end -}}
+{{ toPrettyJson $current }}

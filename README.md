@@ -51,7 +51,7 @@ Declarative data lives in flat TOML files under `home/.chezmoidata/`:
 - `ai/models.toml` — providers, serving endpoints (`local`, `infer01`), and ordered `"provider/model:thinking"` presets
 - `ai/roles.toml` — shared orchestrator + worker roster (`explorer`, `researcher`, `worker`, `reviewer`)
 - `ai/mcp.toml`, `ai/libraries.toml`, `ai/sandbox.toml`, `ai/agents/*.toml` — MCP servers, skills, nono overlays, per-harness settings
-- `brew.toml`, `editors.toml`, `repositories.toml`, `base/packages/*.toml` — packages, editor extensions, and Linux APT/DNF repos
+- `brew.toml`, `repositories.toml`, `base/packages/*.toml` — packages and Linux APT/DNF repos
 
 ## AI Coding Stack
 
@@ -94,9 +94,9 @@ zsh (plain, no framework) with a starship prompt; bash shares the same exports, 
 | Path | Contents |
 | --- | --- |
 | `home/.chezmoi.yaml.tmpl` | Host config template (detection, prompts, toolchains, `secrets.age`); rendered only by `chezmoi init` |
-| `home/.chezmoidata/` | Flat domain TOML (`ai/`, `brew.toml`, `editors.toml`, `repositories.toml`, `supply-chain.toml`) and layered package catalogs (`base/packages/`, `os/<distro>/packages.toml`) |
+| `home/.chezmoidata/` | Flat domain TOML (`ai/`, `brew.toml`, `repositories.toml`, `supply-chain.toml`) and layered package catalogs (`base/packages/`, `os/<distro>/packages.toml`) |
 | `home/.chezmoiexternals/` | External archives and repos (`themes`, `ai`, `zsh`) |
-| `home/.chezmoitemplates/` | Shared partials under `base/` and `os/<distro>/` |
+| `home/.chezmoitemplates/` | Shared partials under `base/` and `os/<distro>/`, plus the Code/Cursor settings JSON and extension list under `editors/` |
 | `home/.chezmoiscripts/` | Ordered scripts: `before/` -> `common/` -> `os/<distro>/` -> `toolchains/` |
 | `home/.chezmoiignore.tmpl` | Per-host path gating |
 | `home/private_dot_config/` | XDG configs (`shell`, `zsh`, `bash`, `nvim`, `git`, `tmux`, `claude`, `pi`, `dcg`, `nono`, `local-llm`, ...) |
