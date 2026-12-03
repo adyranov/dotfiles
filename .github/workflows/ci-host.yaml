@@ -75,7 +75,7 @@ jobs:
           MISE_FETCH_REMOTE_VERSIONS_TIMEOUT: 60
           MISE_HTTP_TIMEOUT: 60
         run: |
-          WITHOUT_TOOLCHAINS=true ./install.sh --data=false
+          TOOLCHAINS='' ./install.sh --data=false
           zsh -lic 'mise trust && mise run test'
       - name: Full install and test
         if: inputs.mode == 'full'
@@ -87,7 +87,7 @@ jobs:
           MISE_HTTP_TIMEOUT: 60
         run: |
           # Install core packages only
-          WITHOUT_TOOLCHAINS=true ./install.sh --data=false
+          TOOLCHAINS='' ./install.sh --data=false
           zsh -lic 'mise trust && mise run test -- tests/config.bats'
           # Re-apply with all toolchains enabled
           ./install.sh

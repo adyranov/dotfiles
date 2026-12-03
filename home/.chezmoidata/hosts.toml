@@ -1,0 +1,31 @@
+# Host registration and per-distro layering. A key under [hosts] is the first 16
+# hex characters of sha256("dotfiles-host:" + machine id); print it and a
+# ready-to-paste entry with `mise run host-id`. Entries hold an abstract label,
+# never a hostname, serial number, address or employer name. `llm_model` is the
+# local model this host serves (see ai/models.toml); without it the catalog's
+# first model is the default. `restricted` (default false) marks a host that
+# installs as a normal user, so elevation-dependent steps are skipped; `corporate_ca`
+# (default false) trusts the corporate CA bundle. Omitting `toolchains` enables
+# [defaults] toolchains below; `toolchains = []` enables core only.
+
+# Toolchains a free float host enables when TOOLCHAINS is unset. A distro with no
+# [distros] entry below runs its own scripts and layers as a single layer.
+[defaults]
+toolchains = ["ai", "cloud", "docker", "golang", "iac", "java", "kubernetes", "node", "python", "rust", "extra", "pi", "claude"]
+
+# A host entry's `distro` resolves here: `scripts` picks the OS script/template
+# directory, `layers` adds package layers on top of the detected distro.
+[distros.macports]
+scripts = "darwin"
+layers = ["darwin", "macports"]
+
+[hosts.19c60ee958b3c2fd]
+label = "personal-mac"
+profile = "personal"
+distro = "macports"
+
+[owner]
+name = "Artem Dyranov"
+email = "1038141+adyranov@users.noreply.github.com"
+gpg_sign = "0xAE12214C66692D96"
+gpg_encrypt = "0xE770F55D35040481"

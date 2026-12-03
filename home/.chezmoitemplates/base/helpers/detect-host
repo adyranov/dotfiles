@@ -1,14 +1,11 @@
 {{- /*
   Usage:
     {{- $detect := includeTemplate "base/helpers/detect-host" (dict
-          "os" .chezmoi.os
           "dockerenv" (or (stat "/.dockerenv") false)
           "containerenv" (or (stat "/run/.containerenv") false)
           "cgroup" $cgroup
           "mountinfo" $mountinfo
           "wsl" $isWSL
-          "chassis" $chassis
-          "hwModel" $hwModel
         ) | mustFromJson -}}
 
   Pure host detection: no I/O here, every fact arrives as an input. Emits
@@ -16,19 +13,14 @@
     {"ephemeral": bool, "reasons": [string, ...], "type": string}
 
   Inputs:
-    os           runtime.GOOS ("darwin", "linux", ...)
     dockerenv    /.dockerenv marker present (bool)
     containerenv /run/.containerenv marker present (bool)
     cgroup       /proc/1/cgroup contents, "" when absent
     mountinfo    /proc/1/mountinfo contents, "" when absent
     wsl          WSL userspace detected (bool; cancels ephemeral)
-    chassis      hostnamectl Chassis value, "" when unknown
-    hwModel      sysctl hw.model value, "" when unknown
 
-  Type: "ephemeral" wins; else linux gives "wsl" or the chassis value
-  ("desktop" when empty); else darwin gives "laptop" for MacBooks and
-  "desktop" otherwise. The windows chassis probe stays in the config
-  template because it shells out.
+  Type: "ephemeral" when the container rules hit, "wsl" on WSL, and
+  "desktop" otherwise.
 
   A mountinfo hit requires the overlay fstype on the ROOT mount line
   itself: mount point (field 5) "/" and the filesystem type after the
@@ -37,15 +29,11 @@
   runtime and must not mark the host ephemeral (mirrors the launcher's
   isContainer rule).
 */ -}}
-{{- $os := index . "os" | default "" -}}
 {{- $dockerenv := not (not (index . "dockerenv")) -}}
 {{- $containerenv := not (not (index . "containerenv")) -}}
 {{- $cgroup := index . "cgroup" | default "" -}}
 {{- $mountinfo := index . "mountinfo" | default "" -}}
 {{- $wsl := not (not (index . "wsl")) -}}
-{{- $chassis := index . "chassis" | default "" -}}
-{{- $hwModel := index . "hwModel" | default "" -}}
-{{- $hasBattery := not (not (index . "hasBattery")) -}}
 {{- $ephemeral := false -}}
 {{- $reasons := list -}}
 {{- if $dockerenv -}}
@@ -82,15 +70,7 @@
 {{- $type := "desktop" -}}
 {{- if $ephemeral -}}
   {{- $type = "ephemeral" -}}
-{{- else if eq $os "linux" -}}
-  {{- if $wsl -}}
-    {{- $type = "wsl" -}}
-  {{- else -}}
-    {{- $type = default "desktop" $chassis -}}
-  {{- end -}}
-{{- else if eq $os "darwin" -}}
-  {{- if or $hasBattery (contains "MacBook" $hwModel) -}}
-    {{- $type = "laptop" -}}
-  {{- end -}}
+{{- else if $wsl -}}
+  {{- $type = "wsl" -}}
 {{- end -}}
 {{- dict "ephemeral" $ephemeral "reasons" $reasons "type" $type | toJson -}}

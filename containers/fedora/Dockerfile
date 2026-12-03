@@ -59,7 +59,7 @@ FROM setup AS test
 ARG CACHE_BUST
 ARG USER
 ARG UID
-ARG WITHOUT_TOOLCHAINS=true
+ARG TOOLCHAINS=
 
 RUN --mount=type=secret,id=GIT_AUTH_TOKEN,dst=/run/secrets/github_token,uid=$UID,required=false \
     --mount=type=cache,id=dnf-cache,target=/var/cache/dnf,sharing=locked \
@@ -73,7 +73,7 @@ RUN --mount=type=secret,id=GIT_AUTH_TOKEN,dst=/run/secrets/github_token,uid=$UID
     GITHUB_TOKEN="$( [ -f /run/secrets/github_token ] && cat /run/secrets/github_token || true )" \
     && CI=true \
     && export CI GITHUB_TOKEN \
-    && WITHOUT_TOOLCHAINS="$WITHOUT_TOOLCHAINS" .local/share/chezmoi/install.sh --data=false \
+    && TOOLCHAINS="$TOOLCHAINS" .local/share/chezmoi/install.sh --data=false \
     && zsh -lic 'mise trust ~/.local/share/chezmoi && mise -C ~/.local/share/chezmoi run test' \
     && echo "Cache bust: $CACHE_BUST"
 
@@ -88,6 +88,6 @@ RUN --mount=type=secret,id=GIT_AUTH_TOKEN,dst=/run/secrets/github_token,uid=$UID
     --mount=type=tmpfs,target=/var/log \
     --mount=type=tmpfs,target=/tmp \
     GITHUB_TOKEN=$([ -f /run/secrets/github_token ] && cat /run/secrets/github_token || true) \
-    WITHOUT_TOOLCHAINS=true \
+    TOOLCHAINS='' \
     .local/share/chezmoi/install.sh --data=false \
     && echo "Cache bust: $CACHE_BUST"

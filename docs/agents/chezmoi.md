@@ -7,8 +7,8 @@ Read this before editing anything under `home/`; AI paths also need [ai-stack.md
 | A data domain (AI, brew, repositories, supply chain) | flat TOML under `home/.chezmoidata/` — zero template directives; templates read `.ai.*`, `.brew.*`, `.repositories.*` |
 | A toolchain's package set | `home/.chezmoidata/base/packages/<toolchain>.toml` |
 | One distro's system packages or Linux APT/DNF repos | `home/.chezmoidata/os/<distro>/packages.toml`, `home/.chezmoidata/repositories.toml` |
-| An external archive or repo (fonts, themes, AI, zsh plugins) | `home/.chezmoiexternals/<name>.toml.tmpl`; never a per-directory `.chezmoiexternal` |
-| Host detection, prompts, toolchain selection, or age config | `home/.chezmoi.yaml.tmpl` and `base/helpers/detect-host`; the user then re-runs `chezmoi init` |
+| An external archive or repo (themes, AI, zsh plugins) | `home/.chezmoiexternals/<name>.toml.tmpl`; never a per-directory `.chezmoiexternal` |
+| Host registration, detection, prompts, toolchain selection, or age config | `home/.chezmoidata/hosts.toml` (owner identity, distro layers, `[hosts.<key>]` entries), `home/.chezmoi.yaml.tmpl`, and `base/helpers/host-id`; the user then re-runs `chezmoi init` |
 | A shared partial | `home/.chezmoitemplates/base/` (`packages/`, `ai/`, `github/`, `headers/`, `helpers/`); the VS Code/Cursor settings JSON and extension list are plain files under `home/.chezmoitemplates/editors/` |
 | Distro-specific bootstrap, install, or Brewfile logic | `home/.chezmoitemplates/os/<distro>/` |
 | A zsh abbreviation | `home/private_dot_config/exact_zsh/private_abbreviations` — plain `key=value`, loaded by `exact_conf.d/60-abbr.zsh` |
@@ -28,7 +28,9 @@ Read this before editing anything under `home/`; AI paths also need [ai-stack.md
 - mise is the default manager for user-space CLIs; system managers cover bootstrap and OS-integrated packages, and a `variants` entry with a why-comment moves a host to `system` when the backend cannot build it.
 - Packages track upstream latest: `pin` is the rare exception, carries a why-comment, and is bumped with a probe pass in the user's terminal.
 - `chezmoi apply` converges config and installs missing packages; upgrades run separately via `mise run update` (`topgrade`, `mise upgrade`, `brew upgrade`, `nono pull`). Arch runs `pacman -Syu` during apply because it has no partial upgrades.
-- Toolchains: `core` is always on; `ai` gates `pi`/`claude` and implies `node` + `python`; any agent implies `ai`; `kubernetes` implies `docker`.
+- A host registers under the key `mise run host-id` prints — the first 16 hex characters of sha256 of `dotfiles-host:` plus the OS machine id. A registered host applies its entry with no prompts, takes identity and GPG ids from `[owner]`, and turns age on; every other host runs free float, which prompts (or reads `TOOLCHAINS`: unset means the defaults, empty means core only) and leaves age and GPG ids off.
+- A host entry may name a `distro`; it resolves through `[distros]` into the OS script directory (`host.distro.id`) and the package layers (`host.distro.layers`), so `macports` layers MacPorts on top of `darwin`.
+- Toolchains: `core` is always on; any agent (`pi`, `claude`) implies `ai`; `ai` implies `node` + `python`; `kubernetes` implies `docker`.
 - A target is deleted because its directory is `exact_` and the source no longer manages it; there is no repo-wide prune list.
 
 ## Rules that protect security

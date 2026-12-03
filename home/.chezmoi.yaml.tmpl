@@ -1,34 +1,110 @@
-{{- /* -------------------- Basic User / Environment -------------------- */ -}}
-{{- $personalUsername := "change_me" -}}
-{{- $personalName := "Change Me" -}}
-{{- $personalEmail := "change.me@example.com" -}}
-{{- $profile := "personal" -}}
-{{- $restricted := false -}}
-{{- $gpg := dict "sign" "" "encrypt" "" -}}
-{{- $secrets := dict "age" stdinIsATTY -}}
-{{- $toolchains := list "ai" "cloud" "docker" "golang" "iac" "java" "kubernetes" "node" "python" "rust" "extra" -}}
-{{- $agents := list "pi" "claude" -}}
+{{- /* -------------------- Host Registration -------------------- */ -}}
+{{- /* Data files are not loaded while this config template runs, so the
+       registration data is read here directly. A key under [hosts] registers
+       the machine; everything else runs free float. */ -}}
+{{- $hostsDoc := include ".chezmoidata/hosts.toml" | fromToml -}}
+{{- $owner := index $hostsDoc "owner" | default dict -}}
+{{- $distroTable := index $hostsDoc "distros" | default dict -}}
+{{- $toolchainDefaults := index $hostsDoc "defaults" "toolchains" -}}
+{{- $hostKey := includeTemplate "base/helpers/host-id" (dict "root" .) -}}
+{{- $entry := dict -}}
+{{- if $hostKey -}}
+  {{- $entry = index (index $hostsDoc "hosts") $hostKey | default dict -}}
+{{- end -}}
+{{- $registered := not (not $entry) -}}
 
 {{- $data := . -}}
 {{- range $k := list "personal" "gpg" "host" "toolchains" -}}
   {{- $_ := set $data $k (default (dict) (get $data $k)) -}}
 {{- end -}}
-{{- if hasKey $data.host "profile" -}}
-  {{- $profile = index $data.host "profile" -}}
-{{- end -}}
-{{- if hasKey $data.host "restricted" -}}
-  {{- $restricted = index $data.host "restricted" -}}
-{{- end -}}
+
+{{- $profile := get $data.host "profile" | default "personal" -}}
+{{- /* Derived from this run only: the persisted value would otherwise keep a
+       host restricted forever, even after its entry drops the flag. */ -}}
+{{- $restricted := false -}}
+{{- $personalName := "Change Me" -}}
+{{- $personalEmail := "change.me@example.com" -}}
+{{- $gpgSign := "" -}}
+{{- $gpgEncrypt := "" -}}
+{{- $secretsAge := false -}}
+{{- $corporateCA := false -}}
+{{- $llmModel := "" -}}
+{{- $selected := list -}}
 
 {{- /* -------------------- OS / Distro -------------------- */ -}}
 {{- $distro := dict "family" .chezmoi.os "id" (get .chezmoi.osRelease "id" | default .chezmoi.os) -}}
 {{- if or (eq $distro.id "arch") (eq $distro.id "archarm") -}}{{- $_ := set $distro "id" "archlinux" -}}{{- end -}}
+{{- /* A host entry may name a different distro; it resolves through the data
+       table into the OS script directory and the package layers, so a distro
+       layered on another one keeps the scripts of the distro it extends. */ -}}
+{{- $distroName := $distro.id -}}
+{{- if and $registered (hasKey $entry "distro") -}}{{- $distroName = index $entry "distro" -}}{{- end -}}
+{{- $distroSpec := index $distroTable $distroName | default dict -}}
+{{- $scriptsDir := index $distroSpec "scripts" | default $distroName -}}
+{{- $layers := index $distroSpec "layers" | default (list $distroName) -}}
 {{- $supported := list "darwin" "ubuntu" "archlinux" "fedora" -}}
 {{- $isSupported := false -}}
-{{- range $supported -}}{{- if eq . $distro.id -}}{{- $isSupported = true -}}{{- end -}}{{- end -}}
+{{- range $supported -}}{{- if eq . $scriptsDir -}}{{- $isSupported = true -}}{{- end -}}{{- end -}}
 {{- if not $isSupported -}}
-  {{- writeToStdout (printf "⚠️ Unsupported distribution: %s\n" $distro.id) -}}
+  {{- writeToStdout (printf "⚠️ Unsupported distribution: %s\n" $distroName) -}}
   {{- exit 1 -}}
+{{- end -}}
+
+{{- /* -------------------- Init Mode -------------------- */ -}}
+{{- $interactive := stdinIsATTY -}}
+{{- if $registered -}}
+  {{- $interactive = true -}}
+  {{- if hasKey $entry "interactive" -}}{{- $interactive = index $entry "interactive" -}}{{- end -}}
+  {{- $profile = index $entry "profile" | default "personal" -}}
+  {{- if hasKey $entry "corporate_ca" -}}{{- $corporateCA = index $entry "corporate_ca" -}}{{- end -}}
+  {{- if hasKey $entry "restricted" -}}{{- $restricted = index $entry "restricted" -}}{{- end -}}
+  {{- $llmModel = index $entry "llm_model" | default "" -}}
+  {{- $personalName = index $owner "name" | default $personalName -}}
+  {{- $personalEmail = index $owner "email" | default $personalEmail -}}
+  {{- $gpgSign = index $owner "gpg_sign" | default "" -}}
+  {{- $gpgEncrypt = index $owner "gpg_encrypt" | default "" -}}
+  {{- $secretsAge = true -}}
+  {{- /* An omitted list falls back to [defaults] toolchains; an explicit empty
+         list still means core only, so absence never silently unmanages. */ -}}
+  {{- if hasKey $entry "toolchains" -}}
+    {{- $selected = index $entry "toolchains" -}}
+  {{- else -}}
+    {{- $selected = $toolchainDefaults -}}
+  {{- end -}}
+{{- else if $interactive -}}
+  {{- $profile = promptChoiceOnce $data.host "profile" "Environment profile" (list "personal" "work") $profile -}}
+  {{- $personalName = promptStringOnce $data.personal "name" "Git name" $personalName -}}
+  {{- $personalEmail = promptStringOnce $data.personal "email" "Git email" $personalEmail -}}
+  {{- $selected = promptMultichoice "Toolchains to enable" $toolchainDefaults -}}
+{{- else -}}
+  {{- writeToStdout "🤖 Running in a non-interactive environment.\n" -}}
+  {{- if not (output "sh" "-c" `printf %s "${TOOLCHAINS+x}"`) -}}
+    {{- $selected = $toolchainDefaults -}}
+  {{- else -}}
+    {{- /* An empty value selects core only; otherwise the value is a comma- or
+           space-separated list of toolchain names. */ -}}
+    {{- range $name := splitList "," (regexReplaceAll "\\s+" (env "TOOLCHAINS") ",") -}}
+      {{- $name = trim $name -}}
+      {{- if $name -}}{{- $selected = append $selected $name -}}{{- end -}}
+    {{- end -}}
+  {{- end -}}
+{{- end -}}
+
+{{- /* -------------------- Dependency Table -------------------- */ -}}
+{{- $enabled := dict -}}
+{{- range $t := concat $toolchainDefaults $selected | uniq -}}
+  {{- $_ := set $enabled $t false -}}
+{{- end -}}
+{{- range $t := $selected -}}
+  {{- $_ := set $enabled $t true -}}
+{{- end -}}
+{{- range $agent := list "pi" "claude" -}}
+  {{- if get $enabled $agent -}}{{- $_ := set $enabled "ai" true -}}{{- end -}}
+{{- end -}}
+{{- if get $enabled "kubernetes" -}}{{- $_ := set $enabled "docker" true -}}{{- end -}}
+{{- if get $enabled "ai" -}}
+  {{- $_ := set $enabled "node" true -}}
+  {{- $_ := set $enabled "python" true -}}
 {{- end -}}
 
 {{- /* -------------------- Ephemeral Environment -------------------- */ -}}
@@ -43,32 +119,12 @@
   {{- $mountinfo = output "cat" "/proc/1/mountinfo" -}}
 {{- end -}}
 {{- $isWSL := or (env "WSL_DISTRO_NAME") (env "WSL_INTEROP") (and (eq $distro.family "linux") (contains "microsoft" (lower (output "uname" "-r")))) -}}
-{{- $chassis := "" -}}
-{{- if and (eq $distro.family "linux") (not $isWSL) (lookPath "hostnamectl") -}}
-  {{- /* output aborts on a nonzero exit and old systemd rejects
-         --json=short: a failed or non-JSON probe must leave chassis empty,
-         not abort the whole config. */ -}}
-  {{- $hostnamectl := trim (output "sh" "-c" "hostnamectl --json=short 2>/dev/null || true") -}}
-  {{- if hasPrefix "{" $hostnamectl -}}
-    {{- $chassis = get (fromJson $hostnamectl) "Chassis" | default "" -}}
-  {{- end -}}
-{{- end -}}
-{{- $hwModel := "" -}}
-{{- $hasBattery := false -}}
-{{- if eq $distro.family "darwin" -}}
-  {{- $hwModel = trim (output "sh" "-c" "sysctl -n hw.model 2>/dev/null || true") -}}
-  {{- $hasBattery = contains "InternalBattery" (output "sh" "-c" "pmset -g batt 2>/dev/null || true") -}}
-{{- end -}}
 {{- $detect := includeTemplate "base/helpers/detect-host" (dict
-      "os" .chezmoi.os
       "dockerenv" (or (stat "/.dockerenv") false)
       "containerenv" (or (stat "/run/.containerenv") false)
       "cgroup" $cgroup
       "mountinfo" $mountinfo
       "wsl" $isWSL
-      "chassis" $chassis
-      "hwModel" $hwModel
-      "hasBattery" $hasBattery
     ) | mustFromJson -}}
 {{- $ephemeral := $detect.ephemeral -}}
 {{- $ephemeralReasons := $detect.reasons -}}
@@ -92,157 +148,6 @@
   {{- $brewPath = "/home/linuxbrew/.linuxbrew/bin/brew" -}}
 {{- end -}}
 
-{{- /* -------------------- Toolchain Defaults -------------------- */ -}}
-{{- $toolchainsEnabled := dict -}}
-{{- $toolchainsSelected := list -}}
-{{- range $t := $toolchains -}}
-  {{- $with := (or (eq (env (printf "WITH_%s" (upper $t)) | lower) "1")
-                   (eq (env (printf "WITH_%s" (upper $t)) | lower) "true")) -}}
-
-  {{- $withoutAll := (or (eq (env "WITHOUT_TOOLCHAINS" | lower) "1")
-                         (eq (env "WITHOUT_TOOLCHAINS" | lower) "true")) -}}
-
-  {{- $without := (or (eq (env (printf "WITHOUT_%s" (upper $t)) | lower) "1")
-                      (eq (env (printf "WITHOUT_%s" (upper $t)) | lower) "true")) -}}
-
-  {{- $_ := set $toolchainsEnabled $t (or $with (and (not (or $withoutAll $without)) true)) -}}
-{{- end -}}
-
-{{- /* -------------------- Interactive Prompts -------------------- */ -}}
-{{- $interactive := true -}}
-{{- if stdinIsATTY -}}
-  {{- $profile = promptChoiceOnce $data.host "profile" "🏢 Environment Profile" (list "personal" "work") $profile -}}
-  {{- $restricted = promptBoolOnce $data.host "restricted" "🔒 Restricted Environment" $restricted -}}
-  {{- $personalUsername = promptStringOnce $data.personal "username" "👤 Personal Git Username" $personalUsername -}}
-
-  {{- if eq $personalUsername "adyranov" -}}
-    {{- $personalName = "Artem Dyranov" -}}
-    {{- $personalEmail = "1038141+adyranov@users.noreply.github.com" -}}
-    {{- if eq $profile "personal" -}}
-      {{- $_ := set $gpg "sign" "0xAE12214C66692D96" -}}
-      {{- $_ := set $gpg "encrypt" "0xE770F55D35040481" -}}
-    {{- end -}}
-  {{- end -}}
-
-  {{- $personalName = promptStringOnce $data.personal "name" "📝 Personal Git Name" $personalName -}}
-  {{- $personalEmail = promptStringOnce $data.personal "email" "📧 Personal Git Email" $personalEmail -}}
-
-  {{- $toolchainIcons := dict
-      "ai"          "🤖"
-      "cloud"       "☁️"
-      "docker"      "🐳"
-      "golang"      "🐹"
-      "iac"         "🏗️"
-      "java"        "☕"
-      "kubernetes"  "☸️"
-      "node"        "🟢"
-      "python"      "🐍"
-      "rust"        "🦀"
-      "extra"       "✨"
-  -}}
-
-  {{- /* Build display names */ -}}
-  {{- $toolchainsDisplay := list -}}
-  {{- range $t := $toolchains -}}
-    {{- $toolchainsDisplay = append $toolchainsDisplay (printf "%s %s" (get $toolchainIcons $t) $t) -}}
-  {{- end -}}
-
-  {{- $toolchainsSelected = promptMultichoiceOnce
-      $data
-      "toolchainsSelected"
-      "⚙️ Select toolchains to enable"
-      $toolchainsDisplay
-  -}}
-
-  {{- range $t := $toolchains -}}
-    {{- $_ := set $toolchainsEnabled $t false -}}
-  {{- end -}}
-  {{- range $s := $toolchainsSelected -}}
-    {{- range $t := $toolchains -}}
-      {{- if eq $s (printf "%s %s" (get $toolchainIcons $t) $t) -}}
-        {{- $_ := set $toolchainsEnabled $t true -}}
-      {{- end -}}
-    {{- end -}}
-  {{- end -}}
-
-{{- writeToStdout "💡 Tip: You can re-enter your name and email with `chezmoi init --data=false`.\n" -}}
-{{- else -}}
-  {{- $interactive = false -}}
-  {{- writeToStdout "🤖 Running in a non-interactive environment.\n" -}}
-{{- end -}}
-
-{{- /* -------------------- AI agent toolchains (nested under ai) -------------------- */ -}}
-{{- $agentIcons := dict
-    "pi"     "🥧"
-    "claude" "🟠"
--}}
-{{- $agentsSelected := list -}}
-{{- if stdinIsATTY -}}
-  {{- if get $toolchainsEnabled "ai" -}}
-    {{- $agentsDisplay := list -}}
-    {{- range $a := $agents -}}
-      {{- $agentsDisplay = append $agentsDisplay (printf "%s %s" (get $agentIcons $a) $a) -}}
-    {{- end -}}
-    {{- $agentsSelected = promptMultichoiceOnce
-        $data
-        "agentsSelected"
-        "🤖 Select AI agents to enable"
-        $agentsDisplay
-    -}}
-    {{- range $a := $agents -}}
-      {{- $_ := set $toolchainsEnabled $a false -}}
-    {{- end -}}
-    {{- /* A stored answer is returned verbatim, so a retired agent name can
-           arrive here; only entries still in $agents are enabled and kept. */ -}}
-    {{- $agentsKept := list -}}
-    {{- range $s := $agentsSelected -}}
-      {{- range $a := $agents -}}
-        {{- if eq $s (printf "%s %s" (get $agentIcons $a) $a) -}}
-          {{- $_ := set $toolchainsEnabled $a true -}}
-          {{- $agentsKept = append $agentsKept $s -}}
-        {{- end -}}
-      {{- end -}}
-    {{- end -}}
-    {{- $agentsSelected = $agentsKept -}}
-  {{- else -}}
-    {{- range $a := $agents -}}
-      {{- $_ := set $toolchainsEnabled $a false -}}
-    {{- end -}}
-  {{- end -}}
-{{- else -}}
-  {{- range $a := $agents -}}
-    {{- $with := (or (eq (env (printf "WITH_%s" (upper $a)) | lower) "1")
-                     (eq (env (printf "WITH_%s" (upper $a)) | lower) "true")) -}}
-    {{- $without := (or (eq (env (printf "WITHOUT_%s" (upper $a)) | lower) "1")
-                        (eq (env (printf "WITHOUT_%s" (upper $a)) | lower) "true")) -}}
-    {{- $aiOn := get $toolchainsEnabled "ai" -}}
-    {{- $_ := set $toolchainsEnabled $a (or $with (and $aiOn (not $without))) -}}
-  {{- end -}}
-{{- end -}}
-
-{{- $anyAgentOn := false -}}
-{{- range $a := $agents -}}{{- if get $toolchainsEnabled $a -}}{{- $anyAgentOn = true -}}{{- end -}}{{- end -}}
-{{- if and $anyAgentOn (not (get $toolchainsEnabled "ai")) -}}
-  {{- $_ := set $toolchainsEnabled "ai" true -}}
-  {{- writeToStdout "🤖 Enabled ai umbrella (required by an enabled agent).\n" -}}
-{{- end -}}
-
-{{- if and (get $toolchainsEnabled "kubernetes") (not (get $toolchainsEnabled "docker")) -}}
-  {{- $_ := set $toolchainsEnabled "docker" true -}}
-  {{- writeToStdout "🐳 Enabled Docker for Kubernetes.\n" -}}
-{{- end -}}
-
-{{- if get $toolchainsEnabled "ai" -}}
-  {{- if not (get $toolchainsEnabled "node") -}}
-    {{- $_ := set $toolchainsEnabled "node" true -}}
-    {{- writeToStdout "🟢 Enabled Node.js for ai (LSPs & guard hooks).\n" -}}
-  {{- end -}}
-  {{- if not (get $toolchainsEnabled "python") -}}
-    {{- $_ := set $toolchainsEnabled "python" true -}}
-    {{- writeToStdout "🐍 Enabled Python for ai (uv/pipx tools).\n" -}}
-  {{- end -}}
-{{- end -}}
-
 cacheDir: {{ printf "%s/.local/share/chezmoi-cache" .chezmoi.homeDir | quote }}
 hooks:
   read-source-state:
@@ -253,9 +158,9 @@ hooks:
         - bash
         - -euo
         - pipefail
-        - {{ joinPath .chezmoi.sourceDir (printf ".chezmoiscripts/os/%s/.init.sh" $distro.id) | toToml }}
+        - {{ joinPath .chezmoi.sourceDir (printf ".chezmoiscripts/os/%s/.init.sh" $scriptsDir) | toToml }}
 
-{{- if $secrets.age }}
+{{- if $secretsAge }}
 encryption: age
 age:
   command: "rage"
@@ -272,32 +177,29 @@ data:
   personal:
     email: "{{ $personalEmail }}"
     name: "{{ $personalName }}"
-    username: {{ $personalUsername }}
   gpg:
-    sign: "{{ $gpg.sign }}"
-    encrypt: "{{ $gpg.encrypt }}"
+    sign: "{{ $gpgSign }}"
+    encrypt: "{{ $gpgEncrypt }}"
   host:
     arch: "{{ .chezmoi.arch }}"
     distro:
       family: "{{ $distro.family }}"
-      id: "{{ $distro.id }}"
+      id: "{{ $scriptsDir }}"
+      layers:
+      {{- range $layer := $layers }}
+        - "{{ $layer }}"
+      {{- end }}
     home: "{{ .chezmoi.homeDir }}"
     source: "{{ .chezmoi.sourceDir }}"
     type: "{{ $chassisType }}"
     profile: "{{ $profile }}"
     interactive: {{ $interactive }}
     restricted: {{ $restricted }}
+    corporate_ca: {{ $corporateCA }}
+    llm_model: "{{ $llmModel }}"
   secrets:
-    age: {{ $secrets.age }}
+    age: {{ $secretsAge }}
   toolchains:
-  {{- range $t, $enabled := $toolchainsEnabled }}
-    {{ $t }}: {{ $enabled }}
-  {{- end }}
-  toolchainsSelected:
-  {{- range $i, $t := $toolchainsSelected }}
-    - "{{ $t }}"
-  {{- end }}
-  agentsSelected:
-  {{- range $i, $a := $agentsSelected }}
-    - "{{ $a }}"
+  {{- range $t, $on := $enabled }}
+    {{ $t }}: {{ $on }}
   {{- end }}

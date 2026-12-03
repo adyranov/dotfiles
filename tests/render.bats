@@ -3,6 +3,27 @@
 
 load 'helper'
 
+# Render the config template non-interactively and drop the tip banners, so the
+# output is the YAML chezmoi would write. $1 is the source root (default: repo's).
+config_render() {
+  local src="${1:-$REPO_ROOT/home}"
+  chezmoi --source "$src" execute-template --init -f "$src/.chezmoi.yaml.tmpl" </dev/null \
+    | sed -n '/^cacheDir:/,$p'
+}
+
+# detect-host rendered with explicit inputs: $1 dockerenv, $2 WSL. No ambient fact.
+detect_host() {
+  chezmoi --source "$REPO_ROOT" execute-template --init \
+    "{{ includeTemplate \"base/helpers/detect-host\" (dict \"dockerenv\" $1 \"containerenv\" false \"cgroup\" \"\" \"mountinfo\" \"\" \"wsl\" $2) }}" \
+    | jq -r '.type'
+}
+
+# The host key helper, given the machine id in DOTFILES_MACHINE_ID.
+host_key() {
+  chezmoi --source "$REPO_ROOT" execute-template --init \
+    '{{ includeTemplate "base/helpers/host-id" (dict "root" .) }}'
+}
+
 @test "all .chezmoidata TOML files parse cleanly with no template directives" {
   local f
   while IFS= read -r f; do
@@ -17,6 +38,216 @@ load 'helper'
   [ "$status" -eq 0 ] || fail "config template failed: $output"
   printf '%s\n' "$output" | sed -n '/^hooks:/,$p' | yq -e '.data.host.distro.id and .data.toolchains' >/dev/null \
     || fail "rendered chezmoi.yaml failed YAML validation"
+}
+
+@test "host type comes from the container and WSL rules only, with no chassis probe" {
+  # Source-level: no hostnamectl/pmset/sysctl probe may decide the type.
+  ! grep -Eq 'hostnamectl|pmset|sysctl' "$REPO_ROOT/home/.chezmoi.yaml.tmpl" \
+    || fail "the config template must not probe chassis, battery, or hw model"
+  # The three outcomes, with every input explicit, so this holds on any host.
+  [ "$(detect_host true false)" = "ephemeral" ] || fail "/.dockerenv must render host.type: ephemeral"
+  [ "$(detect_host false true)" = "wsl" ] || fail "WSL must render host.type: wsl"
+  [ "$(detect_host false false)" = "desktop" ] || fail "a plain host must render host.type: desktop"
+  # The template wires those rules to the ambient facts; any of the three is fine.
+  local rendered
+  rendered="$(DOTFILES_MACHINE_ID="unregistered-machine" config_render)" \
+    || fail "config render failed"
+  printf '%s\n' "$rendered" \
+    | yq -e '.data.host.type | test("^(ephemeral|wsl|desktop)$")' >/dev/null \
+    || fail "host.type must be one of ephemeral, wsl, desktop: $rendered"
+}
+
+@test "host key is a stable 16-hex hash of the machine id" {
+  local first second other none
+  first="$(DOTFILES_MACHINE_ID="fixture-machine" host_key)"
+  second="$(DOTFILES_MACHINE_ID="fixture-machine" host_key)"
+  other="$(DOTFILES_MACHINE_ID="another-machine" host_key)"
+  none="$(DOTFILES_MACHINE_ID= host_key)"
+  [[ "$first" =~ ^[0-9a-f]{16}$ ]] || fail "host key is not 16 hex characters: '$first'"
+  [ "$first" = "$second" ] || fail "host key is not stable: $first != $second"
+  [ "$first" != "$other" ] || fail "two machine ids hash to the same key"
+  [ -z "$none" ] || fail "an empty machine id must leave the host key empty, got '$none'"
+}
+
+@test "a registered host renders its entry with no prompt" {
+  local src="$BATS_TEST_TMPDIR/src" key rendered
+  mkdir -p "$src/.chezmoidata"
+  cp "$REPO_ROOT/home/.chezmoi.yaml.tmpl" "$src/"
+  ln -s "$REPO_ROOT/home/.chezmoitemplates" "$src/.chezmoitemplates"
+  key="$(DOTFILES_MACHINE_ID="fixture-machine" host_key)"
+  cat >"$src/.chezmoidata/hosts.toml" <<EOF
+[owner]
+name = "Fixture Owner"
+email = "fixture@example.com"
+gpg_sign = "0xFIXTURESIGN"
+gpg_encrypt = "0xFIXTUREENCRYPT"
+
+[defaults]
+toolchains = ["ai", "golang", "rust"]
+
+[distros.macports]
+scripts = "darwin"
+layers = ["darwin", "macports"]
+
+[hosts.$key]
+label = "work-laptop"
+profile = "work"
+distro = "macports"
+toolchains = ["ai", "golang"]
+corporate_ca = true
+llm_model = "fixture-model"
+EOF
+  rendered="$(DOTFILES_MACHINE_ID="fixture-machine" config_render "$src")" \
+    || fail "registered host render failed"
+  # interactive true with no terminal: the entry, not a prompt, set it.
+  printf '%s\n' "$rendered" | yq -e '
+    .data.host.profile == "work"
+    and .data.host.interactive == true
+    and .data.host.corporate_ca == true
+    and .data.host.llm_model == "fixture-model"
+    and .data.host.distro.id == "darwin"
+    and (.data.host.distro.layers | join(",")) == "darwin,macports"
+    and .data.secrets.age == true
+    and .data.personal.name == "Fixture Owner"
+    and .data.gpg.sign == "0xFIXTURESIGN"
+    and .data.gpg.encrypt == "0xFIXTUREENCRYPT"
+    and .data.toolchains.ai and .data.toolchains.golang
+    and .data.toolchains.node and .data.toolchains.python
+    and .data.toolchains.rust == false
+    and (.data.toolchains.claude // false) == false
+  ' >/dev/null || fail "registered host did not take its entry: $rendered"
+}
+
+@test "a registered host inherits [defaults] toolchains when its entry omits them, and toolchains = [] is core only" {
+  local src="$BATS_TEST_TMPDIR/src" key rendered
+  mkdir -p "$src/.chezmoidata"
+  cp "$REPO_ROOT/home/.chezmoi.yaml.tmpl" "$src/"
+  ln -s "$REPO_ROOT/home/.chezmoitemplates" "$src/.chezmoitemplates"
+  key="$(DOTFILES_MACHINE_ID="fixture-machine" host_key)"
+  # $1 is the [hosts.<key>] line under test. [defaults] is stated here, not
+  # inherited, so CI's core-only ambient config cannot decide the result.
+  fixture() {
+    cat >"$src/.chezmoidata/hosts.toml" <<EOF
+[defaults]
+toolchains = ["ai", "kubernetes"]
+
+[hosts.$key]
+label = "toolchains-laptop"
+$1
+EOF
+  }
+  fixture ""
+  rendered="$(DOTFILES_MACHINE_ID="fixture-machine" config_render "$src")" \
+    || fail "registered host render failed"
+  printf '%s\n' "$rendered" | yq -e '
+    ([.data.toolchains | to_entries[] | select(.value) | .key] | sort | join(","))
+      == "ai,docker,kubernetes,node,python"
+  ' >/dev/null || fail "omitting toolchains must take the defaults plus their dependencies: $rendered"
+  fixture "toolchains = []"
+  rendered="$(DOTFILES_MACHINE_ID="fixture-machine" config_render "$src")" \
+    || fail "registered host render failed"
+  printf '%s\n' "$rendered" | yq -e '[.data.toolchains[] | select(. == true)] | length == 0' >/dev/null \
+    || fail "toolchains = [] must enable core only: $rendered"
+}
+
+@test "a registered host renders restricted from its entry and false when the entry omits it" {
+  local src="$BATS_TEST_TMPDIR/src" key rendered
+  mkdir -p "$src/.chezmoidata"
+  cp "$REPO_ROOT/home/.chezmoi.yaml.tmpl" "$src/"
+  ln -s "$REPO_ROOT/home/.chezmoitemplates" "$src/.chezmoitemplates"
+  key="$(DOTFILES_MACHINE_ID="fixture-machine" host_key)"
+  fixture() {
+    cat >"$src/.chezmoidata/hosts.toml" <<EOF
+[defaults]
+toolchains = ["ai"]
+
+[hosts.$key]
+label = "restricted-laptop"
+$1
+EOF
+  }
+  fixture "restricted = true"
+  rendered="$(DOTFILES_MACHINE_ID="fixture-machine" config_render "$src")" \
+    || fail "registered host render failed"
+  printf '%s\n' "$rendered" | yq -e '.data.host.restricted == true' >/dev/null \
+    || fail "the entry must render host.restricted: true: $rendered"
+  fixture ""
+  rendered="$(DOTFILES_MACHINE_ID="fixture-machine" config_render "$src")" \
+    || fail "registered host render failed"
+  printf '%s\n' "$rendered" | yq -e '.data.host.restricted == false' >/dev/null \
+    || fail "an entry without restricted must render host.restricted: false: $rendered"
+}
+
+@test "an unregistered machine runs free float with age and GPG ids off and the default toolchains" {
+  local rendered defaults
+  defaults="$(python3 -c 'import sys, tomllib; print(" ".join(sorted(tomllib.load(open(sys.argv[1], "rb"))["defaults"]["toolchains"])))' "$REPO_ROOT/home/.chezmoidata/hosts.toml")"
+  [ -n "$defaults" ] || fail "hosts.toml declares no default toolchains"
+  rendered="$(DOTFILES_MACHINE_ID="unregistered-machine" config_render)"
+  printf '%s\n' "$rendered" | yq -e '
+    .data.secrets.age == false and .data.gpg.sign == "" and .data.gpg.encrypt == ""
+  ' >/dev/null || fail "free float must keep age and GPG ids off: $rendered"
+  local have
+  have="$(printf '%s\n' "$rendered" | yq -r '.data.toolchains | to_entries | map(select(.value)) | map(.key) | sort | join(" ")')"
+  [ "$have" = "$defaults" ] || fail "TOOLCHAINS unset gave '$have', want the defaults '$defaults'"
+}
+
+@test "free float reads TOOLCHAINS: empty means core only, names mean exactly those" {
+  local rendered
+  rendered="$(TOOLCHAINS= DOTFILES_MACHINE_ID="unregistered-machine" config_render)"
+  printf '%s\n' "$rendered" | yq -e '[.data.toolchains[] | select(. == true)] | length == 0' >/dev/null \
+    || fail "TOOLCHAINS empty must enable core only: $rendered"
+  rendered="$(TOOLCHAINS="ai kubernetes" DOTFILES_MACHINE_ID="unregistered-machine" config_render)"
+  printf '%s\n' "$rendered" | yq -e '
+    .data.toolchains.ai and .data.toolchains.kubernetes
+    and .data.toolchains.node and .data.toolchains.python and .data.toolchains.docker
+    and ([.data.toolchains | to_entries[] | select(.value) | .key] | sort | join(",")) == "ai,docker,kubernetes,node,python"
+  ' >/dev/null || fail "TOOLCHAINS=ai kubernetes did not resolve to the named set: $rendered"
+}
+
+@test "a missing machine id runs free float" {
+  local rendered
+  rendered="$(DOTFILES_MACHINE_ID= config_render)" || fail "free-float render failed without a machine id"
+  printf '%s\n' "$rendered" | yq -e '.data.secrets.age == false and .data.personal.name == "Change Me"' >/dev/null \
+    || fail "no machine id must render free float: $rendered"
+}
+
+@test "registered host keys are 16 hex characters and no entry holds a hostname" {
+  python3 - "$REPO_ROOT/home/.chezmoidata/hosts.toml" <<'PY'
+import re, sys, tomllib
+
+hosts = tomllib.load(open(sys.argv[1], "rb"))["hosts"]
+# A hostname carries a dot-separated name or a bare serial; labels stay abstract.
+hostname = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]*(\.[A-Za-z0-9_-]+)+$")
+serial = re.compile(r"^[A-Z0-9]{8,15}$")
+for key, entry in hosts.items():
+    if not re.fullmatch(r"[0-9a-f]{16}", key):
+        sys.exit(f"host key {key!r} is not 16 lowercase hex characters")
+    for field, value in entry.items():
+        values = value if isinstance(value, list) else [value]
+        for item in values:
+            text = str(item)
+            if hostname.match(text) or serial.match(text):
+                sys.exit(f"hosts.{key}.{field} looks like a hostname: {text!r}")
+PY
+}
+
+@test "age-off free float manages no .age target" {
+  local cfg="$BATS_TEST_TMPDIR/chezmoi.yaml" ignore="$BATS_TEST_TMPDIR/ignore" rendered
+  rendered="$(DOTFILES_MACHINE_ID="unregistered-machine" config_render)"
+  printf '%s\n' "$rendered" | yq -e '.data.secrets.age == false' >/dev/null \
+    || fail "free float must render with age off: $rendered"
+
+  render_with_data "$REPO_ROOT/home/.chezmoiignore.tmpl" "$ignore" '{"secrets":{"age":false}}'
+  grep -qxF '**/*.age' "$ignore" || fail "age-off ignore file lacks the **/*.age catch-all"
+
+  # The rendered hooks block really runs on managed, and its OS init step
+  # installs tooling; the rendered cacheDir holds no external archives here.
+  # Drop both and list targets against a scratch destination.
+  printf '%s\n' "$rendered" | sed '/^cacheDir:/d;/^hooks:$/,/\.init\.sh"$/d' >"$cfg"
+  run chezmoi --config "$cfg" --destination "$BATS_TEST_TMPDIR/home" managed
+  [ "$status" -eq 0 ] || fail "chezmoi managed failed against the rendered config: $output"
+  ! printf '%s\n' "$output" | grep -q '\.age$' \
+    || fail "age-off host manages an encrypted target: $(printf '%s\n' "$output" | grep '\.age$' | head -1)"
 }
 
 @test "AI presets and roles cross-references are valid across personal and work profiles" {

@@ -1613,54 +1613,6 @@ EOF
     || fail "pi can no longer write presets.json (nono says $status): config write protection is now enforced"
 }
 
-@test "stored data naming the removed harnesses renders a clean two-harness config" {
-  require_cmd yq
-  local out="$BATS_TEST_TMPDIR/chezmoi.yaml" probe="$BATS_TEST_TMPDIR/probe.md"
-  # Same guard as the render cases beside this one: chezmoi needs its own config,
-  # which a sandbox may not read, and that failure says nothing about the template.
-  if ! render_with_data "$REPO_ROOT/home/private_dot_config/exact_pi/exact_agent/exact_agents/worker.md.tmpl" "$probe" '{"host":{"profile":"personal"}}' </dev/null 2>/dev/null; then
-    skip "chezmoi cannot render templates here (config unreadable)"
-  fi
-
-  # A host that once enabled the removed harnesses still stores them, in the
-  # "icon name" form the old prompt wrote. The render must finish and enable
-  # nothing for names it no longer knows.
-  # --init required: this is a config template using init-only functions.
-  if ! chezmoi --source "$REPO_ROOT" execute-template --init \
-    --override-data '{"toolchains":{"omp":true,"opencode":true},"agentsSelected":["⚡ omp","🔗 opencode"]}' \
-    -f "$REPO_ROOT/home/.chezmoi.yaml.tmpl" </dev/null >"$out"; then
-    fail "config template failed on stored data naming the removed agents"
-  fi
-
-  local rendered dump
-  rendered="$(sed -n '/^cacheDir:/,$p' "$out")"
-  dump="$(printf '%s\n' "$rendered" | sed -n '/^  toolchains:/,/^  agentsSelected:$/p')"
-
-  # Not exercised here: the stale-answer filter lives in the prompt branch,
-  # behind `stdinIsATTY`, and this case renders with </dev/null. What is asserted
-  # below is the non-interactive render only.
-  #
-  # The rendered toolchains map is built from the template's own list, so it must
-  # be exactly the surviving set: a removed harness name added back to that list
-  # fails here rather than riding through the render unnoticed.
-  printf '%s\n' "$rendered" | yq -e '
-    .data.toolchains
-    | (keys | sort | join(",")) ==
-        "ai,claude,cloud,docker,extra,golang,iac,java,kubernetes,node,pi,python,rust"
-  ' >/dev/null || fail "rendered toolchains are not the surviving set: $dump"
-
-  # No stored agent entry names a removed harness, in the plain name or in the
-  # "icon name" form the old prompt wrote: the icon prefix is stripped before the
-  # comparison, so either form written back fails this check.
-  printf '%s\n' "$rendered" | yq -e '
-    .data
-    | [ (.agentsSelected // [])[] | sub("^\S+\s+"; "")
-        | select(. == "omp" or . == "opencode") ]
-    | length == 0
-  ' >/dev/null \
-    || fail "removed agents are still enabled in the rendered config: $dump"
-}
-
 @test "rendered pi role extensions exist in the installed pi npm tree (structural host)" {
   # Absolute entries are the whole isolation story, so they must resolve here;
   # the render-only half of this invariant lives in tests/render.bats, and the

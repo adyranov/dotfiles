@@ -41,7 +41,6 @@ jobs:
             personal:
               email: "change.me@example.com"
               name: "Change Me"
-              username: "change_me"
             gpg:
               sign: ""
               encrypt: ""
@@ -50,12 +49,16 @@ jobs:
               distro:
                 family: "linux"
                 id: "ubuntu"
+                layers:
+                  - "ubuntu"
               home: "${HOME}"
               source: "${GITHUB_WORKSPACE}/home"
               type: "desktop"
               profile: "personal"
               interactive: false
               restricted: false
+              corporate_ca: false
+              llm_model: ""
             secrets:
               age: false
             toolchains:
