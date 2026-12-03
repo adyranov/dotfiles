@@ -1291,6 +1291,37 @@ EOF
   yq -o=json "$out/off.yaml" | jq -e '.kubernetes.enabled == false' >/dev/null
 }
 
+@test "the corporate CA bundle and the Java keychain trust render only on a flagged host" {
+  local out="$BATS_TEST_TMPDIR/ca" flag
+  local script="$REPO_ROOT/home/.chezmoiscripts/os/darwin/run_onchange_after_15_setup-ca-bundle.sh.tmpl"
+  local exports="$REPO_ROOT/home/private_dot_config/exact_shell/exact_exports.d/ca-bundle.sh.tmpl"
+  mkdir -p "$out"
+
+  for flag in true false; do
+    render_with_data "$script" "$out/bundle-$flag.sh" "{\"host\":{\"corporate_ca\":$flag}}"
+    render_with_data "$exports" "$out/exports-$flag.sh" "{\"host\":{\"corporate_ca\":$flag}}"
+  done
+
+  grep -q 'ca-bundle.pem' "$out/bundle-true.sh" && grep -q 'trust-settings-export' "$out/bundle-true.sh" \
+    || fail "a flagged host must keep building the bundle from the system keychains with the distrust filter"
+  grep -q 'KeychainStore-ROOT' "$out/exports-true.sh" \
+    || fail "a flagged host must point the JVM at the keychain: $(cat "$out/exports-true.sh")"
+  grep -q 'trustStore=NONE' "$out/exports-true.sh" \
+    || fail "a flagged host must not point the JVM at a PEM truststore"
+  grep -q 'SSL_CERT_FILE' "$out/exports-true.sh" || fail "a flagged host must export the TLS variables"
+
+  [ ! -s "$out/exports-false.sh" ] || fail "an unflagged host must export nothing: $(cat "$out/exports-false.sh")"
+  ! grep -q 'ca-bundle.pem' "$out/bundle-false.sh" || fail "an unflagged host must not build a bundle"
+  grep -q 'exit 0' "$out/bundle-false.sh" || fail "an unflagged host must still render a valid no-op script"
+}
+
+@test "free float never turns the corporate CA on" {
+  local rendered
+  rendered="$(DOTFILES_MACHINE_ID="unregistered-machine" config_render)"
+  printf '%s\n' "$rendered" | yq -e '.data.host.corporate_ca == false' >/dev/null \
+    || fail "free float must leave the corporate CA off: $rendered"
+}
+
 @test "zsh plugin externals render tracking default branches with exact=true and a weekly refreshPeriod" {
   local out="$BATS_TEST_TMPDIR/zsh-externals.toml"
   render_with_data "$REPO_ROOT/home/.chezmoiexternals/zsh.toml.tmpl" "$out"

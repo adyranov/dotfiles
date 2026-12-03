@@ -73,8 +73,7 @@ read_file = [
   "~/.config/git/work",
   "~/.config/git/work-user",
   "~/.config/worktrunk/config.toml",
-  "~/.gitconfig",
-  "~/.local/share/java/truststore.jks"
+  "~/.gitconfig"
 ]
 # Localhost TCP ports reachable past the proxy: the engram daemon. The local
 # model gateway port is added from ai.serving.local.port at render.

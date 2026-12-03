@@ -115,7 +115,7 @@ home/.chezmoi.yaml.tmpl              -> ~/.config/chezmoi/chezmoi.yaml (chezmoi 
 home/* (files, modify_*, externals)  -> rendered configs, symlinks, externals
 .chezmoiscripts/common/              -> mise tools, helm plugins, editor extensions, bat cache, login shell, init cache
 .chezmoiscripts/os/<distro>/         -> OS defaults, LaunchAgents, CA bundle
-.chezmoiscripts/toolchains/          -> nono packs, omlx links, Java truststore
+.chezmoiscripts/toolchains/          -> nono packs, omlx links
 ```
 
 Test suites (`mise run test` runs them all):
