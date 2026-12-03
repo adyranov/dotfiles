@@ -11,6 +11,8 @@ Read this before editing anything under `home/`; AI paths also need [ai-stack.md
 | Host detection, prompts, toolchain selection, or age config | `home/.chezmoi.yaml.tmpl` and `base/helpers/detect-host`; the user then re-runs `chezmoi init` |
 | A shared partial | `home/.chezmoitemplates/base/` (`packages/`, `ai/`, `editors/`, `github/`, `headers/`, `helpers/`) |
 | Distro-specific bootstrap, install, or Brewfile logic | `home/.chezmoitemplates/os/<distro>/` |
+| A zsh abbreviation | `home/private_dot_config/exact_zsh/private_abbreviations` — plain `key=value`, loaded by `exact_conf.d/60-abbr.zsh` |
+| A macOS default | `home/.chezmoiscripts/os/darwin/run_onchange_after_10_configure-darwin.tmpl` |
 | Apply order or a one-shot install step | `home/.chezmoiscripts/{before,common,os/<distro>,toolchains}/` — the numeric prefix is the order |
 | Which paths apply on a host | `home/.chezmoiignore.tmpl` |
 | A target's name, mode, or rendering | source attributes on the file (`dot_`, `private_`, `exact_`, `executable_`, `modify_`, `symlink_`, `.tmpl`) |

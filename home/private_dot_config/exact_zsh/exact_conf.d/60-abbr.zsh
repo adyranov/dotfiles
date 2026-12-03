@@ -5,17 +5,10 @@ typeset -gA _abbr_map=()
 _abbr_load() {
   local abbr_file="${ZDOTDIR:-${XDG_CONFIG_HOME:-$HOME/.config}/zsh}/abbreviations"
   [[ -r $abbr_file ]] || return 0
-  local line key val
+  local line
   while IFS= read -r line || [[ -n $line ]]; do
-    [[ $line == abbr\ \"*\"=\"*\" ]] || continue
-    line="${line#abbr \"}"
-    key="${line%%\"=\"*}"
-    val="${line#*\"=\"}"
-    val="${val%\"}"
-    key="${key//\\\!/!}"
-    val="${val//\\\$/\$}"
-    val="${val//\\\"/\"}"
-    _abbr_map[$key]="$val"
+    [[ -z $line || $line == '#'* ]] && continue
+    _abbr_map[${line%%=*}]="${line#*=}"
   done <"$abbr_file"
 }
 
