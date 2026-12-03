@@ -12,9 +12,16 @@ keyring_path = "/etc/apt/keyrings/microsoft.gpg"
 repo_line = "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/microsoft.gpg] https://packages.microsoft.com/repos/azure-cli $(. /etc/os-release && echo \"$VERSION_CODENAME\") main"
 
 [repositories.ubuntu.core.git-core-ubuntu-ppa]
-key_url = "https://keyserver.ubuntu.com/pks/lookup?op=get&search=0xe1dd270288b4e6030699e45fa1715d88e1df1f24"
-repo_line = "deb https://ppa.launchpadcontent.net/git-core/ppa/ubuntu $(. /etc/os-release && echo \"$VERSION_CODENAME\") main"
+# Pinned amd64: 26.04 asks for an amd64v3 index the PPA does not publish, and its apt
+# aborts on that 404. The pin drops the request, and arm hosts skip this x86 PPA.
+# Both keys: noble signs with the legacy RSA-1024 key 26.04's gpgv rejects, resolute with the current one.
+key_urls = [
+  "https://keyserver.ubuntu.com/pks/lookup?op=get&search=0xe1dd270288b4e6030699e45fa1715d88e1df1f24",
+  "https://keyserver.ubuntu.com/pks/lookup?op=get&search=0xF911AB184317630C59970973E363C90F8F1B6217"
+]
+repo_line = "deb [arch=amd64] https://ppa.launchpadcontent.net/git-core/ppa/ubuntu $(. /etc/os-release && echo \"$VERSION_CODENAME\") main"
 
 [repositories.ubuntu.docker.docker-ce]
 key_url = "https://download.docker.com/linux/ubuntu/gpg"
-repo_line = "deb https://download.docker.com/linux/ubuntu $(. /etc/os-release && echo \"$VERSION_CODENAME\") stable"
+# Pinned to the host arch for the same 26.04 amd64v3 reason; Docker serves both.
+repo_line = "deb [arch=$(dpkg --print-architecture)] https://download.docker.com/linux/ubuntu $(. /etc/os-release && echo \"$VERSION_CODENAME\") stable"

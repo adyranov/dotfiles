@@ -21,7 +21,8 @@
   labels: [
     'dependencies',
   ],
-  minimumReleaseAge: '3 days',
+  // Must not be shorter than release_cooldown_days in home/.chezmoidata/supply-chain.toml: younger bumps cannot be installed.
+  minimumReleaseAge: '7 days',
   dependencyDashboard: {
     autoclose: true,
   },

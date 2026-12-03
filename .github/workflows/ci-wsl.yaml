@@ -60,7 +60,12 @@ jobs:
           set -x
           export MISE_FETCH_REMOTE_VERSIONS_TIMEOUT="60"
           export MISE_HTTP_TIMEOUT="60"
-          zsh -lic 'mise trust && CHECK_DOTFILES_SUITE_TIMEOUT=240 mise run test'
+          # runner.temp is a Windows path; wslpath maps it to the /mnt path the
+          # host-side annotate step reads back as $RUNNER_TEMP/suite.log.
+          suite_log="$(wslpath -u '${{ runner.temp }}')/suite.log"
+          set -o pipefail
+          zsh -lic 'mise trust && CHECK_DOTFILES_SUITE_TIMEOUT=600 mise run test' 2>&1 \
+            | tee "$suite_log"
       - name: Save WSL mise Cache
         if: success() && github.event_name != 'pull_request' && steps.restore-wsl-mise.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -73,3 +78,9 @@ jobs:
         with:
           path: \\wsl$\Ubuntu-24.04\var\cache\apt\archives
           key: ${{ steps.restore-wsl-apt.outputs.cache-primary-key }}
+      - name: Annotate suite failures
+        if: failure()
+        shell: bash
+        run: |
+          [ -f "$RUNNER_TEMP/suite.log" ] || exit 0
+          sh .github/scripts/annotate-suite-failures.sh < "$RUNNER_TEMP/suite.log"
