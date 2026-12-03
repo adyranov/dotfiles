@@ -1,6 +1,4 @@
-{{- $local := dig "ai" "profiles" .host.profile "serving" "local" dict . -}}
-{{- $defaultEngine := ternary "omlx" "llamacpp" (and (eq .host.distro.family "darwin") (eq .host.arch "arm64")) -}}
-{{- $engine := get $local "engine" | default $defaultEngine -}}
+{{- $engine := ternary "omlx" "llamacpp" (and (eq .host.distro.family "darwin") (eq .host.arch "arm64")) -}}
 # AI coding agents (passive XDG redirections; no-ops when the tool is absent).
 # PI_CODING_AGENT_DIR is intentionally NOT exported globally: `agent pi` exports
 # it explicitly, and `~/.pi -> .config/pi` handles bare `pi`.
@@ -20,7 +18,6 @@ export OTEL_SDK_DISABLED=true
 export HF_HOME="$XDG_DATA_HOME/huggingface"
 export HF_HUB_CACHE="$HF_HOME/hub"
 export SKYPILOT_GLOBAL_CONFIG="$XDG_CONFIG_HOME/skypilot/config.yaml"
-export LLM_SERVE_PORT="{{ get $local "port" | default 8321 }}"
 {{- if eq $engine "llamacpp" }}
 export LLAMA_CPP_MODELS_PRESET="$XDG_CONFIG_HOME/llama.cpp/models.ini"
 {{- end }}

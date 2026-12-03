@@ -48,7 +48,7 @@ Setup notes:
 
 Declarative data lives in flat TOML files under `home/.chezmoidata/`:
 
-- `ai/models.toml` — providers, serving endpoints (`local`, `infer01`), and ordered `"provider/model:thinking"` presets
+- `ai/models.toml` — providers (`infer01` included), the local serving catalog, and ordered `"provider/model:thinking"` presets
 - `ai/roles.toml` — shared orchestrator + worker roster (`explorer`, `researcher`, `worker`, `reviewer`)
 - `ai/mcp.toml`, `ai/libraries.toml`, `ai/sandbox.toml`, `ai/agents/*.toml` — MCP servers, skills, nono overlays, per-harness settings
 - `hosts.toml` — owner identity, per-distro script/layer mapping, and the registered hosts
@@ -76,9 +76,7 @@ agent pi       # Pi; ~/.config/pi/agent
 
 ## Local & Cloud Inference
 
-- **`llm-serve [start|stop|restart|status|list|logs]`** — local OpenAI-compatible gateway on `127.0.0.1:8321` (`llamacpp` or `omlx`), reading `~/.config/local-llm/config.json`.
-- **`llm-pull`** — downloads configured HuggingFace weights and reports stale GGUF caches.
-- **`llm-bench [model ...]`** — native `llama-bench` / `mlx_lm` throughput benchmarks.
+- **`llm <serve|stop|status|logs|pull|bench>`** — the local model on `127.0.0.1:8321`: omlx on Apple Silicon, llama.cpp elsewhere, reading `~/.config/local-llm/config.json`. `pull` fetches the model for this machine's engine with `hf`, `bench` hands off to `llama-bench` or `mlx_lm`.
 
 ## Shell
 
@@ -101,7 +99,7 @@ zsh (plain, no framework) with a starship prompt; bash shares the same exports, 
 | `home/.chezmoiscripts/` | Ordered scripts: `before/` -> `common/` -> `os/<distro>/` -> `toolchains/` |
 | `home/.chezmoiignore.tmpl` | Per-host path gating |
 | `home/private_dot_config/` | XDG configs (`shell`, `zsh`, `bash`, `nvim`, `git`, `tmux`, `claude`, `pi`, `dcg`, `nono`, `local-llm`, ...) |
-| `home/private_dot_local/exact_bin/` | User CLIs: `agent`, `agent-ssh`, `llm-serve`, `llm-pull`, `llm-bench` |
+| `home/private_dot_local/exact_bin/` | User CLIs: `agent`, `agent-ssh`, `llm` |
 | `.mise.toml`, `.mise/tasks/` | Repo tasks (`apply`, `check`, `deploy`, `lint`, `test`, `update`, `purge`, `build-containers`, `docs-tools`) |
 | `tests/` | Repo-only Bats suites |
 | `containers/` | Multi-arch Dockerfiles published by `ci-docker.yaml` |

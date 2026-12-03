@@ -322,10 +322,12 @@ if missing:
     sys.exit(f"roles with no role_extensions key: {', '.join(missing)}")
 
 roster = set(roles["roles"])
+# Declared OpenAI-compatible providers carry their own model lists.
+declared = {p_id: p for p_id, p in models.get("providers", {}).items() if p.get("models")}
 for prof_name, prof in models["profiles"].items():
     valid = {f"{p}/{m}" for p, ms in prof.get("providers", {}).items() for m in ms}
     served = {}
-    for sp_id, sp in prof.get("serving", {}).items():
+    for sp_id, sp in declared.items():
         for m in sp.get("models", []):
             valid.add(f"{sp_id}/{m['id']}")
             served[f"{sp_id}/{m['id']}"] = m
@@ -391,19 +393,41 @@ PY
     sh -n "$out/ai-agents.sh"
   done
 
-  # Local LLM engine selection is OS/arch-driven: darwin/arm64 -> omlx, elsewhere -> llamacpp
-  render_with_data "$REPO_ROOT/home/private_dot_config/local-llm/config.json.tmpl" "$BATS_TEST_TMPDIR/local-arm.json" '{"host":{"arch":"arm64","distro":{"family":"darwin","id":"darwin"},"profile":"personal"}}'
-  jq -e '.engine == "omlx" and (.port > 0) and (.models | length > 0)' "$BATS_TEST_TMPDIR/local-arm.json" >/dev/null
+  # The local catalog is shared by both engines: every host renders the same
+  # models, each with its mlx and its gguf artifact.
+  render_with_data "$REPO_ROOT/home/private_dot_config/local-llm/config.json.tmpl" "$BATS_TEST_TMPDIR/local-arm.json" '{"host":{"arch":"arm64","distro":{"family":"darwin","id":"darwin"},"profile":"work"}}'
+  jq -e '.models as $m | (.port > 0) and (.default_model | length > 0) and ($m | length > 0)
+    and ([$m[] | select((.mlx.repo | length > 0) and (.gguf.repo | length > 0))] | length == ($m | length))' \
+    "$BATS_TEST_TMPDIR/local-arm.json" >/dev/null
 
-  render_with_data "$REPO_ROOT/home/private_dot_config/local-llm/config.json.tmpl" "$BATS_TEST_TMPDIR/local-intel.json" '{"host":{"arch":"amd64","distro":{"family":"darwin","id":"darwin"},"profile":"work"}}'
-  jq -e '.engine == "llamacpp" and (.port > 0) and (.models | length > 0)' "$BATS_TEST_TMPDIR/local-intel.json" >/dev/null
+  render_with_data "$REPO_ROOT/home/private_dot_config/local-llm/config.json.tmpl" "$BATS_TEST_TMPDIR/local-intel.json" '{"host":{"arch":"amd64","distro":{"family":"darwin","id":"darwin"},"profile":"personal"}}'
+  jq -e '(.port > 0) and (.default_model | length > 0) and (.models | length > 0)' "$BATS_TEST_TMPDIR/local-intel.json" >/dev/null
+  [ "$(jq -r .default_model "$BATS_TEST_TMPDIR/local-arm.json")" = "$(jq -r .default_model "$BATS_TEST_TMPDIR/local-intel.json")" ] \
+    || fail "a host with no llm_model must fall back to the catalog's first model"
 
-  render_with_data "$REPO_ROOT/home/private_dot_config/local-llm/config.json.tmpl" "$BATS_TEST_TMPDIR/local-zero-warmup.json" '{"host":{"arch":"arm64","distro":{"family":"darwin","id":"darwin"},"profile":"personal"},"ai":{"profiles":{"personal":{"serving":{"local":{"omlx_bench_warmup_runs":0}}}}}}'
-  jq -e '.omlx_bench_warmup_runs == 0' "$BATS_TEST_TMPDIR/local-zero-warmup.json" >/dev/null
+  # A host's own llm_model wins over the catalog order.
+  render_with_data "$REPO_ROOT/home/private_dot_config/local-llm/config.json.tmpl" "$BATS_TEST_TMPDIR/local-host.json" '{"host":{"arch":"amd64","llm_model":"qwen3-coder-30b-a3b","distro":{"family":"darwin","id":"darwin"},"profile":"work"}}'
+  jq -e '.default_model == "qwen3-coder-30b-a3b"' "$BATS_TEST_TMPDIR/local-host.json" >/dev/null
 
-  render_with_data "$REPO_ROOT/home/private_dot_config/llama.cpp/models.ini.tmpl" "$BATS_TEST_TMPDIR/models.ini" '{"host":{"arch":"amd64","distro":{"family":"darwin","id":"darwin"},"profile":"personal"},"toolchains":{"ai":true}}'
+  # llama.cpp hosts render the router preset and preload the host's model;
+  # omlx hosts (darwin/arm64) render nothing.
+  render_with_data "$REPO_ROOT/home/private_dot_config/llama.cpp/models.ini.tmpl" "$BATS_TEST_TMPDIR/models.ini" '{"host":{"arch":"amd64","llm_model":"qwen3-coder-30b-a3b","distro":{"family":"darwin","id":"darwin"},"profile":"work"},"toolchains":{"ai":true}}'
   grep -Fq 'version = 1' "$BATS_TEST_TMPDIR/models.ini"
   grep -Fq 'flash-attn = auto' "$BATS_TEST_TMPDIR/models.ini"
+  grep -Fq 'hf-repo = unsloth/Qwen3-Coder-30B-A3B-Instruct-GGUF' "$BATS_TEST_TMPDIR/models.ini"
+  awk '/^\[/ { sec = $0 } /load-on-startup = true/ && sec == "[qwen3-coder-30b-a3b]" { found = 1 } END { exit !found }' \
+    "$BATS_TEST_TMPDIR/models.ini" || fail "the host's llm_model is not the preset's startup model"
+  [ "$(grep -c 'load-on-startup = true' "$BATS_TEST_TMPDIR/models.ini")" -eq 1 ] \
+    || fail "more than one preset model claims startup"
+
+  render_with_data "$REPO_ROOT/home/private_dot_config/llama.cpp/models.ini.tmpl" "$BATS_TEST_TMPDIR/models-arm.ini" '{"host":{"arch":"arm64","distro":{"family":"darwin","id":"darwin"},"profile":"work"},"toolchains":{"ai":true}}'
+  [ ! -s "$BATS_TEST_TMPDIR/models-arm.ini" ] || fail "an omlx host must render no llama.cpp preset"
+
+  # The shell exports follow the same arch rule.
+  render_with_data "$REPO_ROOT/home/private_dot_config/exact_shell/exact_exports.d/ai-agents.sh.tmpl" "$BATS_TEST_TMPDIR/exports-arm.sh" '{"host":{"arch":"arm64","distro":{"family":"darwin","id":"darwin"},"profile":"work"}}'
+  grep -Fq 'export OMLX_MODEL_DIR=' "$BATS_TEST_TMPDIR/exports-arm.sh" || fail "omlx host lacks its model dir export"
+  render_with_data "$REPO_ROOT/home/private_dot_config/exact_shell/exact_exports.d/ai-agents.sh.tmpl" "$BATS_TEST_TMPDIR/exports-intel.sh" '{"host":{"arch":"amd64","distro":{"family":"darwin","id":"darwin"},"profile":"personal"}}'
+  grep -Fq 'export LLAMA_CPP_MODELS_PRESET=' "$BATS_TEST_TMPDIR/exports-intel.sh" || fail "llama.cpp host lacks its preset export"
 }
 
 @test "rendered pi presets.json routes every role of each switchable preset on both profiles" {

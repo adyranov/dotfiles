@@ -1,6 +1,34 @@
-# Flat AI providers, serving endpoints, and profile presets.
+# Flat AI providers, the local serving catalog, and profile presets.
 # A preset maps every role to one "provider/model:thinking" route in pi's
 # provider ids; the profile's default_preset is the one its agent files render.
+
+# ── Local serving catalog ─────────────────────────────────────────────────────
+# One entry per model, shared by both Macs: both engine artifacts and one
+# sampling set. Apple Silicon serves it with omlx (mlx), everything else with
+# llama.cpp (gguf). A registered host names the model it serves in hosts.toml.
+[ai.local]
+omlx_memory_guard_gb = 21
+port = 8321
+
+[[ai.local.models]]
+context_window = 65536
+gguf = { file = "Qwen3.5-9B-UD-Q6_K_XL.gguf", repo = "unsloth/Qwen3.5-9B-GGUF" }
+id = "qwen3.5-9b"
+max_output = 8192
+mlx = { repo = "mlx-community/Qwen3.5-9B-OptiQ-4bit" }
+name = "Qwen3.5 9B"
+reasoning = true
+sampling = { min_p = 0.0, presence_penalty = 1.5, repetition_penalty = 1.0, temperature = 0.6, top_k = 20, top_p = 0.95 }
+
+[[ai.local.models]]
+context_window = 32768
+gguf = { file = "Qwen3-Coder-30B-A3B-Instruct-UD-IQ3_XXS.gguf", repo = "unsloth/Qwen3-Coder-30B-A3B-Instruct-GGUF" }
+id = "qwen3-coder-30b-a3b"
+max_output = 8192
+mlx = { repo = "mlx-community/Qwen3-Coder-30B-A3B-Instruct-4bit" }
+name = "Qwen3 Coder 30B-A3B"
+reasoning = false
+sampling = { min_p = 0.0, repetition_penalty = 1.05, temperature = 0.7, top_k = 20, top_p = 0.8 }
 
 # ── Personal profile ──────────────────────────────────────────────────────────
 [ai.profiles.personal]
@@ -58,50 +86,6 @@ opencode-go = ["gpt-6-luna", "glm-5.3", "glm-5.3-flash", "kimi-k3.1-pro", "qwen3
 opencode-zen = ["claude-opus-5-5", "claude-sonnet-5-5", "kimi-k3.1-pro", "glm-5.3", "deepseek-v4.1-flash"]
 openrouter = ["anthropic/claude-opus-5.5", "openai/gpt-6.2-astra", "openai/gpt-6.2-sol", "z-ai/glm-5.3", "google/gemini-4-neon", "deepseek/deepseek-v4.1-flash", "openai/gpt-6-luna"]
 
-[ai.profiles.personal.serving.infer01]
-base_url = "http://infer01:8080/v1"
-kind = "openai-compatible"
-
-[[ai.profiles.personal.serving.infer01.models]]
-chat_format = "qwen-chat-template"
-# Hand-tuned: the 262k window fits a long working set, so recent turns are kept
-# longer than pi's default. reserve_tokens is derived from max_output instead.
-compaction_keep_recent = 24000
-context_window = 262144
-cost = { input = 0.0, output = 0.0 }
-efforts = ["low", "medium", "xhigh"]
-id = "qwen3.8-flash-next"
-inputs = ["text", "image"]
-max_output = 32768
-name = "qwen3.8-flash-next"
-reasoning = true
-
-[ai.profiles.personal.serving.local]
-default_model = "qwen3-coder-30b-a3b"
-kind = "local"
-omlx_memory_guard_gb = 21
-port = 8321
-
-[[ai.profiles.personal.serving.local.models]]
-context_window = 32768
-gguf = { file = "Qwen3-Coder-30B-A3B-Instruct-UD-IQ3_XXS.gguf", repo = "unsloth/Qwen3-Coder-30B-A3B-Instruct-GGUF" }
-id = "qwen3-coder-30b-a3b"
-max_output = 8192
-mlx = { repo = "mlx-community/Qwen3-Coder-30B-A3B-Instruct-4bit" }
-name = "Qwen3 Coder 30B-A3B"
-reasoning = false
-sampling = { min_p = 0.0, repetition_penalty = 1.05, temperature = 0.7, top_k = 20, top_p = 0.8 }
-
-[[ai.profiles.personal.serving.local.models]]
-context_window = 65536
-gguf = { file = "Qwen3.5-9B-UD-Q6_K_XL.gguf", repo = "unsloth/Qwen3.5-9B-GGUF" }
-id = "qwen3.5-9b"
-max_output = 8192
-mlx = { repo = "mlx-community/Qwen3.5-9B-OptiQ-4bit" }
-name = "Qwen3.5 9B"
-reasoning = true
-sampling = { min_p = 0.0, presence_penalty = 1.5, repetition_penalty = 1.0, temperature = 1.0, top_k = 20, top_p = 0.95 }
-
 # Work policy: GitHub Copilot is the default lane; Cursor is a second, opt-in
 # preset on this profile only. Opus is disabled on this seat, so the reviewer runs
 # the seat's one frontier model at top effort rather than a second model that
@@ -150,32 +134,6 @@ worker = "cursor/composer-2.5:medium"
 cursor = ["composer-2.5", "grok-4.7", "grok-4.7-500k"]
 github-copilot = ["gpt-6.2-sol", "gpt-6.1-terra", "gemini-3.8-flash", "claude-sonnet-5.5", "gpt-6-luna"]
 
-[ai.profiles.work.serving.local]
-default_model = "qwen3.5-9b"
-kind = "local"
-omlx_memory_guard_gb = 21
-port = 8321
-
-[[ai.profiles.work.serving.local.models]]
-context_window = 32768
-gguf = { file = "Qwen3-Coder-30B-A3B-Instruct-UD-IQ3_XXS.gguf", repo = "unsloth/Qwen3-Coder-30B-A3B-Instruct-GGUF" }
-id = "qwen3-coder-30b-a3b"
-max_output = 4096
-mlx = { repo = "mlx-community/Qwen3-Coder-30B-A3B-Instruct-4bit" }
-name = "Qwen 3 Coder 30B-A3B"
-reasoning = false
-sampling = { min_p = 0.0, repetition_penalty = 1.05, temperature = 0.4, top_k = 20, top_p = 0.9 }
-
-[[ai.profiles.work.serving.local.models]]
-context_window = 65536
-gguf = { file = "Qwen3.5-9B-UD-Q6_K_XL.gguf", repo = "unsloth/Qwen3.5-9B-GGUF" }
-id = "qwen3.5-9b"
-max_output = 4096
-mlx = { repo = "mlx-community/Qwen3.5-9B-OptiQ-4bit" }
-name = "Qwen3.5 9B"
-reasoning = true
-sampling = { min_p = 0.0, presence_penalty = 0.0, repetition_penalty = 1.0, temperature = 0.6, top_k = 20, top_p = 0.95 }
-
 [ai.providers]
 # Keys are Pi's own provider ids, not the vendors' (google, not gemini).
 # claude_only: OAuth lane — pi must never replay it.
@@ -188,6 +146,26 @@ openai-codex = {}
 opencode-go = { api_key_env = "OPENCODE_API_KEY", auth_keys = ["opencode-go"] }
 opencode-zen = { api_key_env = "OPENCODE_API_KEY", auth_keys = ["opencode", "opencode-zen"], pi_alias = "opencode" }
 openrouter = { api_key_env = "OPENROUTER_API_KEY", auth_keys = ["openrouter"] }
+
+# The tailnet's local inference endpoint is an ordinary OpenAI-compatible
+# provider: its models are preset routes like any other, with no serving block.
+[ai.providers.infer01]
+base_url = "http://infer01:8080/v1"
+kind = "openai-compatible"
+
+[[ai.providers.infer01.models]]
+chat_format = "qwen-chat-template"
+# Hand-tuned: the 262k window fits a long working set, so recent turns are kept
+# longer than pi's default. reserve_tokens is derived from max_output instead.
+compaction_keep_recent = 24000
+context_window = 262144
+cost = { input = 0.0, output = 0.0 }
+efforts = ["low", "medium", "xhigh"]
+id = "qwen3.8-flash-next"
+inputs = ["text", "image"]
+max_output = 32768
+name = "qwen3.8-flash-next"
+reasoning = true
 
 # Pareto backlog — frontier hosts with no credits today. Uncomment the entry
 # here and add the id to a profile's providers map to make its models selectable.
@@ -203,31 +181,30 @@ openrouter = { api_key_env = "OPENROUTER_API_KEY", auth_keys = ["openrouter"] }
 # cursor: deliberately absent — the `pi-cursor-sdk` package registers that
 # provider itself and owns its own auth (see the work-profile note).
 
-# Pareto backlog — DeepInfra serving block for the personal profile's serving map
-# (not an [ai.providers] entry: pi has no built-in `deepinfra` id, so models.json
-# owns it; needs DEEPINFRA_API_KEY). Costs are DeepInfra's own catalogue
+# Pareto backlog — DeepInfra as one more `[ai.providers.deepinfra]` entry with
+# base_url/kind and its models. Costs are DeepInfra's own catalogue
 # (api.deepinfra.com/v1/models, USD per 1M, promo discounts excluded); the artifact
 # lists higher vendor prices for two of three: DeepSeek $0.30/$1.20, GLM-5.3
 # $1.40/$4.40, Kimi K3.1 Pro $2/$10 (cached $0.20).
-# [ai.profiles.personal.serving.deepinfra]
+# [ai.providers.deepinfra]
 # base_url = "https://api.deepinfra.com/v1/openai"
 # kind = "openai-compatible"
 #
-# [[ai.profiles.personal.serving.deepinfra.models]]
+# [[ai.providers.deepinfra.models]]
 # context_window = 1048576
 # cost = { cacheRead = 0.006, input = 0.2, output = 0.6 }
 # id = "deepseek-ai/DeepSeek-V4.1-Flash-1017"
 # inputs = ["text", "image"]
 # reasoning = true
 #
-# [[ai.profiles.personal.serving.deepinfra.models]]
+# [[ai.providers.deepinfra.models]]
 # context_window = 1048576
 # cost = { cacheRead = 0.2, input = 0.9, output = 4.0 }
 # id = "zai-org/GLM-5.3"
 # inputs = ["text"]
 # reasoning = true
 #
-# [[ai.profiles.personal.serving.deepinfra.models]]
+# [[ai.providers.deepinfra.models]]
 # context_window = 1048576
 # cost = { cacheRead = 0.2, input = 2.0, output = 10.0 }
 # id = "moonshotai/Kimi-K3.1-Pro"

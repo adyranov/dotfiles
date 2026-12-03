@@ -1,6 +1,6 @@
 {{- if and .toolchains.ai (eq .host.distro.family "darwin") (eq .host.arch "arm64") -}}
 {{- /* Install wiring: always sync mlx backends, independent of runtime engine. */ -}}
-{{- $localModels := dig "ai" "profiles" .host.profile "serving" "local" "models" list . -}}
+{{- $localModels := dig "ai" "local" "models" list . -}}
 {{- $omlxModels := dict -}}
 {{- $hf_dirs := list -}}
 {{- range $m := $localModels -}}
@@ -38,7 +38,7 @@ sync_model_link() {
   link_path="${MODEL_DIR}/${logical_id}"
 
   if [ -z "${target:-}" ]; then
-    echo "omlx: ${logical_id} not cached (${repo}); run llm-pull" >&2
+    echo "omlx: ${logical_id} not cached (${repo}); run llm pull" >&2
     return 0
   fi
 

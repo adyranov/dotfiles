@@ -60,9 +60,7 @@ Library
 .config/runpod/**
 .omlx
 .runpod
-.local/bin/llm-bench
-.local/bin/llm-pull
-.local/bin/llm-serve
+.local/bin/llm
 {{- end }}
 {{- if eq .host.type "ephemeral" }}
 {{- /* Containers run agents without nono: the container is the boundary. */}}
