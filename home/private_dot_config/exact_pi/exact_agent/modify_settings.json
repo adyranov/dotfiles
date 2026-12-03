@@ -1,129 +1,15 @@
 {{- /* chezmoi:modify-template */ -}}
-{{- /* Pi settings.json: managed keys merge over runtime-written keys. */ -}}
+{{- /* pi settings.json: every managed key replaces the runtime's, and the keys pi
+  defaults to or the lean core dropped never survive an apply. */ -}}
 {{- $current := dict -}}
 {{- if and (hasKey .chezmoi "stdin") (not (empty (trim .chezmoi.stdin))) -}}
 {{-   $current = fromJsonc .chezmoi.stdin | default dict -}}
 {{- end -}}
-
-{{- $pi := .ai.agents.pi -}}
-{{- $prof := index .ai.profiles .host.profile -}}
-{{- $tiers := (index $prof.presets $prof.default_preset).tiers -}}
-{{- $def := includeTemplate "base/ai/parse-route" (dict "spec" (first $tiers.big) "providers" .ai.providers) | mustFromJson -}}
-
-{{- /* Self-hosted tiers keep their own prompt cache warm; warming buys nothing there. */ -}}
-{{- $serving := index $prof "serving" | default dict -}}
-{{- $cacheWarming := "off" -}}
-{{- range $tier, $specs := $tiers -}}
-{{-   range $spec := $specs -}}
-{{-     if not (hasKey $serving (first (splitList "/" $spec))) -}}{{- $cacheWarming = "streaming" -}}{{- end -}}
-{{-   end -}}
+{{- range $key := list "bashMode" "enableInstallTelemetry" "notices" "powerline" "theme" "warnings" -}}
+{{-   $_ := unset $current $key -}}
 {{- end -}}
-
-{{- /* enabledModels = non-claude_only profile providers + enabled serving models */ -}}
-{{- $enabledModels := list -}}
-{{- range $provId, $models := (index $prof "providers" | default dict) -}}
-{{-   if not (dig $provId "claude_only" false $.ai.providers) -}}
-{{-     $piProv := dig $provId "pi_alias" $provId $.ai.providers -}}
-{{-     range $m := $models -}}
-{{-       $enabledModels = append $enabledModels (printf "%s/%s" $piProv $m) -}}
-{{-     end -}}
-{{-   end -}}
+{{- $managed := includeTemplate (printf "ai/pi/settings.%s.json" .host.profile) . | fromJson -}}
+{{- range $key, $value := $managed -}}
+{{-   $_ := set $current $key $value -}}
 {{- end -}}
-{{- range $spId, $sp := $serving -}}
-{{-   if and (kindIs "map" $sp) (dig "enabled" true $sp) -}}
-{{-     range $m := get $sp "models" | default list -}}
-{{-       $enabledModels = append $enabledModels (printf "%s/%s" $spId $m.id) -}}
-{{-     end -}}
-{{-   end -}}
-{{- end -}}
-
-{{- /* `profiles` scopes a package entry to named host profiles; it is declared in
-  the data rather than as a render-time condition, and stripped from the output. */ -}}
-{{- $packages := list -}}
-{{- $profileName := .host.profile -}}
-{{- range $p := $pi.packages -}}
-{{-   $entry := dict "name" $p -}}
-{{-   if kindIs "map" $p -}}{{- $entry = $p -}}{{- end -}}
-{{-   $profScope := get $entry "profiles" -}}
-{{-   if and $profScope (not (has $profileName $profScope)) -}}{{ continue }}{{- end -}}
-{{-   $source := ternary $entry.name (printf "npm:%s" $entry.name) (contains ":" $entry.name) -}}
-{{-   if kindIs "map" $p -}}
-{{-     $packages = append $packages (merge (dict "source" $source) (omit $p "name" "profiles")) -}}
-{{-   else -}}
-{{-     $packages = append $packages $source -}}
-{{-   end -}}
-{{- end -}}
-
-{{- /* Quarantine: nothing younger than the cooldown installs. npm takes the cutoff
-  through the npmCommand argv prefix (pi has no release-age flag); self-update goes to
-  mise so the same filter governs it — an exact {version} would skip that filter. */ -}}
-{{- $managed := dict
-  "branchSummary" (dict "skipPrompt" true)
-  "cacheWarming" $cacheWarming
-  "defaultModel" $def.model
-  "defaultProjectTrust" "never"
-  "defaultProvider" $def.pi_provider
-  "defaultThinkingLevel" $def.thinking
-  "defaultTools" (index (index .ai.tool_sets (index .ai.roles "orchestrator").tools) "pi")
-  "enabledModels" ($enabledModels | uniq)
-  "extensions" (list "-builtin:llama.cpp")
-  "followUpMode" "all"
-  "fullscreenExitOutput" "resume-hint"
-  "hideThinkingBlock" true
-  "npmCommand" (list "mise" "exec" "node@lts" "--" "npm" (printf "--min-release-age=%v" .supply_chain.release_cooldown_days))
-  "packages" $packages
-  "quietStartup" true
-  "selfUpdateCommand" (list "mise" "upgrade" "npm:{packageName}")
-  "skills" (list "../../agents/skills")
-  "steeringMode" "all"
-  "subagents" (dict "disableBuiltins" true)
-  "treeFilterMode" "no-tools"
--}}
-{{- /* Cost notices only earn their noise while warming requests are being sent. */ -}}
-{{- if eq $cacheWarming "streaming" -}}
-{{-   $_ := set $managed "notices" (dict "cacheMisses" true "compactionCosts" true "reasoningDrops" true) -}}
-{{- end -}}
-{{- /* Compaction overrides are derived from each declared serving model, so a
-  model's context policy lives with the model instead of a hand-computed route
-  string. reserve = 2 x max_output is the repo's rule: a maximum-length reply
-  cannot overflow, and a model declaring 4k output stops reserving 16k for it. */ -}}
-{{- $overrides := dict -}}
-{{- range $sid, $sp := $serving -}}
-{{-   if not (kindIs "map" $sp) -}}{{ continue }}{{- end -}}
-{{-   range $m := get $sp "models" | default list -}}
-{{-     if not (kindIs "map" $m) -}}{{ continue }}{{- end -}}
-{{-     $reserve := mul (get $m "max_output" | default 8192) 2 -}}
-{{-     $_ := set $overrides (printf "%s/%s" $sid $m.id) (dict
-          "reserveTokens" $reserve
-          "keepRecentTokens" (get $m "compaction_keep_recent" | default 20000)) -}}
-{{-   end -}}
-{{- end -}}
-{{- /* pi writes sibling keys under these at runtime, and mergeOverwrite would keep
-  them, so the managed object owns the whole key. */ -}}
-{{- if kindIs "map" $current -}}{{- $_ := unset $current "compaction" -}}{{- $_ := unset $current "retry" -}}{{- end -}}
-{{- if $overrides -}}
-{{-   $_ := set $managed "compaction" (dict "modelOverrides" $overrides) -}}
-{{- end -}}
-{{- /* Empty data leaves pi's own retry defaults alone. */ -}}
-{{- $retry := dig "retry" "provider" "max_retries" nil $pi -}}
-{{- if $retry -}}
-{{-   $_ := set $managed "retry" (dict "provider" (dict "maxRetries" $retry)) -}}
-{{- end -}}
-{{- $final := mergeOverwrite $current $managed -}}
-{{- /* Keys pi defaults to, or the lean core dropped, must not linger at old values. */ -}}
-{{- if kindIs "map" $final -}}
-{{-   range $key := (list "bashMode" "enableInstallTelemetry" "powerline" "theme" "warnings") -}}
-{{-     $_ := unset $final $key -}}
-{{-   end -}}
-{{-   if ne $cacheWarming "streaming" -}}
-{{-     $notices := dig "notices" dict $final -}}
-{{-     if kindIs "map" $notices -}}
-{{-       $_ := unset $notices "cacheMisses" -}}
-{{-       $_ := unset $notices "compactionCosts" -}}
-{{-       $_ := unset $notices "reasoningDrops" -}}
-{{-       if not $notices -}}{{- $_ := unset $final "notices" -}}{{- end -}}
-{{-     end -}}
-{{-   end -}}
-{{- end -}}
-{{- if hasKey $final.subagents "agentOverrides" -}}{{- $_ := unset $final.subagents "agentOverrides" -}}{{- end -}}
-{{- $final | toPrettyJson -}}
+{{ toPrettyJson $current }}

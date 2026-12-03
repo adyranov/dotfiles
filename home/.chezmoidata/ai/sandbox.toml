@@ -2,6 +2,18 @@
 # pack (`nono pull <pack>`) plus the built-in profiles in `extends`; this file
 # holds only the overlay: egress allowlist, credential routes, env deny
 # globs, and the per-agent paths this repo relocates. Plain TOML only.
+#
+# Egress rules — this file is the only place a host is added:
+#
+# - The base groups in [ai.sandbox.allow_domain] are the floor for every agent; an
+# agent's own allow_domain list adds to it and never replaces it.
+# - Nothing crosses between agents: an agent's list is read for that agent alone.
+# The provider groups exist for git and mise transport, so they stay in the floor
+# rather than becoming one agent's grant.
+# - A host is added after a denial, never guessed from what a tool mentions.
+# - Name the host exactly. `*.apex` is for an operator that controls every subdomain
+# of it; a vendor MCP endpoint is named (mcp.supabase.com), never wildcarded.
+# - wikipedia.org stays out: the researcher cites primary sources, not an encyclopaedia.
 
 [ai.sandbox]
 # Env deny globs removed from every agent environment (nono environment.deny_vars,
@@ -75,9 +87,9 @@ read_file = [
   "~/.config/worktrunk/config.toml",
   "~/.gitconfig"
 ]
-# Localhost TCP ports reachable past the proxy: the engram daemon. The local
-# model gateway port is added from ai.serving.local.port at render.
-open_port = [7437]
+# Localhost TCP ports reachable past the proxy: the engram daemon and the local
+# model gateway.
+open_port = [7437, 8321]
 
 # Per-agent overlay: the upstream pack plus read/write paths for the dirs this
 # repo relocates (XDG config dirs, engram, codegraph). A
@@ -260,6 +272,9 @@ js_cdns = [
   "unpkg.com"
 ]
 kubernetes_release = ["*.k3s.io", "dl.k8s.io", "get.helm.sh"]
+# The personal profile's LAN inference endpoint. A host, not a port: the local
+# gateway is reached on open_port.
+local_inference = ["infer01"]
 models_catalog = ["models.dev", "pi.dev"]
 registries = [
   "*.crates.io",

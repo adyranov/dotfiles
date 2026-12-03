@@ -1,1 +1,15 @@
-{{- includeTemplate "base/ai/agents/claude/render-claude-role-agent" (dict "root" . "role" "explorer") -}}
+{{- /* Claude Code explorer agent: frontmatter over the shared role body. */ -}}
+{{- $rd := .ai.roles.explorer -}}
+---
+name: explorer
+description: {{ $rd.description | toYaml | trim }}
+model: {{ $rd.claude.model }}
+effort: {{ $rd.claude.effort }}
+tools:
+  - Read
+  - Grep
+  - Glob
+  - mcp__codegraph__*
+---
+
+{{ includeTemplate "ai/roles/explorer.md" . | trim }}

@@ -1,79 +1,41 @@
 # Shared role roster rendered into every agent's native subagent format.
-# Prompt bodies live in .chezmoitemplates/base/ai/roles/<role>.
+# Prompt bodies live in .chezmoitemplates/ai/roles/<role>.md.
 [ai]
+# Children one session may run at once, for both harnesses.
 subagent_limit = 8
 
 [ai.roles.explorer]
+claude = { effort = "low", model = "claude-haiku-5-5" }
 description = "Answers questions about local code by reading it; read-only, no shell; cites file:line, names what it could not determine. Use when locating code, mapping an area before a change, or tracing a flow."
 mcps = ["codegraph"]
 permission = "research"
 skills = []
-tier = "small"
-tools = "read"
 
 [ai.roles.orchestrator]
+claude = { effort = "medium", model = "claude-opus-5-5" }
 description = "Coordinates the session; delegates research, implementation, design, and review to the roster and reconciles results."
 permission = "interactive"
 skills = ["*"]
-tier = "big"
-tools = "manage"
 
 [ai.roles.researcher]
+claude = { effort = "low", model = "claude-haiku-5-5" }
 description = "Researches external primary sources (docs, changelogs, issues, registries); no local files or shell; cites a URL per claim, marked CONFIRMED or UNVERIFIED. Use when the answer lies outside this repo."
 mcps = []
 permission = "research"
 skills = []
-tier = "small"
-tools = "web"
 
 [ai.roles.reviewer]
+claude = { effort = "high", model = "claude-opus-5-5" }
 description = "Judges plans, diffs, and claimed results for defects and design risk; read-only, runs nothing; at most five ranked findings with file:line evidence. Use when work needs a verdict before you act."
 mcps = ["engram"]
 permission = "askless"
 skills = ["ce-pov", "ce-code-review", "ce-noslop"]
-tier = "oracle"
-# Judgment, not execution: the reviewer reasons over the evidence a reader or the
-# gate produced. Running the project is the orchestrator's job, so this role never
-# needs a shell — the old verifier role existed only to run commands, and that is a
-# script's job.
-tools = "judge"
 
 [ai.roles.worker]
+claude = { effort = "medium", model = "claude-sonnet-5-5" }
 description = "Implements a change inside an explicitly assigned file set; reports status, files changed, and the verification result. Use when any file must be created, edited, or deleted, including review fixes."
 # The role that hits build and test gotchas, so it records them; every harness
 # maps this to its own memory tools.
 mcps = ["engram"]
 permission = "askless"
 skills = ["ce-work", "ce-debug", "ce-simplify-code"]
-tier = "medium"
-tools = "write"
-
-[ai.tool_sets.judge]
-# Read-only counterpart to `review`: same inspection tools, no shell. An agent
-# pointed at the riskiest questions should not also be able to execute.
-claude = ["Read", "Grep", "Glob"]
-pi = ["read", "grep", "find", "ls"]
-
-[ai.tool_sets.manage]
-# The orchestrator's own surface. It coordinates and delegates, so it keeps the
-# read/inspect tools but never an editing one: a manager that can write stops
-# being a manager. pi renders this into defaultTools; Claude cannot use an
-# allowlist for its main session (that would strip Agent and break delegation),
-# so its orchestrator template denies the write verbs instead.
-claude = ["Read", "Grep", "Glob", "Bash", "Agent", "Skill", "AskUserQuestion"]
-pi = ["read", "grep", "find", "ls", "bash", "codemode", "tool_search"]
-
-[ai.tool_sets.read]
-claude = ["Read", "Grep", "Glob"]
-pi = ["read", "grep", "find", "ls"]
-
-[ai.tool_sets.web]
-claude = ["WebSearch", "WebFetch"]
-# pi-web-access's tool names; the package's manifest entry is the dist directory.
-# web_enable is the package's loader: without it a model that supports
-# mid-conversation tool additions never activates the rest.
-pi = ["web_search", "fetch_content", "get_search_content", "source_check", "web_enable"]
-
-[ai.tool_sets.write]
-claude = ["Read", "Edit", "Write", "Bash", "Grep", "Glob"]
-pi = ["read", "grep", "find", "ls", "bash", "edit", "write"]

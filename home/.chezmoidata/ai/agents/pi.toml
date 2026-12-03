@@ -1,58 +1,17 @@
 [ai.agents.pi]
 # Single config root (~/.config/pi/agent): pi reads skills from the one shared
-# directory, resolved relative to the agent dir by the renderer.
-# Built-in first: a package earns a main-session slot only when pi has no
-# built-in for the job and it sees daily use. Map-form entries carry
-# extensions = []: installed for role sessions, never loaded in the main one.
-# `profiles` scopes an entry to named host profiles and is stripped from the
-# rendered settings; omitting it means every profile, so an exception is stated
-# in the data rather than as a condition in the renderer.
-packages = [
-  "@juicesharp/rpiv-todo",
-  "gentle-engram",
-  # One question surface. rpiv-ask-user-question ships the structured
-  # questionnaire CE names by capability: questions (1-4) each with a short
-  # header, 2-4 typed options carrying description and an optional markdown
-  # preview, plus a free-form escape row. Chosen over pi-ask-user because it is
-  # the same capability with a tabbed multi-question UI.
-  "@juicesharp/rpiv-ask-user-question",
-  # Cursor lane: registers the `cursor` provider over the official @cursor/sdk,
-  # which pi cannot reach any other way (Cursor exposes no OpenAI-compatible
-  # endpoint). Chosen over pi-cursor-auth, its conflicting alternative: same
-  # provider, current releases, and it reports /cursor-usage — SDK calls are
-  # metered spend on the employer balance, so a bridge that shows $0 is wrong.
-  # Work only: personal has no Cursor seat, so the provider would load and never
-  # authenticate.
-  { name = "pi-cursor-sdk", profiles = ["work"] },
-  "pi-subagents",
-  # Ponytail's own skill copy is redundant: the shared skills dir has it.
-  { extensions = [], name = "@dietrichgebert/ponytail", skills = [] },
-  { extensions = [], name = "pi-lens" },
-  { extensions = [], name = "pi-web-access" }
-]
+# directory, resolved relative to the agent dir by the managed settings.
 # Selected from the shared MCP catalog (ai.mcp.servers). No engram
 # server here: engram arrives through the gentle-engram pi package.
 mcp_servers = ["codegraph"]
 
-# Provider extensions a role must load when its model comes from one: the
-# extension is what registers the provider, so `extensions: []` would leave the
-# route unresolvable. Keyed by pi's provider id.
-[ai.agents.pi.provider_extensions]
-cursor = ["pi-cursor-sdk/dist/index.js"]
-
-# pi ships provider-level retries off (retry.provider.maxRetries defaults to 0), so a
-# transient 429/5xx from the local endpoint fails the turn outright — the 2026-11-29
-# endpoint failure. timeoutMs already defaults to httpIdleTimeoutMs, so only the count.
-[ai.agents.pi.retry.provider]
-max_retries = 3
-
 # Role sessions load only these extension entry files, relative to the agent npm
-# root; the renderer makes them absolute. Any explicit list disables pi's ambient
-# extension discovery, and an empty one renders `extensions: []`, which is how a
-# role says "load nothing". Every worker role has a key and the render test
-# enforces it, so a new role fails loudly instead of silently loading everything.
+# root; each role file writes them absolute. Any explicit list disables pi's
+# ambient extension discovery, and an empty one renders `extensions: []`, which is
+# how a role says "load nothing". Every worker role has a key, so a new role fails
+# loudly instead of silently loading everything.
 # Orchestrator is absent on purpose: it is the main session and takes extensions
-# from `packages`.
+# from the packages in .chezmoitemplates/ai/pi/settings.<profile>.json.
 [ai.agents.pi.role_extensions]
 explorer = []
 # The role that writes: it gets the lint/format feedback loop and the memory used

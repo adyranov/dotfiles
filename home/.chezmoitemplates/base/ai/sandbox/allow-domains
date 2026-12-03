@@ -1,4 +1,5 @@
-{{- /* Flatten ai.sandbox.allow_domain + optional agent allow_domain + active profile serving hosts. */ -}}
+{{- /* Flatten ai.sandbox.allow_domain plus the optional agent allow_domain. Every host
+  is literal in sandbox.toml: nothing is derived from provider endpoints. */ -}}
 {{- $root := .root -}}
 {{- $s := $root.ai.sandbox -}}
 {{- $hosts := list -}}
@@ -6,11 +7,5 @@
 {{- with (get . "agent") -}}
 {{-   $a := dig "agents" . dict $s -}}
 {{-   $hosts = concat $hosts (index $a "allow_domain" | default list) -}}
-{{- end -}}
-{{- range $_, $sp := (dig "ai" "profiles" $root.host.profile "serving" dict $root) -}}
-{{-   if and (kindIs "map" $sp) (dig "enabled" true $sp) (get $sp "base_url") -}}
-{{-     $h := get (urlParse $sp.base_url) "hostname" | default "" -}}
-{{-     if and $h (ne $h "127.0.0.1") (ne $h "localhost") -}}{{- $hosts = append $hosts $h -}}{{- end -}}
-{{-   end -}}
 {{- end -}}
 {{- $hosts | uniq | sortAlpha | toJson -}}

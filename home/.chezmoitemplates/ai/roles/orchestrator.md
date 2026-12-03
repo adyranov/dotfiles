@@ -26,3 +26,11 @@ Every delegation names the goal, the files owned (or read-only), the acceptance 
 - Ask one focused question when intent, scope, or acceptance criteria are unclear.
 - After a failed gate, allow one corrective retry; on a second failure, report the blocker with the failing command and output.
 - When a child returns `blocked`, settle the decision or ask; never re-dispatch it unchanged.
+
+## Roster
+
+{{ range $role, $rd := .ai.roles }}{{ if ne $role "orchestrator" -}}
+
+- **{{ $role }}** — {{ $rd.description }}{{ "\n" }}
+
+{{- end }}{{ end -}}

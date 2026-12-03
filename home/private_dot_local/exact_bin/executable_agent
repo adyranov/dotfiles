@@ -420,11 +420,13 @@ verify_guardrails() {
       die "Guardrail runtime missing: node not found on PATH (required for claude-guard.mjs)"
     [ -r "$__dcg_dir/claude-guard.mjs" ] ||
       die "Guardrail missing: $__dcg_dir/claude-guard.mjs (run chezmoi apply)"
+    [ -r "$__dcg_dir/claude-hook.sh" ] ||
+      die "Guardrail missing: $__dcg_dir/claude-hook.sh (run chezmoi apply)"
     [ -r "$__dcg_dir/claude-settings.json" ] ||
       die "Guardrail missing: $__dcg_dir/claude-settings.json (run chezmoi apply)"
     # Guard self-test: refuse to start if the hook cannot run a benign payload.
-    if ! printf '%s\n' '{"tool_name":"Write","tool_input":{"file_path":"/tmp/dcg-selftest"},"cwd":"/tmp"}' | env -u NODE_OPTIONS "$__node" "$__dcg_dir/claude-guard.mjs" >/dev/null 2>&1; then
-      die "Guardrail self-test failed: $__dcg_dir/claude-guard.mjs errored on a benign payload"
+    if ! printf '%s\n' '{"tool_name":"Write","tool_input":{"file_path":"/tmp/dcg-selftest"},"cwd":"/tmp"}' | "$__dcg_dir/claude-hook.sh" >/dev/null 2>&1; then
+      die "Guardrail self-test failed: $__dcg_dir/claude-hook.sh errored on a benign payload"
     fi
     __cfg="$AGENT_CONFIG_DIR/settings.json"
     [ -f "$__cfg" ] ||
@@ -438,15 +440,16 @@ verify_guardrails() {
         [
           ($man.forbiddenKeys[] as $k | select($cfg | has($k)) | $k),
           (if $cfg.disableAllHooks == true then "disableAllHooks" else empty end),
+          (if ($cfg.permissions.defaultMode // "") == "bypassPermissions" then "bypassPermissions" else empty end),
+          (if ($cfg | has("mcpServers")) then "mcpServers" else empty end),
           (if (($cfg.permissions // {}) | if (.deny | type) == "array" then .deny |= sort else . end) != (($man.permissions // {}) | if (.deny | type) == "array" then .deny |= sort else . end) then "permissions" else empty end),
           (if ($cfg.sandbox // {}) != ($man.sandbox // {}) then "sandbox" else empty end),
-          (if ($cfg.statusLine.command // "") != $man.statusLineCommand then "statusLine" else empty end),
-          (if (($cfg.extraKnownMarketplaces // {}) | keys | sort) != $man.marketplaces then "extraKnownMarketplaces" else empty end),
-          (if ($cfg.autoMode // {}) != $man.autoMode then "autoMode" else empty end),
-          (if ($cfg.enabledPlugins // {}) != $man.enabledPlugins then "enabledPlugins" else empty end),
-          (if ($cfg.env // {}) != $man.env then "env" else empty end),
-          (if ($cfg.hooks // {}) != $man.hooks then "hooks" else empty end),
-          (if ($cfg | has("mcpServers")) then "mcpServers" else empty end)
+          (if ($cfg.statusLine.command // "") != ($man.statusLine.command // "") then "statusLine" else empty end),
+          (if (($cfg.extraKnownMarketplaces // {}) | keys | sort) != (($man.extraKnownMarketplaces // {}) | keys | sort) then "extraKnownMarketplaces" else empty end),
+          (if ($cfg.autoMode // {}) != ($man.autoMode // {}) then "autoMode" else empty end),
+          (if ($cfg.enabledPlugins // {}) != ($man.enabledPlugins // {}) then "enabledPlugins" else empty end),
+          (if ($cfg.env // {}) != ($man.env // {}) then "env" else empty end),
+          (if ($cfg.hooks // {}) != ($man.hooks // {}) then "hooks" else empty end)
         ] | join(", ")
       ' 2>/dev/null || echo "parse-error")
       [ -z "$__drift" ] ||
@@ -466,9 +469,9 @@ verify_guardrails() {
     elif ! jq -e '
       (.disableAllHooks != true)
       and ((.permissions.defaultMode // "") != "bypassPermissions")
-      and any((.hooks.PreToolUse // [])[] | (.hooks // [])[]; (.command // "") | contains("claude-guard.mjs"))
+      and any((.hooks.PreToolUse // [])[] | (.hooks // [])[]; (.command // "") | contains("claude-hook.sh"))
     ' "$__cfg" >/dev/null 2>&1; then
-      die "Guardrail check failed on $__cfg (disableAllHooks, bypassPermissions, or missing claude-guard.mjs hook). Restore with: chezmoi apply ~/.config/claude/settings.json"
+      die "Guardrail check failed on $__cfg (disableAllHooks, bypassPermissions, or missing claude-hook.sh hook). Restore with: chezmoi apply ~/.config/claude/settings.json"
     fi
     ;;
   pi)

@@ -1,2 +1,17 @@
 {{- /* chezmoi:modify-template */ -}}
-{{- includeTemplate "base/ai/auth/render-auth-modify" (dict "root" . "mode" "env_ref") -}}
+{{- /* pi auth.json: every managed provider points at its environment variable, so a
+  stored literal key is replaced, and a claude_only OAuth lane never survives. */ -}}
+{{- $current := dict -}}
+{{- if and (hasKey .chezmoi "stdin") (not (empty (trim .chezmoi.stdin))) -}}
+{{-   $current = fromJsonc .chezmoi.stdin | default dict -}}
+{{- end -}}
+{{- range $provider, $spec := .ai.providers -}}
+{{-   if get $spec "claude_only" | default false -}}
+{{-     $_ := unset $current $provider -}}
+{{-   end -}}
+{{- end -}}
+{{- $managed := includeTemplate (printf "ai/pi/auth.%s.json" .host.profile) . | fromJson -}}
+{{- range $provider, $envRef := $managed -}}
+{{-   $_ := set $current $provider (dict "type" "api_key" "key" $envRef) -}}
+{{- end -}}
+{{ toPrettyJson $current }}

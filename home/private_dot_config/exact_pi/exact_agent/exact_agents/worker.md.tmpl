@@ -1,1 +1,24 @@
-{{- includeTemplate "base/ai/agents/pi/render-pi-role-agent" (dict "root" . "role" "worker") | trim }}
+{{- /* pi-subagents worker agent: frontmatter over the shared role body. `model:`
+  follows the profile's default preset; the lean-preset extension stamps a runtime
+  /preset switch onto child launches. */ -}}
+{{- $rd := .ai.roles.worker -}}
+{{- $prof := index .ai.profiles .host.profile -}}
+{{- $spec := index $prof.presets $prof.default_preset "worker" -}}
+{{- $model := join ":" (initial (splitList ":" $spec)) -}}
+{{- $exts := list -}}
+{{- range $e := .ai.agents.pi.role_extensions.worker | default list }}{{ $exts = append $exts (printf "%s/.config/pi/agent/npm/node_modules/%s" $.chezmoi.homeDir $e) }}{{ end -}}
+---
+name: worker
+description: {{ $rd.description | toJson }}
+advertise: true
+inheritProjectContext: true
+acceptanceRole: writer
+subagentOnlyExtensions: {{ .chezmoi.homeDir }}/.config/dcg/pi-guard.ts
+tools: read, grep, find, ls, bash, edit, write, mem_search, mem_context, mem_get_observation
+extensions: {{ if $exts }}{{ join ", " $exts }}{{ else }}[]{{ end }}
+model: {{ $model }}
+thinking: {{ last (splitList ":" $spec) | printf "%q" }}
+skills: {{ join ", " $rd.skills }}
+---
+
+{{ includeTemplate "ai/roles/worker.md" . | trim }}
