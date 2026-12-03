@@ -64,7 +64,7 @@ agent pi       # Pi; ~/.config/pi/agent
 ```
 
 - **Sandboxing**: `agent <harness>` runs interactive sessions under **nono**. On macOS, every Claude Code session not launched via `agent` (including terminal `claude`) uses Claude's built-in sandbox, which still allows unsandboxed commands, so it is weaker containment than nono. Linux containers (`host.type == "ephemeral"`) rely on the container itself.
-- **Launcher limits**: `agent` refuses `$HOME`, `/`, and paths outside a git worktree. `--no-sandbox` keeps DCG but passes real credentials. `agent <harness> -w [name]` runs the session in a launcher-managed git worktree at `../<repo>.wt/NAME` on branch `wt/NAME`, so no harness gets a native worktree flag.
+- **Launcher limits**: `agent` refuses `$HOME`, `/`, and paths outside a git worktree. `--no-sandbox` keeps DCG but passes real credentials. For a separate working tree use `wt`; no harness gets a native worktree flag.
 - **SSH reach**: `agent-ssh <host> [host...]` runs in your terminal, opens or reuses an SSH control master per host, and prints only the socket paths; pasting a path into an agent session gives that session that host. `agent-ssh --list` shows every host currently shared, `agent-ssh --close <host>` revokes one, `agent-ssh --close --all` stops everything, and an untouched master expires after its `ControlPersist` window (10m by default).
 - **Pi hands-on session**: `agent pi` starts manager-mode (no `edit`/`write`); run `pi --tools +edit,+write` when a session must edit files (`+name` adds to the default selection; plain names would replace it).
 - **Pi presets**: `/preset <name>` switches the session's model and thinking level and applies that preset's per-role routes to later subagent launches that name no model.
@@ -72,7 +72,7 @@ agent pi       # Pi; ~/.config/pi/agent
 - **Destructive-command guard**: **DCG** (`dcg`) guards commands and file writes in both harnesses. Approve exceptions with `dcg allow <rule> --reason …`.
 - **Shared contract**: `~/.config/agents/AGENTS.md`, `~/.config/agents/skills/`, `roles.toml`, and `mcp.toml` stay uniform across both harnesses. Subscription Opus runs only in Claude Code.
 - **Claude migration**: with the `claude` toolchain on, apply moves `~/.claude` into `~/.config/claude` (state to `~/.local/state/claude`, plugins to `~/.local/share/claude/plugins`) and leaves `~/.claude` as a symlink. It aborts if `~/.claude/skills` or `~/.claude/CLAUDE.md` (or the `~/.config/claude` equivalents) are real files.
-- **Engram memory daemon**: supervised automatically on agent launches (`ENGRAM_PORT`, default `7437`).
+- **Engram memory daemon**: started in the background on agent launches when its health check fails (`ENGRAM_PORT`, default `7437`).
 
 ## Local & Cloud Inference
 

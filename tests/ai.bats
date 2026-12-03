@@ -332,20 +332,6 @@ bats_require_minimum_version 1.5.0
 
 }
 
-@test "agent launcher refuses the removed harnesses and still explains pi and claude" {
-  local bin="$REPO_ROOT/home/private_dot_local/exact_bin/executable_agent"
-  local name
-  for name in omp oc opencode; do
-    run "$bin" "$name"
-    [ "$status" -ne 0 ] || fail "removed agent $name exited 0: $output"
-    [[ "$output" == *"unknown agent"* ]] || fail "expected the unknown-agent refusal for $name: $output"
-  done
-  for name in pi claude; do
-    run "$bin" "$name" --help
-    [ "$status" -eq 0 ] || fail "agent $name --help exited $status: $output"
-  done
-}
-
 @test "agent completion offers candidates for the remaining harnesses only" {
   require_cmd zsh
   local comp="$REPO_ROOT/home/private_dot_config/exact_zsh/exact_completions/_agent"
@@ -368,347 +354,57 @@ bats_require_minimum_version 1.5.0
   for c in omp oc opencode; do
     ! printf '%s\n' "$output" | grep -qx "$c" || fail "completion still offers the removed agent $c: $output"
   done
+
+  # Level 2: the launcher flags, with no lane flag among them.
+  run zsh -fc '
+    _values() { shift; print -rC1 -- "$@" }
+    CURRENT=3
+    words=(agent claude "")
+    source "$1"
+  ' _ "$comp"
+  [ "$status" -eq 0 ] || fail "agent completion offered no flags: $output"
+  printf '%s\n' "$output" | grep -qx -- '--no-sandbox' || fail "completion lost --no-sandbox: $output"
+  for c in -w --wip; do
+    ! printf '%s\n' "$output" | grep -qx -- "$c" || fail "completion still offers the removed flag $c: $output"
+  done
 }
 
-@test "agent launcher -w creates, reuses and guards session worktrees for pi and claude" {
+@test "agent launcher rejects -w and --wip as unknown options" {
   local bin="$REPO_ROOT/home/private_dot_local/exact_bin/executable_agent"
-  local fake_cfg="$BATS_TEST_TMPDIR/xdg" stub="$BATS_TEST_TMPDIR/bin" repo="$BATS_TEST_TMPDIR/repo"
-  local cmd_name cmd_path parent root wt_x wt_count launch_head origin_main bare1 bare2
-  mkdir -p "$fake_cfg/dcg" "$fake_cfg/claude" "$stub" "$repo"
+  local flag
+  for flag in -w --wip; do
+    run "$bin" pi "$flag"
+    [ "$status" -ne 0 ] || fail "agent pi $flag exited 0: $output"
+    [[ "$output" == *"-w/--wip were removed"* ]] || fail "expected the removal refusal for $flag: $output"
+  done
+}
+
+@test "agent launcher routes each harness under its nono profile and grants the lane root and git's common dir" {
+  local bin="$REPO_ROOT/home/private_dot_local/exact_bin/executable_agent"
+  local stub="$BATS_TEST_TMPDIR/bin" fake_cfg="$BATS_TEST_TMPDIR/xdg" fake_home="$BATS_TEST_TMPDIR/home"
+  local repo parent root nl_parent nl_repo
+  mkdir -p "$stub" "$fake_cfg/dcg" "$fake_cfg/claude" "$fake_home" "$BATS_TEST_TMPDIR/repo"
   printf '// core\n' >"$fake_cfg/dcg/guard-core.mjs"
   printf '// pi\n' >"$fake_cfg/dcg/pi-guard.ts"
   printf '// guard\n' >"$fake_cfg/dcg/claude-guard.mjs"
   printf '{"sandbox":{"enabled":false}}\n' >"$fake_cfg/dcg/claude-settings.json"
-  # No claude-managed.json manifest here, so the guardrail fallback probe is
-  # what reads this settings.json (real jq and node on the stub PATH).
-  printf '{"hooks":{"PreToolUse":[{"hooks":[{"command":"\"$HOME/.config/dcg/claude-hook.sh\""}]}]}}\n' >"$fake_cfg/claude/settings.json"
-
-  # Stubs print their cwd and their argv: the cwd proves which worktree the
-  # session runs in, the argv proves a claude launch carries no --worktree.
-  # This fake PATH has no nono and no engram, so --no-sandbox execs the stub
-  # directly; AGENT_SANDBOX stays unset so the live-probe skips do not interfere.
-  local harness
-  for harness in pi claude; do
-    cat >"$stub/$harness" <<'STUB'
-#!/bin/sh
-printf 'cwd %s\nargv %s\n' "$(pwd)" "$*"
-STUB
-    chmod +x "$stub/$harness"
-  done
-  # worktrunk stub: records its argv, then lays the lane out the way the pinned
-  # worktree-path config does (<parent>/<repo>.wt/<name>) from the --base it was
-  # handed. Path and base stay worktrunk's, so the launcher composes neither and
-  # finds the lane by the branch it holds. --create is honoured because a
-  # resumed branch must not be created again.
-  cat >"$stub/wt" <<'STUB'
-#!/bin/sh
-branch=$(eval printf '%s' "\${$#}")
-name=${branch#wt/}
-create=false
-case " $* " in *" --create "*) create=true ;; esac
-base=HEAD
-case " $* " in *" --base "*) base=$(printf '%s' "$*" | sed 's/.*--base //;s/ .*//') ;; esac
-common=$(git rev-parse --path-format=absolute --git-common-dir)
-main=${common%/*}
-dir="${main%/*}/${main##*/}.wt/$name"
-if [ "$create" = true ]; then
-  git branch "$branch" "$base" || exit 1
-fi
-git worktree add -q "$dir" "$branch" || exit 1
-printf 'wt argv %s\n' "$*"
-STUB
-  chmod +x "$stub/wt"
-  # wt is deliberately absent from this list: it is the stub above, and linking
-  # a host-installed worktrunk over it would make the test drive the real tool.
-  for cmd_name in uname git sh date sed mktemp grep rm mkdir rmdir awk env node jq; do
-    cmd_path="$(command -v "$cmd_name" || true)"
-    [ -n "$cmd_path" ] && ln -sf "$cmd_path" "$stub/$cmd_name"
-  done
-
-  # Scratch repo with an origin remote and one local-only commit past
-  # origin/main, so a new worktree proves which base it took. Nothing is
-  # ignored: the worktree root is a sibling of the checkout, never in its status.
-  git -C "$repo" init -q
-  git -C "$repo" config user.email test@example.com
-  git -C "$repo" config user.name test
-  printf 'a\n' >"$repo/a.txt"
-  git -C "$repo" add -A
-  git -C "$repo" commit -qm init
-  git init -q --bare "$BATS_TEST_TMPDIR/origin.git"
-  git -C "$repo" remote add origin "$BATS_TEST_TMPDIR/origin.git"
-  git -C "$repo" push -q origin main
-  git -C "$repo" fetch -q origin
-  git -C "$repo" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main
-  printf 'b\n' >"$repo/b.txt"
-  git -C "$repo" add -A
-  git -C "$repo" commit -qm local-only
-  parent="$(cd "$repo/.." && pwd -P)"
-  repo="$parent/repo"
-  root="$parent/repo.wt"
-  wt_x="$root/x"
-  launch_head="$(git -C "$repo" rev-parse HEAD)"
-  origin_main="$(git -C "$repo" rev-parse origin/main)"
-  [ "$launch_head" != "$origin_main" ] || fail "fixture must have a local-only commit"
-  cd "$repo"
-
-  # a. -w NAME creates <parent>/<repo>.wt/NAME on branch wt/NAME at the launch
-  #    HEAD with hooks off, and launches there
-  run env -u AGENT_SANDBOX PATH="$stub" XDG_CONFIG_HOME="$fake_cfg" "$bin" pi --no-sandbox -w x
-  [ "$status" -eq 0 ] || fail "pi -w x failed: $output"
-  [[ "$output" == *"wt argv switch --create --no-cd --no-hooks --base $launch_head wt/x"* ]] ||
-    fail "allocation did not go through worktrunk with --no-hooks and --base HEAD: $output"
-  [[ "$output" == *"cwd $wt_x"* ]] || fail "stub pi did not run in the worktree: $output"
-  [ "$(git -C "$wt_x" rev-parse --abbrev-ref HEAD)" = "wt/x" ] || fail "worktree is not on branch wt/x"
-  [ "$(git -C "$wt_x" rev-parse HEAD)" = "$launch_head" ] ||
-    fail "the lane is not based on the launch HEAD: $(git -C "$wt_x" rev-parse HEAD)"
-  [ -e "$wt_x/b.txt" ] || fail "the lane lost the launch checkout's local-only commit"
-  wt_count="$(git -C "$repo" worktree list --porcelain | grep -c '^worktree ')"
-
-  # b. a second -w NAME reuses it: same cwd, no second worktree
-  run env -u AGENT_SANDBOX PATH="$stub" XDG_CONFIG_HOME="$fake_cfg" "$bin" pi --no-sandbox -w x
-  [[ "$output" == *"cwd $wt_x"* && "$output" == *"reusing"* ]] || fail "second -w x did not reuse $wt_x: $output"
-  [ "$wt_count" = "$(git -C "$repo" worktree list --porcelain | grep -c '^worktree ')" ] ||
-    fail "reuse added a worktree: $(git -C "$repo" worktree list)"
-
-  # h. the same flag works for claude, in a worktree, with no native --worktree
-  run env -u AGENT_SANDBOX PATH="$stub" XDG_CONFIG_HOME="$fake_cfg" "$bin" claude --no-sandbox -w cc1
-  [ "$status" -eq 0 ] || fail "claude -w cc1 failed: $output"
-  [[ "$output" == *"cwd $root/cc1"* ]] || fail "stub claude did not run in the worktree: $output"
-  [ "$(git -C "$root/cc1" rev-parse --abbrev-ref HEAD)" = "wt/cc1" ] || fail "claude worktree is not on wt/cc1"
-  [[ "$output" == *"argv"*"--settings"* ]] || fail "claude lost its guardrail flag: $output"
-  [[ "$output" != *"--worktree"* ]] || fail "claude must get no native --worktree flag: $output"
-  run env -u AGENT_SANDBOX PATH="$stub" XDG_CONFIG_HOME="$fake_cfg" "$bin" claude --help
-  [[ "$output" == *"-w [NAME]"* && "$output" != *"--worktree"* ]] ||
-    fail "claude usage must describe the launcher worktree, not a native flag: $output"
-
-  # c. a bare -w auto-names a codename, and a taken codename falls to the next
-  run env -u AGENT_SANDBOX PATH="$stub" XDG_CONFIG_HOME="$fake_cfg" "$bin" pi --no-sandbox -w
-  [ "$status" -eq 0 ] || fail "bare -w failed: $output"
-  bare1="$(printf '%s\n' "$output" | sed -n 's/^cwd //p')"
-  [[ "$bare1" == "$root/"* ]] || fail "bare -w did not create a worktree under $root: $output"
-  run env -u AGENT_SANDBOX PATH="$stub" XDG_CONFIG_HOME="$fake_cfg" "$bin" pi --no-sandbox -w
-  [ "$status" -eq 0 ] || fail "second bare -w failed: $output"
-  bare2="$(printf '%s\n' "$output" | sed -n 's/^cwd //p')"
-  [[ "$bare2" == "$root/"* ]] || fail "second bare -w did not create a worktree under $root: $output"
-  [ "$bare1" != "$bare2" ] || fail "a second bare -w reused the codename $bare1"
-
-  # d. a branch checked out in another worktree is refused, naming both paths
-  git -C "$repo" worktree add -q "$root/elsewhere" -b wt/dup HEAD
-  run env -u AGENT_SANDBOX PATH="$stub" XDG_CONFIG_HOME="$fake_cfg" "$bin" pi --no-sandbox -w dup
-  [ "$status" -ne 0 ] || fail "expected -w dup to refuse a branch checked out elsewhere: $output"
-  [[ "$output" == *"$root/elsewhere"* && "$output" == *"$root/dup"* ]] ||
-    fail "refusal must name both worktree paths: $output"
-  [ ! -e "$root/dup" ] || fail "a refused worktree must not be created"
-
-  # an existing directory is never entered, removed or overwritten
-  mkdir -p "$root/plain"
-  run env -u AGENT_SANDBOX PATH="$stub" XDG_CONFIG_HOME="$fake_cfg" "$bin" pi --no-sandbox -w plain
-  [ "$status" -ne 0 ] || fail "expected -w plain to refuse a non-worktree directory: $output"
-  [[ "$output" == *"not a worktree"* ]] || fail "expected a non-worktree refusal: $output"
-  [ -d "$root/plain" ] || fail "the launcher must not remove a directory in the way"
-
-  # e. a new worktree from a dirty tree is refused, naming paths and --wip
-  printf 'dirty\n' >>"$repo/a.txt"
-  run env -u AGENT_SANDBOX PATH="$stub" XDG_CONFIG_HOME="$fake_cfg" "$bin" pi --no-sandbox -w y
-  [ "$status" -ne 0 ] || fail "expected a dirty tree to refuse a new worktree: $output"
-  [[ "$output" == *"--wip"* && "$output" == *"a.txt"* ]] || fail "refusal must name the paths and --wip: $output"
-  [ ! -e "$root/y" ] || fail "a refused worktree must not be created"
-
-  # f. --wip commits the dirty state: the child sees it, the launch tree is intact
-  printf 'new\n' >"$repo/new.txt"
-  run env -u AGENT_SANDBOX PATH="$stub" XDG_CONFIG_HOME="$fake_cfg" "$bin" pi --no-sandbox -w z --wip
-  [ "$status" -eq 0 ] || fail "pi -w z --wip failed: $output"
-  [[ "$output" == *"cwd $root/z"* ]] || fail "unexpected --wip cwd: $output"
-  grep -q dirty "$root/z/a.txt" || fail "--wip worktree lost the tracked edit"
-  [ "$(cat "$root/z/new.txt")" = new ] || fail "--wip worktree lost the untracked file"
-  git -C "$repo" rev-parse --verify --quiet refs/heads/wip/z >/dev/null || fail "--wip left no wip/z branch"
-  [ "$(git -C "$repo" rev-parse HEAD)" = "$launch_head" ] || fail "--wip moved HEAD in the launch checkout"
-  git -C "$repo" diff --cached --quiet || fail "--wip disturbed the launch index"
-  git -C "$repo" status --porcelain | grep -q new.txt || fail "--wip disturbed the launch tree"
-
-  # g. exit-only paths, flag pairing, and name hygiene never touch worktrees
-  local flag
-  for flag in --print-env --help; do
-    run env -u AGENT_SANDBOX PATH="$stub" XDG_CONFIG_HOME="$fake_cfg" "$bin" pi --no-sandbox -w q "$flag"
-    [ "$status" -eq 0 ] || fail "pi -w q $flag failed: $output"
-    [ ! -e "$root/q" ] || fail "$flag must not create a worktree"
-  done
-  run env -u AGENT_SANDBOX PATH="$stub" XDG_CONFIG_HOME="$fake_cfg" "$bin" pi --no-sandbox --wip
-  [ "$status" -ne 0 ] || fail "--wip without -w must be an error"
-  run env -u AGENT_SANDBOX PATH="$stub" XDG_CONFIG_HOME="$fake_cfg" "$bin" pi --no-sandbox -w ../escape
-  [ "$status" -ne 0 ] || fail "a path-escaping worktree name must be refused"
-  [[ "$output" == *"Invalid worktree name"* ]] || fail "expected a one-line name refusal: $output"
-
-  # i. a lane launched from inside a lane lands in the SAME <repo>.wt root: the
-  #    root is the primary checkout, so no <repo>.wt/<lane>.wt ever appears.
-  cd "$wt_x"
-  run env -u AGENT_SANDBOX PATH="$stub" XDG_CONFIG_HOME="$fake_cfg" "$bin" pi --no-sandbox -w inner
-  [ "$status" -eq 0 ] || fail "-w inner from inside a lane failed: $output"
-  [[ "$output" == *"cwd $root/inner"* ]] || fail "nested launch did not use $root/inner: $output"
-  cd "$repo"
-  [ -z "$(find "$parent" -name '*.wt.wt' -print)" ] ||
-    fail "a .wt.wt root appeared under $parent"
-
-  # j. worktrunk absent while a lane still has to be created: no silent git
-  #    fallback, just the install hint (launched from a clean lane so this case
-  #    is not the dirty-tree refusal talking)
-  cd "$wt_x"
-  mv "$stub/wt" "$stub/wt.hidden"
-  run env -u AGENT_SANDBOX PATH="$stub" XDG_CONFIG_HOME="$fake_cfg" "$bin" pi --no-sandbox -w nowt
-  [ "$status" -ne 0 ] || fail "expected -w to refuse when wt is absent: $output"
-  [[ "$output" == *"worktrunk"* && "$output" == *"mise"* ]] ||
-    fail "expected a one-line worktrunk install hint: $output"
-  [ ! -e "$root/nowt" ] || fail "a missing wt must not fall back to git worktree"
-  mv "$stub/wt.hidden" "$stub/wt"
-  cd "$repo"
-
-  # k. a path that nests inside a registered worktree is refused. The root is
-  #    the primary <repo>.wt wherever the launch sits, so the reachable case is
-  #    a repo whose lane root is itself a registered worktree: every name under
-  #    it nests. Kept last and in a second repo so it cannot skew the cases above.
-  local repo2 parent2 root2
-  repo2="$BATS_TEST_TMPDIR/repo2"
-  mkdir -p "$repo2"
-  git -C "$repo2" init -q
-  git -C "$repo2" config user.email test@example.com
-  git -C "$repo2" config user.name test
-  printf 'a\n' >"$repo2/a.txt"
-  git -C "$repo2" add -A
-  git -C "$repo2" commit -qm init
-  parent2="$(cd "$repo2/.." && pwd -P)"
-  root2="$parent2/repo2.wt"
-  git -C "$repo2" worktree add -q "$root2" -b at-lane-root HEAD
-  cd "$parent2/repo2"
-  run env -u AGENT_SANDBOX PATH="$stub" XDG_CONFIG_HOME="$fake_cfg" "$bin" pi --no-sandbox -w nest
-  [ "$status" -ne 0 ] || fail "expected a nested worktree path to be refused: $output"
-  [[ "$output" == *"nests with the registered worktree"* ]] || fail "expected a nesting refusal: $output"
-  [ ! -e "$root2/nest" ] || fail "a refused worktree must not be created"
-  cd "$repo"
-
-  # l. a branch whose lane is gone is resumed without --create, which worktrunk
-  #    refuses for a branch that already exists, so a rerun is idempotent. From
-  #    a clean lane, because a new worktree off a dirty tree is refused above.
-  cd "$wt_x"
-  git -C "$repo" worktree add -q "$root/taken" -b wt/taken HEAD
-  git -C "$repo" worktree remove --force "$root/taken"
-  git -C "$repo" show-ref --verify --quiet refs/heads/wt/taken || fail "fixture lost the wt/taken branch"
-  run env -u AGENT_SANDBOX PATH="$stub" XDG_CONFIG_HOME="$fake_cfg" "$bin" pi --no-sandbox -w taken
-  [ "$status" -eq 0 ] || fail "resuming the branch wt/taken failed: $output"
-  [[ "$output" == *"wt argv switch --no-cd --no-hooks wt/taken"* ]] ||
-    fail "an existing branch must be switched without --create: $output"
-  [[ "$output" == *"cwd $root/taken"* ]] || fail "the resumed lane is not the session cwd: $output"
-
-  # m. absent wt with --wip: the snapshot must not outlive the failed launch
-  mv "$stub/wt" "$stub/wt.hidden"
-  run env -u AGENT_SANDBOX PATH="$stub" XDG_CONFIG_HOME="$fake_cfg" "$bin" pi --no-sandbox -w nowip --wip
-  [ "$status" -ne 0 ] || fail "expected -w --wip to refuse when wt is absent: $output"
-  if git -C "$wt_x" show-ref --verify --quiet refs/heads/wip/nowip; then
-    fail "a failed allocation left an orphan wip/nowip branch"
-  fi
-  cd "$repo"
-  mv "$stub/wt.hidden" "$stub/wt"
-
-  # n. a lane holding another branch is refused, naming that branch: basename
-  #    collapses namespaces, so <repo>.wt/login may be feature/login
-  git -C "$repo" worktree add -q "$root/stray" -b feature/login HEAD
-  run env -u AGENT_SANDBOX PATH="$stub" XDG_CONFIG_HOME="$fake_cfg" "$bin" pi --no-sandbox -w stray
-  [ "$status" -ne 0 ] || fail "a lane holding another branch must be refused: $output"
-  [[ "$output" == *"holds feature/login"* ]] || fail "refusal must name the branch held: $output"
-
-  # o. sa is reserved: branch wt/sa is a directory ref that would block every
-  #    wt/sa/* lane, and a name git cannot use as a branch is refused too
-  run env -u AGENT_SANDBOX PATH="$stub" XDG_CONFIG_HOME="$fake_cfg" "$bin" pi --no-sandbox -w sa
-  [ "$status" -ne 0 ] || fail "the reserved lane name sa must be refused: $output"
-  [[ "$output" == *"Reserved worktree name"* ]] || fail "expected a reserved-name refusal: $output"
-  [ ! -e "$root/sa" ] || fail "a refused name must not create a lane"
-  run env -u AGENT_SANDBOX PATH="$stub" XDG_CONFIG_HOME="$fake_cfg" "$bin" pi --no-sandbox -w 'at@{0}'
-  [ "$status" -ne 0 ] || fail "a branch-invalid worktree name must be refused: $output"
-  [[ "$output" == *"not a valid git branch name"* ]] || fail "expected a branch-name refusal: $output"
-}
-
-@test "agent launcher -w with real worktrunk runs no repo hook on the host" {
-  local bin="$REPO_ROOT/home/private_dot_local/exact_bin/executable_agent"
-  local real_wt
-  real_wt="$(mise which wt 2>/dev/null || true)"
-  [ -n "$real_wt" ] && [ -x "$real_wt" ] || skip "worktrunk not installed (mise which wt)"
-
-  local stub="$BATS_TEST_TMPDIR/bin" fake_cfg="$BATS_TEST_TMPDIR/xdg" repo="$BATS_TEST_TMPDIR/repo" fake_home="$BATS_TEST_TMPDIR/home"
-  local cmd_name cmd_path parent marker
-  mkdir -p "$stub" "$fake_cfg/dcg" "$fake_cfg/worktrunk" "$repo" "$fake_home"
-  printf '// core\n' >"$fake_cfg/dcg/guard-core.mjs"
-  printf '// pi\n' >"$fake_cfg/dcg/pi-guard.ts"
-  # The managed layout, so the real tool lands the lane where the launcher
-  # expects it and the run reaches the agent stub rather than a guard.
-  cp "$REPO_ROOT/home/private_dot_config/worktrunk/config.toml" "$fake_cfg/worktrunk/config.toml"
-  # The real worktrunk, not the argv-recording stub above: this case is about
-  # what worktrunk does, not what it is asked.
-  ln -s "$real_wt" "$stub/wt"
-  cat >"$stub/pi" <<'STUB'
-#!/bin/sh
-printf 'cwd %s\nargv %s\n' "$(pwd)" "$*"
-STUB
-  # Engram is stubbed and its state roots are redirected: this must never
-  # signal, restart or record over the host's real daemon.
-  printf '#!/bin/sh\nprintf "engram-stub 0.0.0\\n"\n' >"$stub/engram"
-  printf '#!/bin/sh\nexit 0\n' >"$stub/curl"
-  printf '#!/bin/sh\nexit 1\n' >"$stub/pgrep"
-  printf '#!/bin/sh\nexit 0\n' >"$stub/pkill"
-  chmod +x "$stub/pi" "$stub/engram" "$stub/curl" "$stub/pgrep" "$stub/pkill"
-
-  # A committed project hook writing outside the repo: -y would auto-approve it
-  # and it would run here, unsandboxed, with the operator's direnv credentials.
-  git -C "$repo" init -q -b main
-  git -C "$repo" config user.email test@example.com
-  git -C "$repo" config user.name test
-  mkdir -p "$repo/.config"
-  marker="$BATS_TEST_TMPDIR/hook-ran"
-  printf 'post-start = "touch %s"\n' "$marker" >"$repo/.config/wt.toml"
-  printf 'a\n' >"$repo/a.txt"
-  git -C "$repo" add -A
-  git -C "$repo" commit -qm init
-  parent="$(cd "$repo/.." && pwd -P)"
-  repo="$parent/repo"
-  cd "$repo"
-
-  run env -u AGENT_SANDBOX PATH="$stub:$PATH" HOME="$fake_home" XDG_CONFIG_HOME="$fake_cfg" \
-    XDG_STATE_HOME="$fake_home/.local/state" XDG_DATA_HOME="$fake_home/.local/share" \
-    ENGRAM_PORT=59438 "$bin" pi --no-sandbox -w real
-  [ "$status" -eq 0 ] || fail "real worktrunk -w real failed: $output"
-  [[ "$output" == *"cwd $parent/repo.wt/real"* ]] ||
-    fail "the session did not run in the lane worktrunk made: $output"
-  # post-* hooks run detached and can land after the launcher is gone, so give
-  # the marker its window before calling the run hook-free.
-  sleep 2
-  [ ! -e "$marker" ] || fail "worktrunk ran the repo's own hook on the host: $output"
-}
-
-@test "agent launcher grants the lane root and git's common dir to nono beside --allow-cwd" {
-  local bin="$REPO_ROOT/home/private_dot_local/exact_bin/executable_agent"
-  local stub="$BATS_TEST_TMPDIR/bin" fake_cfg="$BATS_TEST_TMPDIR/xdg" fake_home="$BATS_TEST_TMPDIR/home"
-  local repo parent root nl_parent nl_repo
-  mkdir -p "$stub" "$fake_cfg/dcg" "$fake_home" "$BATS_TEST_TMPDIR/repo"
-  printf '// core\n' >"$fake_cfg/dcg/guard-core.mjs"
-  printf '// pi\n' >"$fake_cfg/dcg/pi-guard.ts"
+  install -m 755 "$REPO_ROOT/home/private_dot_config/exact_dcg/executable_claude-hook.sh" "$fake_cfg/dcg/claude-hook.sh"
+  # No claude-managed.json here, so the guardrail fallback probe reads this file.
+  printf '{"hooks":{"PreToolUse":[{"hooks":[{"command":"%s"}]}]}}\n' \
+    "$fake_cfg/dcg/claude-hook.sh" >"$fake_cfg/claude/settings.json"
   repo="$BATS_TEST_TMPDIR/repo"
 
-  # Stubs win over the real PATH: nono records the sandbox argv and the cwd it
-  # was handed, curl answers the engram health probe, and the engram stub keeps
-  # the daemon identity check satisfied, so no real daemon or sandbox starts.
+  # Stubs win over the real PATH: nono records the argv and the cwd it was handed,
+  # and curl answers the engram health probe so no daemon is started.
   cat >"$stub/nono" <<'STUB'
 #!/bin/sh
 printf 'nono cwd %s\nnono argv %s\n' "$(pwd)" "$*"
 STUB
-  cat >"$stub/pi" <<'STUB'
-#!/bin/sh
-printf 'pi argv %s\n' "$*"
-STUB
-  printf '#!/bin/sh\nprintf "engram-stub 0.0.0\\n"\n' >"$stub/engram"
+  printf '#!/bin/sh\nprintf "pi argv %%s\\n" "$*"\n' >"$stub/pi"
+  printf '#!/bin/sh\nprintf "claude argv %%s\\n" "$*"\n' >"$stub/claude"
+  printf '#!/bin/sh\nprintf "engram-stub\\n"\n' >"$stub/engram"
   printf '#!/bin/sh\nexit 0\n' >"$stub/curl"
-  # pkill/pgrep are stubbed too: the supervised path must never signal a real
-  # engram daemon on the host, and must not wait for one.
-  printf '#!/bin/sh\nexit 1\n' >"$stub/pgrep"
-  printf '#!/bin/sh\nexit 0\n' >"$stub/pkill"
-  chmod +x "$stub/nono" "$stub/pi" "$stub/engram" "$stub/curl" "$stub/pgrep" "$stub/pkill"
+  chmod +x "$stub/nono" "$stub/pi" "$stub/claude" "$stub/engram" "$stub/curl"
 
   git -C "$repo" init -q
   git -C "$repo" config user.email test@example.com
@@ -722,32 +418,43 @@ STUB
   git -C "$repo" worktree add -q "$root/lane" -b wt/lane HEAD
   cd "$repo"
 
-  # 1. plain launch: the lane root sits outside the cwd, so it needs its own
-  #    grant alongside --allow-cwd, git's objects/refs/index sit in the primary
-  #    .git outside both the cwd and the lane root, and $HOME is never granted.
+  # 1. pi runs under the pi profile. The lane root sits outside the cwd so it needs
+  #    its own grant beside --allow-cwd, git's objects and refs sit in the primary
+  #    .git outside both, and $HOME is never granted.
   run env -u AGENT_SANDBOX PATH="$stub:$PATH" HOME="$fake_home" XDG_CONFIG_HOME="$fake_cfg" \
     XDG_STATE_HOME="$fake_home/.local/state" XDG_DATA_HOME="$fake_home/.local/share" \
-    ENGRAM_PORT=59437 "$bin" pi -- --version
+    ENGRAM_PORT=59437 "$bin" pi -- hello
   [ "$status" -eq 0 ] || fail "sandboxed pi launch failed: $output"
-  [[ "$output" == *"nono argv"*"--allow-cwd"* ]] || fail "--allow-cwd was dropped: $output"
+  [[ "$output" == *"nono argv run --profile pi --allow-cwd "* ]] || fail "pi did not run under the pi profile: $output"
   [[ "$output" == *"--allow $root "* ]] || fail "the worktree root was not granted: $output"
   [[ "$output" == *"--allow $repo/.git "* ]] ||
     fail "git's common dir was not granted: git cannot work inside a lane: $output"
+  [[ "$output" == *"-- pi --extension "* ]] || fail "pi did not get its guard extension: $output"
+  [[ "$output" == *" hello" ]] || fail "args after -- were not forwarded: $output"
   [[ "$output" != *"--allow $fake_home"* ]] || fail "HOME must never be granted: $output"
 
-  # 2. -w launch into an existing lane: the lane is the sandbox cwd and both
-  #    grants still cover them, whichever lane the launch came from.
+  # 2. the cc alias routes to claude under the claude profile, with its settings flag
   run env -u AGENT_SANDBOX PATH="$stub:$PATH" HOME="$fake_home" XDG_CONFIG_HOME="$fake_cfg" \
     XDG_STATE_HOME="$fake_home/.local/state" XDG_DATA_HOME="$fake_home/.local/share" \
-    ENGRAM_PORT=59437 "$bin" pi -w lane
-  [ "$status" -eq 0 ] || fail "pi -w lane failed: $output"
-  [[ "$output" == *"nono cwd $root/lane"* ]] || fail "nono did not get the lane as cwd: $output"
-  [[ "$output" == *"--allow $root "* ]] || fail "the worktree root was not granted for -w: $output"
-  [[ "$output" == *"--allow $repo/.git "* ]] ||
-    fail "the git common dir was not granted for -w: $output"
+    ENGRAM_PORT=59437 "$bin" cc -- hello
+  [ "$status" -eq 0 ] || fail "sandboxed claude launch failed: $output"
+  [[ "$output" == *"nono argv run --profile claude --allow-cwd "* ]] ||
+    fail "claude did not run under the claude profile: $output"
+  [[ "$output" == *"-- claude --settings "* ]] || fail "claude lost its guardrail settings flag: $output"
 
-  # 3. a lane-free repo: no lane grant and no empty <repo>.wt from a plain
-  #    launch (the git grant is the one that is always there)
+  # 3. a launch from inside an existing lane: the lane is the sandbox cwd and both
+  #    grants still cover it.
+  cd "$root/lane"
+  run env -u AGENT_SANDBOX PATH="$stub:$PATH" HOME="$fake_home" XDG_CONFIG_HOME="$fake_cfg" \
+    XDG_STATE_HOME="$fake_home/.local/state" XDG_DATA_HOME="$fake_home/.local/share" \
+    ENGRAM_PORT=59437 "$bin" pi -- --version
+  [ "$status" -eq 0 ] || fail "launch from inside a lane failed: $output"
+  [[ "$output" == *"nono cwd $root/lane"* ]] || fail "nono did not get the lane as cwd: $output"
+  [[ "$output" == *"--allow $root "* ]] || fail "the lane root was not granted from inside a lane: $output"
+  [[ "$output" == *"--allow $repo/.git "* ]] ||
+    fail "the git common dir was not granted from inside a lane: $output"
+
+  # 4. a lane-free repo: no lane grant, and no empty <repo>.wt from a plain launch
   mkdir -p "$BATS_TEST_TMPDIR/nolanes/repo"
   nl_parent="$(cd "$BATS_TEST_TMPDIR/nolanes" && pwd -P)"
   nl_repo="$nl_parent/repo"
@@ -766,8 +473,8 @@ STUB
     fail "a lane-free repo must not grant a root it does not have: $output"
   [ ! -e "$nl_parent/repo.wt" ] || fail "a plain launch created an empty <repo>.wt"
 
-  # 4. a symlinked lane root is dropped rather than granted through. Last, so
-  #    the moved root cannot skew the launches above.
+  # 5. a symlinked lane root is dropped rather than granted through. Last, so the
+  #    moved root cannot skew the launches above.
   cd "$repo"
   mv "$root" "$root.real"
   ln -s "$root.real" "$root"
@@ -779,6 +486,60 @@ STUB
     fail "a symlinked lane root must not be granted through: $output"
   [[ "$output" == *"--allow $repo/.git "* ]] ||
     fail "a dropped lane grant must not drop the git grant: $output"
+}
+
+@test "agent launcher starts engram only when its health check fails" {
+  local bin="$REPO_ROOT/home/private_dot_local/exact_bin/executable_agent"
+  local stub="$BATS_TEST_TMPDIR/bin" fake_cfg="$BATS_TEST_TMPDIR/xdg" fake_home="$BATS_TEST_TMPDIR/home"
+  local repo="$BATS_TEST_TMPDIR/repo" starts="$BATS_TEST_TMPDIR/starts" probes="$BATS_TEST_TMPDIR/probes"
+  local log="$fake_home/.local/state/engram/engram.log"
+  mkdir -p "$stub" "$fake_cfg/dcg" "$fake_home" "$repo"
+  printf '// core\n' >"$fake_cfg/dcg/guard-core.mjs"
+  printf '// pi\n' >"$fake_cfg/dcg/pi-guard.ts"
+  git -C "$repo" init -q
+
+  # curl answers the probe from HEALTHY and logs its argv; engram records the argv
+  # it was started with and writes one line, which lands in the launcher's log.
+  cat >"$stub/curl" <<'STUB'
+#!/bin/sh
+printf '%s\n' "$*" >>"$PROBE_LOG"
+[ "${HEALTHY:-}" = 1 ]
+STUB
+  cat >"$stub/engram" <<'STUB'
+#!/bin/sh
+printf '%s\n' "$*" >>"$START_LOG"
+printf 'engram-started\n'
+STUB
+  printf '#!/bin/sh\nprintf "pi ran\\n"\n' >"$stub/pi"
+  chmod +x "$stub/curl" "$stub/engram" "$stub/pi"
+  cd "$repo"
+
+  local env_prefix=(env -u AGENT_SANDBOX START_LOG="$starts" PROBE_LOG="$probes" PATH="$stub:$PATH"
+    HOME="$fake_home" XDG_CONFIG_HOME="$fake_cfg" XDG_STATE_HOME="$fake_home/.local/state"
+    XDG_DATA_HOME="$fake_home/.local/share" ENGRAM_PORT=59439)
+
+  # A healthy daemon is probed once and started by no one.
+  run "${env_prefix[@]}" HEALTHY=1 "$bin" pi --no-sandbox -- --version
+  [ "$status" -eq 0 ] || fail "healthy-engram launch failed: $output"
+  [[ "$output" == *"Engram: daemon ready"* ]] || fail "the healthy daemon was not reported ready: $output"
+  [[ "$output" == *"pi ran"* ]] || fail "the launcher did not reach the harness: $output"
+  [ "$(wc -l <"$probes")" -eq 1 ] || fail "the health check did not run exactly once: $(cat "$probes")"
+  grep -q "http://127.0.0.1:59439/health" "$probes" || fail "the probe did not reach the health URL: $(cat "$probes")"
+  [ ! -e "$starts" ] || fail "a healthy daemon was started again: $(cat "$starts")"
+
+  # A failing check starts one background daemon, logged, and the session still runs.
+  run "${env_prefix[@]}" "$bin" pi --no-sandbox -- --version
+  [ "$status" -eq 0 ] || fail "unhealthy-engram launch failed: $output"
+  [[ "$output" == *"pi ran"* ]] || fail "a failing health check blocked the launch: $output"
+  local i=0
+  while [ ! -s "$log" ] && [ "$i" -lt 50 ]; do
+    sleep 0.1
+    i=$((i + 1))
+  done
+  grep -qx "engram-started" "$log" || fail "the daemon output did not reach $log"
+  [ "$(cat "$starts" 2>/dev/null)" = "serve 59439" ] ||
+    fail "expected one 'engram serve 59439', got: $(cat "$starts" 2>/dev/null)"
+  [ "$(wc -l <"$starts")" -eq 1 ] || fail "the daemon was started more than once: $(cat "$starts")"
 }
 
 @test "nono why and live sandbox confirm read-only ~/.config/dcg guards and hidden ~/.ssh" {
