@@ -1,7 +1,4 @@
-# DCG policy pack: kubectl/oc/helm/k3d overrides for families whose
-# built-in packs are partial or allow-by-default (kubectl delete pod x is
-# ALLOWED by kubernetes.kubectl by default, and k3d has no built-in pack).
-# Managed source — agents cannot write here; edit the chezmoi source.
+# DCG policy pack: kubectl/oc/helm/k3d (core allows `delete pod x`, k3d has no pack). Managed: edit the chezmoi source.
 id: user.kubernetes
 name: User Kubernetes rules
 version: "1.0.0"

@@ -1,5 +1,4 @@
-{{- /* Tamper-check manifest: the managed Claude settings plus the keys the launcher
-  compares and the MCP servers it expects in .claude.json. */ -}}
+{{- /* Tamper-check manifest: the managed settings plus the keys and MCP servers the launcher compares. */ -}}
 {{- $mcp := dict -}}
 {{- range $name := (.ai.agents.claude.mcp_servers | default list) -}}
 {{-   $srv := index $.ai.mcp.servers $name -}}

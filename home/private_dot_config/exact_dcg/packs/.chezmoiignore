@@ -1,5 +1,4 @@
-{{- /* Tool-gated DCG packs: toolchain off → pack file not rendered.
-      The remaining packs ride the whole-tree ai gate in home/.chezmoiignore.tmpl. */ -}}
+{{- /* Tool-gated packs: toolchain off → file not rendered; the rest ride the ai gate in home/.chezmoiignore.tmpl. */ -}}
 {{- if not (get .toolchains "kubernetes" | default false) }}
 kubernetes.yaml
 {{- end }}

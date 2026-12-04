@@ -1,2 +1,1 @@
-# Read-only canary file managed by chezmoi for live sandbox write-denial tests.
-# Never target guard-core.mjs directly in destructive write probes.
+# Read-only canary for live sandbox write-denial tests; never probe guard-core.mjs directly.

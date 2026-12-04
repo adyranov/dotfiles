@@ -1,7 +1,4 @@
-// claude-guard: Claude Code PreToolUse hook living inside read-only ~/.config/dcg/.
-// Routes Bash tool calls through `dcg hook --robot --batch` and file-writing tool
-// calls through the shared write-axis path floors. Exit 2 blocks and feeds stderr
-// to the model; internal errors fail closed (exit 2).
+// Claude Code PreToolUse hook; exit 2 blocks and feeds stderr to the model, so internal errors fail closed.
 import { readFileSync } from "node:fs";
 import { dcgBlockReason, fileWriteBlockReason } from "./guard-core.mjs";
 

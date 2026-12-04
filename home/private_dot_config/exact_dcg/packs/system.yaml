@@ -1,8 +1,5 @@
-# DCG policy pack: system (power/services, in-place edits, coreutils,
-# keychain). Managed source — agents cannot write here; edit the chezmoi source.
-# rm -rf /* and rm -rf ~/* are NOT repeated here: the default-enabled
-# core.filesystem pack already denies rm -rf outside /tmp and /var/tmp subtrees.
-# Dropped triage rows are reclaimable; they stay out until requested.
+# DCG policy pack: system (power/services, in-place edits, coreutils, keychain). Managed source: edit the chezmoi source.
+# rm -rf /* is omitted: default-enabled core.filesystem already denies it outside /tmp and /var/tmp.
 id: user.system
 name: User system rules
 version: "1.0.0"

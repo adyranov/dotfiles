@@ -1,8 +1,4 @@
-// Shared DCG guard core imported by the agent hooks (claude, pi).
-// Approvals run in the operator's terminal, never in the agent:
-//   built-in packs: `dcg allow <rule-id> --reason "<why>"`
-//   custom packs:   `dcg allowlist add-command '<command>'`
-//   inspect:        `dcg explain`
+// Shared DCG guard core for the claude and pi hooks; approvals are printed for the operator's terminal only.
 import { spawnSync } from "node:child_process";
 import { lstatSync, readlinkSync, realpathSync } from "node:fs";
 import { dirname, normalize } from "node:path";
@@ -15,8 +11,7 @@ const DCG_CANDIDATES = [
 ];
 const DCG_TIMEOUT_MS = 10000;
 
-// Custom-pack rule ids have no `dcg allow` route, so they take the
-// exact-command allowlist; only shaped ids are interpolated.
+// Custom-pack ids have no `dcg allow` route, so they take the allowlist; the shape test keeps interpolation safe.
 function dcgApprovalCommand(rule, command) {
   if (typeof rule !== "string" || !/^[A-Za-z0-9._:-]+$/.test(rule)) return null;
   if (rule.startsWith("user.") || rule.startsWith("chezmoi.custom:"))
@@ -73,10 +68,7 @@ export function dcgBlockReason(command, cwd) {
   return `Blocked by DCG: dcg ended without a verdict (exit ${result.status}${result.signal ? ` signal ${result.signal}` : ""}; fail-closed).`;
 }
 
-// Tool-axis file-write floors (TOOL-only: Bash/subprocess writes are not seen
-// here). .git config/hooks writes can install code git runs; .claude
-// instruction files are re-read by the model later. Lexical and symlink-
-// resolved shapes are both policed; case-insensitive because APFS commonly is.
+// Tool-axis write floors (Bash writes never reach here): lexical and symlink-resolved shapes, case-folded for APFS.
 const WRITE_AXIS_FLOORS = [
   {
     rule: "chezmoi.custom:git-axis-write",
@@ -112,9 +104,7 @@ const WRITE_AXIS_APPROVAL = "Approval (operator terminal, not the agent): not dc
 
 const MAX_SYMLINK_HOPS = 32;
 
-// Resolve an absolute path component-by-component (following existing and
-// dangling symlinks before applying `..`) so `symlink/../target` resolves the
-// same way the OS kernel does rather than collapsing lexically first.
+// Resolve like the kernel: follow symlinks before `..` instead of collapsing lexically first.
 function resolveOsPath(rawAbs) {
   const queue = rawAbs.split("/").filter(Boolean);
   let cur = "/";
@@ -131,8 +121,7 @@ function resolveOsPath(rawAbs) {
     try {
       st = lstatSync(next);
     } catch {
-      // Segment does not exist yet; remaining segments are literal tail unless
-      // they contain `..` which still climbs over the nonexistent segment.
+      // Nonexistent segment: the rest is a literal tail, but `..` still climbs over it.
       cur = next;
       continue;
     }
@@ -162,8 +151,7 @@ function expandHome(p) {
   return p;
 }
 
-// Lexical path plus OS-resolved path (following existing & dangling symlinks
-// before `..` collapse). Returns `{ error }` on symlink-hop overflow.
+// Lexical path plus kernel-resolved path; `{ error }` on symlink-hop overflow.
 function writeAxisShapes(p, cwd) {
   const expanded = expandHome(p);
   const rawAbs = expanded.startsWith("/") ? expanded : `${cwd || ""}/${expanded}`;
@@ -174,8 +162,7 @@ function writeAxisShapes(p, cwd) {
   return { shapes };
 }
 
-// Fail closed: an unusable path, or a relative path with no absolute cwd to
-// anchor it, is an unchecked write and is refused.
+// Fail closed: an unusable path, or a relative path with no absolute cwd to anchor it.
 export function fileWriteBlockReason(filePath, cwd) {
   if (typeof filePath !== "string" || filePath.length === 0)
     return `Blocked by DCG: file-write tool call carries no usable path (type ${typeof filePath}); the write-axis floors cannot check it (fail-closed).\n\nRule: chezmoi.custom:write-axis\n${WRITE_AXIS_APPROVAL}`;
@@ -193,8 +180,7 @@ export function fileWriteBlockReason(filePath, cwd) {
   return null;
 }
 
-// Validate a list of write paths (for patch/multi-file/ast_edit tools); fail
-// closed if no paths are present.
+// Validate a boundary path list; fail closed when it is empty.
 export function fileWritesBlockReason(paths, cwd, label = "file-write") {
   if (!Array.isArray(paths) || paths.length === 0)
     return `Blocked by DCG: ${label} tool call yielded no target paths to validate (fail-closed).\n\nRule: chezmoi.custom:write-axis\n${WRITE_AXIS_APPROVAL}`;

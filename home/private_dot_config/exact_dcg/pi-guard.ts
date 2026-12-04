@@ -1,7 +1,4 @@
-// pi-guard: Pi DCG extension living in read-only ~/.config/dcg/
-// (injected via `pi --extension ~/.config/dcg/pi-guard.ts` by the launcher).
-// Routes bash tool calls through `dcg hook --robot --batch` and file-writing
-// tool calls through the shared write-axis path floors (fail closed).
+// Pi DCG extension the launcher injects; every block path fails closed.
 import { statSync } from "node:fs";
 import { resolve } from "node:path";
 import { dcgBlockReason, fileWriteBlockReason, fileWritesBlockReason } from "./guard-core.mjs";

@@ -1,5 +1,4 @@
-# DCG policy pack: AWS/Azure CLIs.
-# Managed source — agents cannot write here; edit the chezmoi source.
+# DCG policy pack: AWS/Azure CLIs. Managed source: edit the chezmoi source, never this file.
 id: user.cloud
 name: User cloud rules
 version: "1.0.0"

@@ -1,3 +1,2 @@
-{{- /* The read-only Claude settings overlay the launcher passes with --settings: the
-  managed settings verbatim, so a rewritten user file cannot weaken them. */ -}}
+{{- /* Read-only settings overlay the launcher passes with --settings, so a rewritten user file cannot weaken them. */ -}}
 {{- includeTemplate "ai/claude/settings.json" . }}
