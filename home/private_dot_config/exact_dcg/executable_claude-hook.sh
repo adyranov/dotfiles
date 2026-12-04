@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# Claude Code PreToolUse hook. Claude blocks only on exit 2, so a missing runtime
-# and a crashing guard both exit 2 instead of failing open.
+# Claude blocks only on exit 2, so a missing node or a crashing guard must exit 2 too.
 set -euo pipefail
 
 node_dir="${XDG_DATA_HOME:-$HOME/.local/share}/mise/installs/node"

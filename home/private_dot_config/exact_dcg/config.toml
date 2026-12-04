@@ -1,5 +1,4 @@
-# Managed by chezmoi. Agents cannot write here; edit the chezmoi
-# source. Custom rows in the tool-scoped packs under packs/*.yaml.
+# Managed by chezmoi; edit the source, never this file. Custom rows live in packs/*.yaml.
 
 [packs]
 enabled = [
@@ -13,8 +12,7 @@ enabled = [
 custom_paths = ["~/.config/dcg/packs/*.yaml"]
 
 [policy.packs]
-# Triage rows must block, not warn: override the severity-based default that
-# maps medium severity to warn mode (a DCG ask/deny surfaces as a block).
+# Force blocks: the severity-based default maps medium rows to warn mode.
 "user.system" = "deny"
 "user.package_managers" = "deny"
 "user.github" = "deny"

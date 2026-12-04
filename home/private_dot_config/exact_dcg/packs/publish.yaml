@@ -1,6 +1,4 @@
-# DCG policy pack: publish/login families not covered by
-# package_managers.
-# Managed source — agents cannot write here; edit the chezmoi source.
+# DCG policy pack: publish/login families core package_managers misses. Managed source: edit the chezmoi source.
 id: user.publish
 name: User publish rules
 version: "1.0.0"
