@@ -1,0 +1,239 @@
+{{- /* Renders the README tools block: one row per package id, plus the cask and
+  App Store tables the darwin Brewfile carries. Every row comes from walking the
+  package data against eight synthetic hosts (each supported OS and
+  architecture), so an entry's include/exclude selectors alone decide whether it
+  appears and which columns it fills. A toolchain without a heading below falls
+  back to its title-cased id. */ -}}
+{{- $root := . -}}
+{{- $osNames := dict "darwin" "macOS" "ubuntu" "Ubuntu" "fedora" "Fedora" "archlinux" "Arch" -}}
+{{- $intelArch := dict "arm64" "ARM" "amd64" "Intel" -}}
+{{- $osList := list "darwin" "ubuntu" "fedora" "archlinux" -}}
+{{- $nativeManager := dict "ubuntu" "apt" "fedora" "dnf" "archlinux" "pacman" -}}
+{{- $headings := dict
+      "ai" "🤖 AI and Inference" "claude" "🟠 Claude Code" "cloud" "☁️ Cloud"
+      "core" "🛠 Common CLI" "docker" "🐳 Containers" "extra" "✨ Extras"
+      "golang" "🐹 Go" "iac" "🏗️ Infrastructure as Code" "java" "☕ Java"
+      "kubernetes" "☸️ Kubernetes" "node" "🟢 Node.js" "pi" "🥧 Pi"
+      "python" "🐍 Python" "rust" "🦀 Rust"
+-}}
+{{- /* family/id/arch/layers mirror [distros.*] in hosts.toml. */ -}}
+{{- $targets := list
+      (dict "family" "darwin" "id" "darwin" "arch" "arm64" "layers" (list "darwin"))
+      (dict "family" "darwin" "id" "darwin" "arch" "amd64" "layers" (list "darwin" "macports"))
+      (dict "family" "linux" "id" "ubuntu" "arch" "amd64" "layers" (list "ubuntu"))
+      (dict "family" "linux" "id" "ubuntu" "arch" "arm64" "layers" (list "ubuntu"))
+      (dict "family" "linux" "id" "fedora" "arch" "amd64" "layers" (list "fedora"))
+      (dict "family" "linux" "id" "fedora" "arch" "arm64" "layers" (list "fedora"))
+      (dict "family" "linux" "id" "archlinux" "arch" "amd64" "layers" (list "archlinux"))
+      (dict "family" "linux" "id" "archlinux" "arch" "arm64" "layers" (list "archlinux"))
+-}}
+
+{{- /* The cask and App Store tables are the darwin Brewfile as a host with
+  `personal_apps` renders it, so a selector change moves them too. */ -}}
+{{- $brewRoot := dict
+      "brew" $root.brew "packages" $root.packages "toolchains" $root.toolchains
+      "host" (dict "arch" "arm64" "type" "desktop" "interactive" true "restricted" false
+                   "personal_apps" true "distro" (dict "family" "darwin" "id" "darwin"))
+-}}
+{{- $caskIds := list -}}
+{{- $masLines := list -}}
+{{- range $line := splitList "\n" (includeTemplate "os/darwin/brewfile" $brewRoot) -}}
+{{-   if regexMatch `^cask ".+"$` $line -}}
+{{-     $caskIds = append $caskIds (regexReplaceAll `^cask "(.*)"$` $line "${1}") -}}
+{{-   else if regexMatch `^mas ".+", id: [0-9]+$` $line -}}
+{{-     $masLines = append $masLines (dict
+          "id" (regexReplaceAll `^mas ".+", id: ([0-9]+)$` $line "${1}")
+          "name" (regexReplaceAll `^mas "(.*)", id: [0-9]+$` $line "${1}"))
+-}}
+{{-   end -}}
+{{- end -}}
+{{- /* Cask metadata merges the darwin layer under the personal one. */ -}}
+{{- $caskMeta := dict -}}
+{{- range $layer := list (dig "brew" "darwin" "casks" dict $root) (dig "brew" "personal_apps" "casks" dict $root) -}}
+{{-   range $name, $meta := $layer -}}{{- $_ := set $caskMeta $name $meta -}}{{- end -}}
+{{- end -}}
+{{- $masMeta := dict -}}
+{{- range $app := dig "brew" "personal_apps" "mas" list $root -}}
+{{-   $_ := set $masMeta (printf "%v" $app.id) $app -}}
+{{- end -}}
+
+{{- /* One record per target an id is selected on, in target order. */ -}}
+{{- $byId := dict -}}
+{{- range $target := $targets -}}
+{{-   $expected := index $nativeManager $target.id | default "" -}}
+{{-   if eq $target.family "darwin" -}}
+{{-     $expected = "brew" -}}
+{{-     if ne $target.arch "arm64" -}}{{- $expected = "macports" -}}{{- end -}}
+{{-   end -}}
+{{-   $targetRoot := dict
+        "brew" $root.brew "packages" $root.packages "toolchains" $root.toolchains
+        "host" (dict "arch" $target.arch "type" "desktop" "interactive" true "restricted" false
+                     "personal_apps" true "distro" (dict "family" $target.family "id" $target.id "layers" $target.layers))
+-}}
+{{-   range $entry := includeTemplate "base/packages/walk" (dict "root" $targetRoot) | fromJson -}}
+{{-     $pkg := $entry.pkg -}}
+{{- /* Probe entries (libraries and services) are not user-facing tools. */ -}}
+{{-     if regexMatch `^(dpkg -s|rpm -q|pacman -Q)` (printf "%s" (index $pkg "test" | default "")) -}}{{- continue -}}{{- end -}}
+{{-     $manager := printf "%s" (index $entry "manager" | default "system") -}}
+{{-     if eq $manager "system" -}}{{- $manager = index $nativeManager $target.id | default "system" -}}{{- end -}}
+{{-     $channel := $manager -}}
+{{-     if eq $manager $expected -}}{{- $channel = "system" -}}{{- end -}}
+{{-     $display := "" -}}
+{{-     if hasKey $pkg "display_name" -}}{{- $display = printf "%s" $pkg.display_name -}}
+{{-     else if hasKey $pkg "name" -}}{{- $display = printf "%s" $pkg.name -}}{{- end -}}
+{{-     $records := index $byId $entry.id | default list -}}
+{{-     $_ := set $byId $entry.id (append $records (dict
+          "toolchain" $entry.toolchain "display" $display
+          "url" (index $pkg "url" | default "") "description" (index $pkg "description" | default "")
+          "os" $target.id "arch" $target.arch "manager" $manager "channel" $channel)) -}}
+{{-   end -}}
+{{- end -}}
+
+{{- /* A personal cask whose id is also a package is that package's darwin arm64
+  install, so its row lists cask as the macOS ARM difference. */ -}}
+{{- range $id := $caskIds -}}
+{{-   $records := index $byId $id -}}
+{{-   $onAppSilicon := false -}}
+{{-   range $records -}}{{- if and (eq .os "darwin") (eq .arch "arm64") -}}{{- $onAppSilicon = true -}}{{- end -}}{{- end -}}
+{{-   if and $records (not $onAppSilicon) -}}
+{{-     $synthetic := deepCopy (index $records 0) -}}
+{{-     $_ := set $synthetic "os" "darwin" -}}
+{{-     $_ = set $synthetic "arch" "arm64" -}}
+{{-     $_ = set $synthetic "manager" "cask" -}}
+{{-     $_ = set $synthetic "channel" "cask" -}}
+{{-     $_ = set $byId $id (append $records $synthetic) -}}
+{{-   end -}}
+{{- end -}}
+
+{{- $missing := list -}}
+{{- $sections := dict -}}
+{{- range $index, $id := sortAlpha (keys $byId) -}}
+{{-   $records := index $byId $id -}}
+{{-   $display := "" -}}
+{{-   $url := "" -}}
+{{-   $description := "" -}}
+{{-   range $records -}}
+{{-     if and (not $display) .display -}}{{- $display = .display -}}{{- end -}}
+{{-     if and (not $url) .url -}}{{- $url = .url -}}{{- end -}}
+{{-     if and (not $description) .description -}}{{- $description = .description -}}{{- end -}}
+{{-   end -}}
+{{-   if not $display -}}{{- $display = $id -}}{{- end -}}
+{{-   if or (not $url) (not $description) -}}{{- $missing = append $missing $id -}}{{- end -}}
+{{- /* Columns: installed on both architectures, or on the one that is left. */ -}}
+{{-   $columns := list -}}
+{{-   range $os := $osList -}}
+{{-     $archs := list -}}
+{{-     range $records -}}{{- if eq .os $os -}}{{- $archs = append $archs .arch -}}{{- end -}}{{- end -}}
+{{-     $column := "❌" -}}
+{{-     if eq (len $archs) 2 -}}{{- $column = "✅" -}}
+{{-     else if eq (len $archs) 1 -}}
+{{-       $column = "❌ (arm64)" -}}
+{{-       if eq (index $archs 0) "arm64" -}}{{- $column = "❌ (amd64)" -}}{{- end -}}
+{{-     end -}}
+{{-     $columns = append $columns $column -}}
+{{-   end -}}
+{{- /* Install cell: the channel most targets use, the others in parentheses. */ -}}
+{{-   $counts := dict -}}
+{{-   range $records -}}{{- $_ := set $counts .channel (add (index $counts .channel | default 0) 1) -}}{{- end -}}
+{{-   $primary := "" -}}
+{{-   $best := -1 -}}
+{{-   $bestRank := 2 -}}
+{{-   range $channel := sortAlpha (keys $counts) -}}
+{{-     $count := index $counts $channel -}}
+{{-     $rank := 1 -}}
+{{-     if eq $channel "mise" -}}{{- $rank = 0 -}}{{- end -}}
+{{-     if or (gt $count $best) (and (eq $count $best) (lt $rank $bestRank)) -}}
+{{-       $primary = $channel -}}
+{{-       $best = $count -}}
+{{-       $bestRank = $rank -}}
+{{-     end -}}
+{{-   end -}}
+{{-   $diffs := list -}}
+{{-   range $os := $osList -}}
+{{-     $odd := list -}}
+{{-     range $records -}}{{- if and (eq .os $os) (ne .channel $primary) (ne .manager $primary) -}}{{- $odd = append $odd . -}}{{- end -}}{{- end -}}
+{{-     if and (eq (len $odd) 2) (eq (index $odd 0).manager (index $odd 1).manager) -}}
+{{-       $diffs = append $diffs (printf "%s: `%s`" (index $osNames $os) (index $odd 0).manager) -}}
+{{-     else if and (eq (len $odd) 2) (eq (index $odd 0).channel (index $odd 1).channel) -}}
+{{-       $diffs = append $diffs (printf "%s: `%s`" (index $osNames $os) (index $odd 0).channel) -}}
+{{-     else -}}
+{{-       range $arch := list "arm64" "amd64" -}}
+{{-         range $record := $odd -}}
+{{-           if eq $record.arch $arch -}}
+{{-             $label := index $intelArch $arch | default $arch -}}
+{{-             $diffs = append $diffs (printf "%s %s: `%s`" (index $osNames $os) $label $record.manager) -}}
+{{-           end -}}
+{{-         end -}}
+{{-       end -}}
+{{-     end -}}
+{{-   end -}}
+{{-   $install := printf "`%s`" $primary -}}
+{{-   if eq $primary "mise" -}}{{- $install = "`mise ✅`" -}}{{- end -}}
+{{-   if $diffs -}}{{- $install = printf "%s (%s)" $install (join "; " $diffs) -}}{{- end -}}
+{{-   $link := $id -}}
+{{-   if $url -}}{{- $link = printf "[%s](%s)" $display $url -}}{{- end -}}
+{{-   $row := printf "| %s | %s | %s | %s | %s | %s | %s |" $link (regexReplaceAll `\|` $description `\|`) $install (index $columns 0) (index $columns 1) (index $columns 2) (index $columns 3) -}}
+{{-   $toolchain := (index $records 0).toolchain -}}
+{{-   $rows := index $sections $toolchain | default list -}}
+{{-   $_ := set $sections $toolchain (append $rows (printf "%s\t%06d\t%s" (lower $display) $index $row)) -}}
+{{- end -}}
+
+{{- /* Core first, then every toolchain by its heading without the icon. */ -}}
+{{- $order := list -}}
+{{- range $toolchain := keys $sections -}}
+{{-   $heading := index $headings $toolchain | default (title $toolchain) -}}
+{{-   $rank := 1 -}}
+{{-   if eq $toolchain "core" -}}{{- $rank = 0 -}}{{- end -}}
+{{-   $order = append $order (printf "%d\t%s\t%s" $rank (lower (regexReplaceAll `^\S+\s+` $heading "")) $toolchain) -}}
+{{- end -}}
+{{- $toolBlocks := list -}}
+{{- range $key := sortAlpha $order -}}
+{{-   $toolchain := index (splitList "\t" $key) 2 -}}
+{{-   $rows := list -}}
+{{-   range $row := sortAlpha (index $sections $toolchain) -}}
+{{-     $rows = append $rows (index (splitList "\t" $row) 2) -}}
+{{-   end -}}
+{{-   $toolBlocks = append $toolBlocks (printf "### %s\n\n| Tool | Description | Install | macOS | Ubuntu | Fedora | Arch |\n| --- | --- | --- | --- | --- | --- | --- |\n%s\n" (index $headings $toolchain | default (title $toolchain)) (join "\n" $rows)) -}}
+{{- end -}}
+
+{{- /* Casks that are also packages show up in the tool table instead. */ -}}
+{{- $caskRows := list -}}
+{{- range $index, $id := $caskIds -}}
+{{-   if not (hasKey $byId $id) -}}
+{{-     $meta := index $caskMeta $id | default dict -}}
+{{-     $display := index $meta "display_name" | default (index $meta "name" | default $id) -}}
+{{-     $url := index $meta "url" | default "" -}}
+{{-     $description := index $meta "description" | default "" -}}
+{{-     if or (not $url) (not $description) -}}{{- $missing = append $missing $id -}}{{- end -}}
+{{-     $link := $id -}}
+{{-     if $url -}}{{- $link = printf "[%s](%s)" $display $url -}}{{- end -}}
+{{-     $caskRows = append $caskRows (printf "%s\t%06d\t| %s | %s |" (lower $display) $index $link (regexReplaceAll `\|` $description `\|`)) -}}
+{{-   end -}}
+{{- end -}}
+{{- $masRows := list -}}
+{{- range $index, $line := $masLines -}}
+{{-   $meta := index $masMeta $line.id | default dict -}}
+{{-   $display := index $meta "display_name" | default (index $meta "name" | default $line.name) -}}
+{{-   $url := index $meta "url" | default (printf "https://apps.apple.com/app/id%s" $line.id) -}}
+{{-   $description := index $meta "description" | default "" -}}
+{{-   if not $description -}}{{- $missing = append $missing $line.id -}}{{- end -}}
+{{-   $masRows = append $masRows (printf "%s\t%06d\t| %s | %s |" (lower $display) $index (printf "[%s](%s)" $display $url) (regexReplaceAll `\|` $description `\|`)) -}}
+{{- end -}}
+
+{{- if $missing -}}
+{{-   fail (printf "missing url/description: %s" (join " " (uniq $missing))) -}}
+{{- end -}}
+{{- $caskOut := list -}}
+{{- range $row := sortAlpha $caskRows -}}{{- $caskOut = append $caskOut (index (splitList "\t" $row) 2) -}}{{- end -}}
+{{- $masOut := list -}}
+{{- range $row := sortAlpha $masRows -}}{{- $masOut = append $masOut (index (splitList "\t" $row) 2) -}}{{- end -}}
+
+{{- $legend := printf "\nInstall Manager Legend:\n\n%s\n%s\n%s\n%s\n%s\n\n"
+      "- `system`: the native manager — `brew` on Apple Silicon macOS, `macports` on Intel macOS, `apt`/`dnf`/`pacman` on Ubuntu/Fedora/Arch."
+      "- `cask`: Homebrew cask."
+      "- `mise ✅`: installed by mise. Parentheses list platforms whose manager differs from the primary."
+      "- `helm`: Helm plugin; `external`: installed by bootstrap outside a package manager."
+      "- `✅` = installed on all architectures; `❌` = not installed on that OS; `❌ (arch)` = missing on that architecture. Library and service probes are omitted."
+-}}
+{{- $caption := "Apple Silicon Mac with `personal_apps`." -}}
+{{- printf "%s%s\n### 🍺 Homebrew Casks\n\n%s\n\n| App | Description |\n| --- | --- |\n%s\n\n### 🍎 App Store (mas)\n\n%s\n\n| App | Description |\n| --- | --- |\n%s\n\n" $legend (join "\n" $toolBlocks) $caption (join "\n" $caskOut) $caption (join "\n" $masOut) -}}

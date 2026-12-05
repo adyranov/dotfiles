@@ -25,9 +25,14 @@ Prebuilt multi-arch images are published to GHCR and Docker Hub:
 3. Clone and apply: `git clone https://github.com/adyranov/dotfiles && cd dotfiles && ./install.sh`
 4. Validate: `mise run test`
 
+### Another person's machine
+
+1. Install with `install.sh` — `./install.sh` in a clone (your fork, once you have one) or the bootstrap line above — and answer the prompts: the host's AI accounts, whether it installs the personal apps, the corporate CA, your name, email, and toolchains.
+2. Registering is optional: an unregistered machine installs free float. Fork the repo and register the machine with `mise run host-id` — paste the printed `[hosts.<key>]` entry into `home/.chezmoidata/hosts.toml` — only when you want that machine's setup tracked in git.
+
 ## Configuration & Toolchains
 
-`chezmoi init` auto-detects the host OS, arch, and type: detection distinguishes containers (`ephemeral`) and WSL (`wsl`), and every other host is `desktop`. A machine registered in `home/.chezmoidata/hosts.toml` applies its entry with no prompts, and its entry may override the distro; every other machine runs free float and asks for profile (`personal` / `work`), name, email, and toolchains:
+`chezmoi init` auto-detects the host OS, arch, and type: detection distinguishes containers (`ephemeral`) and WSL (`wsl`), and every other host is `desktop`. A machine registered in `home/.chezmoidata/hosts.toml` applies its entry with no prompts, and its entry may override the distro; every other machine runs free float and asks for its AI accounts (`ai_accounts`), whether to install the personal apps (`personal_apps`), the corporate CA, name, email, and toolchains:
 
 | Toolchain | Scope |
 | --- | --- |
@@ -41,14 +46,14 @@ Setup notes:
 
 - Requires chezmoi 2.73.0 or newer (`.chezmoiversion`).
 - Register a machine with `mise run host-id`: it prints the host key and a ready-to-paste `[hosts.<key>]` entry for `home/.chezmoidata/hosts.toml`. A registered host takes its identity and GPG ids from the `[owner]` table and turns age decryption on; every other host runs free float with age off and no GPG ids.
-- Without a terminal, free float reads one `TOOLCHAINS` variable: unset enables every toolchain, empty enables `core` only (what CI and the container images use), and a comma- or space-separated list enables exactly those.
+- Without a terminal, free float reads three overrides: `TOOLCHAINS` (unset enables every toolchain, empty enables `core` only — what CI and the container images use — and a comma- or space-separated list enables exactly those), `AI_ACCOUNTS` (unset enables no account, `all` every account in the catalog, and a comma- or space-separated list exactly those), and `PERSONAL_APPS` (`true` installs the personal apps).
 - Some toolchains pull in others: `kubernetes` enables `docker`, `ai` enables `node` and `python`, and any agent enables `ai`.
 - Intel macOS registers with `distro = "macports"`; install MacPorts first on non-interactive or restricted hosts.
 - An existing Colima VM must be recreated (`colima delete && colima start`) to pick up Colima template changes.
 
 Declarative data lives in flat TOML files under `home/.chezmoidata/`:
 
-- `ai/models.toml` — providers (`infer01` included), the local serving catalog, and ordered `"provider/model:thinking"` presets
+- `ai/models.toml` — the AI account catalog (each account's models, preset, tuning, packages, auth reference, and endpoint), the local serving catalog, and `account_order`
 - `ai/roles.toml` — shared orchestrator + worker roster (`explorer`, `researcher`, `worker`, `reviewer`)
 - `ai/mcp.toml`, `ai/libraries.toml`, `ai/sandbox.toml`, `ai/agents/*.toml` — MCP servers, skills, nono overlays, per-harness settings
 - `hosts.toml` — owner identity, per-distro script/layer mapping, and the registered hosts
@@ -95,7 +100,7 @@ zsh (plain, no framework) with a starship prompt; bash shares the same exports, 
 | `home/.chezmoi.yaml.tmpl` | Host config template (detection, prompts, toolchains, `secrets.age`); rendered only by `chezmoi init` |
 | `home/.chezmoidata/` | Flat domain TOML (`ai/`, `brew.toml`, `repositories.toml`, `supply-chain.toml`) and layered package catalogs (`base/packages/`, `os/<distro>/packages.toml`) |
 | `home/.chezmoiexternals/` | External archives and repos (`themes`, `ai`, `zsh`) |
-| `home/.chezmoitemplates/` | Shared partials under `base/` and `os/<distro>/`, plus the Code/Cursor settings JSON and extension list under `editors/` |
+| `home/.chezmoitemplates/` | Shared partials under `base/` and `os/<distro>/`, plus the Code/Cursor settings JSON under `editors/` (the extension list lives in the `common/` install script) |
 | `home/.chezmoiscripts/` | Ordered scripts: `before/` -> `common/` -> `os/<distro>/` -> `toolchains/` |
 | `home/.chezmoiignore.tmpl` | Per-host path gating |
 | `home/private_dot_config/` | XDG configs (`shell`, `zsh`, `bash`, `nvim`, `git`, `tmux`, `claude`, `pi`, `dcg`, `nono`, `local-llm`, ...) |
@@ -120,7 +125,7 @@ Test suites (`mise run test` runs them all):
 
 | Suite | Scope |
 | --- | --- |
-| `tests/render.bats` | Template rendering, non-interactive init, AI cross-refs, the OS/arch/profile render matrix |
+| `tests/render.bats` | Template rendering, non-interactive init, AI cross-refs, the OS/arch/account render matrix |
 | `tests/packages.bats` | Applied package state, aggregate CLI smoke, Intel MacPorts vs ARM Homebrew routing |
 | `tests/ai.bats` | DCG guards, the `agent` launcher, rendered nono profiles, live sandbox probes |
 | `tests/pi-usage.bats` | The pi footer and usage extensions |
@@ -135,7 +140,7 @@ Test suites (`mise run test` runs them all):
 
 ## 🧰 Toolchains & Tools
 
-Inventory of user-facing tools per toolchain, casks, and App Store apps. Generated from `home/.chezmoidata` by `mise run docs-tools`; do not edit by hand. Assumes an interactive, unrestricted desktop host on the personal profile with all toolchains enabled.
+Inventory of user-facing tools per toolchain, casks, and App Store apps. Generated from `home/.chezmoidata` by `mise run docs-tools`; do not edit by hand. Assumes an interactive, unrestricted desktop host with `personal_apps` on and all toolchains enabled.
 
 <!-- tools:start -->
 
@@ -317,7 +322,7 @@ Install Manager Legend:
 
 ### 🍺 Homebrew Casks
 
-Apple Silicon Mac, personal profile.
+Apple Silicon Mac with `personal_apps`.
 
 | App | Description |
 | --- | --- |
@@ -362,7 +367,7 @@ Apple Silicon Mac, personal profile.
 
 ### 🍎 App Store (mas)
 
-Apple Silicon Mac, personal profile.
+Apple Silicon Mac with `personal_apps`.
 
 | App | Description |
 | --- | --- |

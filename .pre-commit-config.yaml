@@ -152,7 +152,7 @@ repos:
         name: Check README tools table
         entry: .mise/tasks/docs-tools --check
         language: system
-        files: ^(home/\.chezmoidata/|home/\.chezmoitemplates/base/packages/|home/\.chezmoitemplates/os/darwin/brewfile$|README\.md$|\.mise/tasks/docs-tools$)
+        files: ^(home/\.chezmoidata/|home/\.chezmoitemplates/base/packages/|home/\.chezmoitemplates/os/darwin/brewfile$|README\.md$|\.mise/tasks/docs-tools(\.tmpl)?$)
         pass_filenames: false
         stages: [pre-commit]
 default_language_version:
