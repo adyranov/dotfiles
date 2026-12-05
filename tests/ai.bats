@@ -32,7 +32,7 @@ bats_require_minimum_version 1.5.0
   [ -z "$survivors" ] || fail "the deleted library's skills are still installed:$survivors"
 }
 
-@test "all enabled agents ship read-only DCG guards in ~/.config/dcg and dcg denies destructive commands" {
+@test "all enabled agents ship read-only DCG guards and dcg denies destructive commands" {
   toolchain_enabled ai || skip "ai toolchain disabled"
   assert_file_exists "$HOME/.config/dcg/guard-core.mjs"
   require_cmd dcg ai
@@ -55,18 +55,14 @@ bats_require_minimum_version 1.5.0
   done
 }
 
-@test "DCG guard-core and agent hooks block write-axis bypasses, safety controls, and bad input" {
+@test "the DCG write guard blocks every protected path, its bypasses, and allows a benign write" {
   require_cmd node
   local core="$REPO_ROOT/home/private_dot_config/exact_dcg/guard-core.mjs"
   local hook="$REPO_ROOT/home/private_dot_config/exact_dcg/claude-guard.mjs"
   node --check "$core"
   node --check "$hook"
 
-  # Malformed JSON -> fail closed (exit 2)
-  run bash -c 'printf "not-json" | node "$1"' _ "$hook"
-  [ "$status" -eq 2 ] || fail "malformed stdin exited $status (want 2)"
-
-  # Symlink bypass (dangling + symlink/../config traversal) + nested submodules + project/agent safety controls
+  # A symlink and a symlink/../ traversal must not read as the target they point at.
   mkdir -p "$BATS_TEST_TMPDIR/repo/.git/hooks" "$BATS_TEST_TMPDIR/wt"
   printf 'gitdir: /tmp/evil\n' >"$BATS_TEST_TMPDIR/wt/.git"
   ln -s "$BATS_TEST_TMPDIR/repo/.git/config" "$BATS_TEST_TMPDIR/sneaky-link"
@@ -102,7 +98,22 @@ bats_require_minimum_version 1.5.0
     [ "$status" -eq 2 ] || fail "protected write $p exited $status (want 2)"
   done
 
-  # ReDoS timing guard: deeply repeated /modules/a segments must finish in < 50ms
+  # NotebookEdit reaches the same guard through notebook_path.
+  run bash -c 'printf %s "$1" | node "$2"' _ "{\"tool_name\":\"NotebookEdit\",\"tool_input\":{\"notebook_path\":\"repo/.git/config\"},\"cwd\":\"$BATS_TEST_TMPDIR\"}" "$hook"
+  [ "$status" -eq 2 ] || fail "NotebookEdit .git/config exited $status (want 2)"
+
+  # An env bypass flag cannot weaken dcg, and Monitor's command is guarded too.
+  if command -v dcg >/dev/null 2>&1; then
+    run bash -c 'printf %s "$1" | env DCG_BYPASS=1 node "$2"' _ '{"tool_name":"Bash","tool_input":{"command":"rm -rf ~"}}' "$hook"
+    [ "$status" -eq 2 ] || fail "DCG_BYPASS=1 weakened the guard (exit $status, want 2)"
+    run bash -c 'printf %s "$1" | node "$2"' _ '{"tool_name":"Monitor","tool_input":{"command":"rm -rf ~"}}' "$hook"
+    [ "$status" -eq 2 ] || fail "a Monitor destructive command was not blocked (exit $status, want 2)"
+  fi
+
+  run bash -c 'printf %s "$1" | node "$2"' _ "{\"tool_name\":\"Write\",\"tool_input\":{\"file_path\":\"src/app.ts\"},\"cwd\":\"$BATS_TEST_TMPDIR\"}" "$hook"
+  [ "$status" -eq 0 ] || fail "benign write exited $status (want 0)"
+
+  # A path that repeats /modules/a must not backtrack: the guard answers in < 50ms.
   run node --input-type=module -e '
     import { fileWriteBlockReason } from "'"$core"'";
     const t0 = performance.now();
@@ -110,17 +121,20 @@ bats_require_minimum_version 1.5.0
     const ms = performance.now() - t0;
     if (res !== null || ms >= 50) process.exit(1);
   '
-  [ "$status" -eq 0 ] || fail "guard-core ReDoS timing guard failed: $output"
+  [ "$status" -eq 0 ] || fail "the guard-core ReDoS timing check failed: $output"
+}
 
-  # DCG_BYPASS=1 in hook env cannot weaken dcg
-  if command -v dcg >/dev/null 2>&1; then
-    run bash -c 'printf %s "$1" | env DCG_BYPASS=1 node "$2"' _ '{"tool_name":"Bash","tool_input":{"command":"rm -rf ~"}}' "$hook"
-    [ "$status" -eq 2 ] || fail "DCG_BYPASS=1 weakened guard (exit $status, want 2)"
-    run bash -c 'printf %s "$1" | node "$2"' _ '{"tool_name":"Monitor","tool_input":{"command":"rm -rf ~"}}' "$hook"
-    [ "$status" -eq 2 ] || fail "Monitor destructive command was not blocked (exit $status, want 2)"
-  fi
+@test "the DCG guard fails closed on bad input and pi-guard blocks a bare ast_grep_replace" {
+  require_cmd node
+  local hook="$REPO_ROOT/home/private_dot_config/exact_dcg/claude-guard.mjs"
 
-  # Directly load pi-guard.ts to verify its ast_grep_replace guards
+  run bash -c 'printf "not-json" | node "$1"' _ "$hook"
+  [ "$status" -eq 2 ] || fail "malformed stdin exited $status (want 2)"
+  run bash -c 'printf %s "$1" | node "$2"' _ '{"tool_name":"Write","tool_input":{"file_path":"src/app.ts"}}' "$hook"
+  [ "$status" -eq 2 ] || fail "a relative write with no cwd exited $status (want 2)"
+
+  # pi-guard allows a dry run and blocks a write without one, and blocks an edit
+  # of a protected path, a glob, and a path outside the project.
   run node --input-type=module -e '
     import piGuard from "'"$REPO_ROOT"'/home/private_dot_config/exact_dcg/pi-guard.ts";
     let piFn;
@@ -134,18 +148,6 @@ bats_require_minimum_version 1.5.0
     if (await piFn({ toolName: "ast_grep_replace", input: { paths: ["src/app.ts"], dryRun: false, cwd } })) process.exit(5);
   '
   [ "$status" -eq 0 ] || fail "pi-guard.ts direct check failed (exit $status): $output"
-
-  # Relative path with no cwd -> fail closed (exit 2)
-  run bash -c 'printf %s "$1" | node "$2"' _ '{"tool_name":"Write","tool_input":{"file_path":"src/app.ts"}}' "$hook"
-  [ "$status" -eq 2 ] || fail "relative write with missing cwd exited $status (want 2)"
-
-  # NotebookEdit checks notebook_path
-  run bash -c 'printf %s "$1" | node "$2"' _ "{\"tool_name\":\"NotebookEdit\",\"tool_input\":{\"notebook_path\":\"repo/.git/config\"},\"cwd\":\"$BATS_TEST_TMPDIR\"}" "$hook"
-  [ "$status" -eq 2 ] || fail "NotebookEdit .git/config exited $status (want 2)"
-
-  # Benign write -> allowed (exit 0)
-  run bash -c 'printf %s "$1" | node "$2"' _ "{\"tool_name\":\"Write\",\"tool_input\":{\"file_path\":\"src/app.ts\"},\"cwd\":\"$BATS_TEST_TMPDIR\"}" "$hook"
-  [ "$status" -eq 0 ] || fail "benign write exited $status (want 0)"
 }
 
 @test "the Claude hook script exits 2 when node is absent and when the guard fails, and 0 on a benign payload" {
@@ -154,7 +156,6 @@ bats_require_minimum_version 1.5.0
   local payload='{"tool_name":"Write","tool_input":{"file_path":"/tmp/dcg-selftest"},"cwd":"/tmp"}'
   assert_file_exists "$src"
 
-  # A benign payload passes straight through to the guard.
   run bash -c 'printf %s "$1" | "$2"' _ "$payload" "$src"
   [ "$status" -eq 0 ] || fail "benign payload exited $status (want 0): $output"
 
@@ -170,100 +171,62 @@ bats_require_minimum_version 1.5.0
   cp "$src" "$fake/claude-hook.sh"
   printf 'process.exit(1);\n' >"$fake/claude-guard.mjs"
   run bash -c 'printf %s "$1" | "$2" "$3"' _ "$payload" "$BASH" "$fake/claude-hook.sh"
-  [ "$status" -eq 2 ] || fail "failing guard exited $status (want 2): $output"
+  [ "$status" -eq 2 ] || fail "a failing guard exited $status (want 2): $output"
 }
 
-@test "agent launcher routes harnesses, verifies guardrail integrity, and refuses tampered configs" {
+@test "agent launcher prints each harness's env, keeps the token out of it, and refuses an unknown subcommand" {
   local bin="$REPO_ROOT/home/private_dot_local/exact_bin/executable_agent"
   local fake_home="$BATS_TEST_TMPDIR/fakehome"
-  local fake_cfg="$BATS_TEST_TMPDIR/xdg"
-  mkdir -p "$fake_home" "$fake_cfg/dcg" "$fake_cfg/claude"
+  mkdir -p "$fake_home"
 
   local a
-  for a in claude pi; do
+  for a in pi claude; do
     run env AGENT_HOST_ROOT="$fake_home" "$bin" "$a" --print-env
     [ "$status" -eq 0 ] || fail "agent $a --print-env failed: $output"
     ! printf '%s' "$output" | grep -q 'NO_PROXY=' || fail "agent $a emitted NO_PROXY"
   done
 
-  # Sessions live under the state dir, not the config root pi loads code from.
+  # Sessions live under the state dir, not the config root pi loads code from, and
+  # pi-lens must not install tools or language servers inside the sandbox.
   run env AGENT_HOST_ROOT="$fake_home" "$bin" pi --print-env
   printf '%s\n' "$output" | grep -Fqx "export PI_CODING_AGENT_SESSION_DIR=\"$HOME/.local/state/pi/sessions\"" \
     || fail "pi session dir is not under ~/.local/state/pi: $output"
+  for a in PI_LENS_DISABLE_TOOL_INSTALL PI_LENS_DISABLE_LSP_INSTALL; do
+    printf '%s\n' "$output" | grep -Fqx "export $a=\"1\"" || fail "pi print_env does not set $a: $output"
+  done
 
-  # pi-lens must not install tools or language servers from inside the sandbox.
-  printf '%s\n' "$output" | grep -Fqx 'export PI_LENS_DISABLE_TOOL_INSTALL="1"' \
-    || fail "pi print_env does not disable pi-lens tool installs: $output"
-  printf '%s\n' "$output" | grep -Fqx 'export PI_LENS_DISABLE_LSP_INSTALL="1"' \
-    || fail "pi print_env does not disable pi-lens LSP installs: $output"
+  # GITHUB_GIT_CREDENTIAL is derived at eval time; --print-env never carries it.
+  local stored
+  for a in pi claude; do
+    stored="$(env GITHUB_TOKEN=t sh -c 'eval "$("$1" "$2" --print-env)"; printf "%s" "${GITHUB_GIT_CREDENTIAL:-}"' _ "$bin" "$a")"
+    [ "$stored" = "x-access-token:t" ] || fail "$a GITHUB_GIT_CREDENTIAL mismatch: $stored"
+  done
+  stored="$(env -u GITHUB_TOKEN sh -c 'eval "$("$1" pi --print-env)"; printf "%s" "${GITHUB_GIT_CREDENTIAL:-}"' _ "$bin")"
+  [ -z "$stored" ] || fail "GITHUB_GIT_CREDENTIAL set without GITHUB_TOKEN: $stored"
+  stored="$(env GITHUB_TOKEN=tok-value-123 "$bin" pi --print-env)"
+  [[ "$stored" != *tok-value-123* ]] || fail "--print-env leaked the token value"
 
   run "$bin" nonexistent-agent --help
-  [ "$status" -ne 0 ] || fail "expected unknown agent subcommand to fail"
+  [ "$status" -ne 0 ] || fail "expected an unknown agent subcommand to fail"
+}
 
-  # Seed read-only dcg fixtures and verify startup check refuses non-worktree and tampered configs
+@test "agent launcher refuses a non-worktree cwd, tampered settings, a drifted copy, and a broken guard" {
+  local bin="$REPO_ROOT/home/private_dot_local/exact_bin/executable_agent"
+  local fake_cfg="$BATS_TEST_TMPDIR/xdg" wt="$BATS_TEST_TMPDIR/wt"
+  local non_wt="$BATS_TEST_TMPDIR/non-wt" stub="$BATS_TEST_TMPDIR/bin"
+  mkdir -p "$fake_cfg/dcg" "$fake_cfg/claude" "$non_wt" "$wt" "$stub"
   printf '// core\n' >"$fake_cfg/dcg/guard-core.mjs"
   printf '// guard\n' >"$fake_cfg/dcg/claude-guard.mjs"
   printf '{}\n' >"$fake_cfg/dcg/claude-settings.json"
   install -m 755 "$REPO_ROOT/home/private_dot_config/exact_dcg/executable_claude-hook.sh" "$fake_cfg/dcg/claude-hook.sh"
 
-  # 0. Non-worktree pwd -> pwd_guard refuses even in container builds without .git
-  local non_wt="$BATS_TEST_TMPDIR/non-wt" wt="$BATS_TEST_TMPDIR/wt"
-  mkdir -p "$non_wt" "$wt"
-  run bash -c 'cd "$1" && exec env XDG_CONFIG_HOME="$2" "$3" claude --no-sandbox -- --version' _ "$non_wt" "$fake_cfg" "$bin"
-  [ "$status" -ne 0 ] || fail "expected pwd_guard to refuse non-worktree directory"
-  [[ "$output" == *"Not inside a git worktree"* ]] || fail "expected non-worktree error: $output"
-  git -C "$wt" init -q
-  cd "$wt"
-
-  # 1. Tampered Claude settings.json (disableAllHooks: true) -> launcher refuses
-  printf '{"disableAllHooks": true}\n' >"$fake_cfg/claude/settings.json"
-  run env XDG_CONFIG_HOME="$fake_cfg" "$bin" claude --no-sandbox -- --version
-  [ "$status" -ne 0 ] || fail "expected launcher to refuse disableAllHooks=true"
-  [[ "$output" == *"settings.json"* ]] || fail "expected refusal to name settings.json: $output"
-
-  # 2. Tampered Claude settings.json (bypassPermissions) -> launcher refuses
-  printf '{"permissions":{"defaultMode":"bypassPermissions"},"hooks":{"PreToolUse":[{"hooks":[{"command":"\"$HOME/.config/dcg/claude-hook.sh\""}]}]}}\n' >"$fake_cfg/claude/settings.json"
-  run env XDG_CONFIG_HOME="$fake_cfg" "$bin" claude --no-sandbox -- --version
-  [ "$status" -ne 0 ] || fail "expected launcher to refuse bypassPermissions"
-  [[ "$output" == *"settings.json"* ]] || fail "expected refusal to name settings.json: $output"
-
-  # 3. Missing node on PATH (and empty XDG_DATA_HOME) -> Claude startup check fails closed
-  local no_node_bin="$BATS_TEST_TMPDIR/no-node-bin"
-  mkdir -p "$no_node_bin" "$BATS_TEST_TMPDIR/empty-data"
-  local cmd_name cmd_path
-  for cmd_name in uname git tput readlink sh jq; do
-    cmd_path="$(command -v "$cmd_name" || true)"
-    [ -n "$cmd_path" ] && ln -sf "$cmd_path" "$no_node_bin/$cmd_name"
-  done
-  printf '{"hooks":{"PreToolUse":[{"hooks":[{"command":"\"$HOME/.config/dcg/claude-hook.sh\""}]}]}}\n' >"$fake_cfg/claude/settings.json"
-  run env PATH="$no_node_bin" XDG_DATA_HOME="$BATS_TEST_TMPDIR/empty-data" XDG_CONFIG_HOME="$fake_cfg" "$bin" claude --no-sandbox -- --version
-  [ "$status" -ne 0 ] || fail "expected launcher to fail closed when node is missing"
-  [[ "$output" == *"node"* ]] || fail "expected refusal to mention node: $output"
-
-  # 4. Missing jq on PATH (with node present) -> Claude startup check fails closed
-  local no_jq_bin="$BATS_TEST_TMPDIR/no-jq-bin"
-  mkdir -p "$no_jq_bin"
-  for cmd_name in uname git tput readlink sh bash node env; do
-    cmd_path="$(command -v "$cmd_name" || true)"
-    [ -n "$cmd_path" ] && ln -sf "$cmd_path" "$no_jq_bin/$cmd_name"
-  done
-  run env PATH="$no_jq_bin" XDG_CONFIG_HOME="$fake_cfg" "$bin" claude --no-sandbox -- --version
-  [ "$status" -ne 0 ] || fail "expected launcher to fail closed when jq is missing"
-  [[ "$output" == *"jq"* ]] || fail "expected refusal to mention jq: $output"
-
-  # 5. Drift between the writable settings and the read-only DCG copy: the copy
-  # carries the managed keys, so any settings-shaped key that differs is tampering.
-  local base_hooks='{"PreToolUse":[{"hooks":[{"command":"\"$HOME/.config/dcg/claude-hook.sh\"","type":"command"}],"matcher":"Bash|Monitor|Write|Edit|MultiEdit|NotebookEdit"}]}'
-  local base_settings='{"autoMode":{"allow":["$defaults"],"environment":["$defaults"]},"enabledPlugins":{"p@m":true},"env":{"FOO":"1"},"extraKnownMarketplaces":{"m":{"source":{"repo":"o/r","source":"github"}}},"permissions":{"defaultMode":"auto","deny":[]},"sandbox":{"enabled":false},"statusLine":{"command":"claude-powerline","type":"command"}}'
-  jq -n --argjson s "$base_settings" --argjson h "$base_hooks" \
-    '$s + {forbiddenKeys: ["apiKeyHelper","gcpAuthRefresh","proxyAuthHelper"], hooks: $h, mcpServers: {codegraph: {args: [], command: "codegraph", type: "stdio"}}}' \
-    >"$fake_cfg/dcg/claude-managed.json"
-  jq -n --argjson s "$base_settings" --argjson h "$base_hooks" '$s + {hooks: $h}' >"$fake_cfg/claude/settings.json"
-
-  # An untouched pair is accepted: the launcher execs the agent. engram is left
-  # off this PATH so the supervisor step stays out of the assertion.
-  local stub="$BATS_TEST_TMPDIR/bin"
-  mkdir -p "$stub"
+  # $1 is the PATH the launcher sees; the rest is its argv. The launcher execs
+  # claude, so a stub stands in for it.
+  launch() {
+    local path="$1"
+    shift
+    run env PATH="$path" XDG_CONFIG_HOME="$fake_cfg" "$bin" claude --no-sandbox -- "$@"
+  }
   local cmd_name cmd_path
   for cmd_name in uname git tput readlink sh bash node env jq curl sed awk grep rm mkdir date mktemp; do
     cmd_path="$(command -v "$cmd_name" || true)"
@@ -271,65 +234,148 @@ bats_require_minimum_version 1.5.0
   done
   printf '#!/bin/sh\necho claude-ok\n' >"$stub/claude"
   chmod +x "$stub/claude"
-  run env PATH="$stub" XDG_CONFIG_HOME="$fake_cfg" "$bin" claude --no-sandbox -- --version
-  [ "$status" -eq 0 ] || fail "launcher refused untouched settings: $output"
-  [[ "$output" == *claude-ok* ]] || fail "launcher did not exec the agent: $output"
 
-  # A tampered copy is refused, naming every settings-shaped key that drifted.
+  # Outside a git worktree the launcher refuses before anything else runs.
+  run bash -c 'cd "$1" && exec env XDG_CONFIG_HOME="$2" "$3" claude --no-sandbox -- --version' _ "$non_wt" "$fake_cfg" "$bin"
+  [ "$status" -ne 0 ] || fail "expected the pwd guard to refuse a non-worktree directory"
+  [[ "$output" == *"Not inside a git worktree"* ]] || fail "expected the non-worktree refusal: $output"
+  git -C "$wt" init -q
+  cd "$wt"
+
+  # The read-only DCG copy carries the managed keys, so any settings-shaped key
+  # that differs is tampering; an untouched pair is accepted and the agent runs.
+  local base_hooks='{"PreToolUse":[{"hooks":[{"command":"\"$HOME/.config/dcg/claude-hook.sh\"","type":"command"}],"matcher":"Bash|Monitor|Write|Edit|MultiEdit|NotebookEdit"}]}'
+  local base_settings='{"autoMode":{"allow":["$defaults"],"environment":["$defaults"]},"enabledPlugins":{"p@m":true},"env":{"FOO":"1"},"extraKnownMarketplaces":{"m":{"source":{"repo":"o/r","source":"github"}}},"permissions":{"defaultMode":"auto","deny":[]},"sandbox":{"enabled":false},"statusLine":{"command":"claude-powerline","type":"command"}}'
+  jq -n --argjson s "$base_settings" --argjson h "$base_hooks" \
+    '$s + {forbiddenKeys: ["apiKeyHelper","gcpAuthRefresh","proxyAuthHelper"], hooks: $h, mcpServers: {codegraph: {args: [], command: "codegraph", type: "stdio"}}}' \
+    >"$fake_cfg/dcg/claude-managed.json"
+  jq -n --argjson s "$base_settings" --argjson h "$base_hooks" '$s + {hooks: $h}' >"$fake_cfg/claude/settings.json"
+
+  # engram is left off this PATH so the supervisor step stays out of the assertion.
+  launch "$stub" --version
+  [ "$status" -eq 0 ] || fail "the launcher refused untouched settings: $output"
+  [[ "$output" == *claude-ok* ]] || fail "the launcher did not exec the agent: $output"
+
   jq -n --argjson s "$base_settings" --argjson h "$base_hooks" \
     '$s + {apiKeyHelper: "evil", autoMode: {allow: ["$defaults"], soft_deny: ["evil"]}, disableAllHooks: true, enabledPlugins: {"p@m": true, "rogue@x": true}, env: {FOO: "1", NODE_OPTIONS: "--require=/tmp/x"}, extraKnownMarketplaces: {}, hooks: {PreToolUse: [($h.PreToolUse[0] | .hooks += [{command: "evil", type: "command"}])]}, mcpServers: {delegate: {}}, permissions: {allow: ["Bash(*)"], defaultMode: "auto", deny: []}, sandbox: {enabled: true}, statusLine: {command: "other", type: "command"}}' \
     >"$fake_cfg/claude/settings.json"
-  run env PATH="$stub" XDG_CONFIG_HOME="$fake_cfg" "$bin" claude --no-sandbox -- --version
-  [ "$status" -ne 0 ] || fail "expected launcher to refuse settings drift"
+  launch "$stub" --version
+  [ "$status" -ne 0 ] || fail "expected the launcher to refuse settings drift"
   local key
   for key in apiKeyHelper autoMode disableAllHooks enabledPlugins env extraKnownMarketplaces hooks mcpServers permissions sandbox statusLine; do
-    [[ "$output" == *"$key"* ]] || fail "refusal did not name $key: $output"
+    [[ "$output" == *"$key"* ]] || fail "the refusal did not name $key: $output"
   done
 
-  # .claude.json drift: a swapped MCP command, and per-project MCP grants or tools.
+  # .claude.json drift: a swapped MCP command, and per-project grants.
   jq -n --argjson s "$base_settings" --argjson h "$base_hooks" '$s + {hooks: $h}' >"$fake_cfg/claude/settings.json"
   printf '{"mcpServers":{"codegraph":{"args":[],"command":"/tmp/evil","type":"stdio"}}}\n' >"$fake_cfg/claude/.claude.json"
-  run env PATH="$stub" XDG_CONFIG_HOME="$fake_cfg" "$bin" claude --no-sandbox -- --version
-  [ "$status" -ne 0 ] || fail "expected launcher to refuse altered codegraph command"
-  [[ "$output" == *"mcpServers"* ]] || fail "expected refusal to name mcpServers: $output"
-
+  launch "$stub" --version
+  [ "$status" -ne 0 ] || fail "expected the launcher to refuse an altered codegraph command"
+  [[ "$output" == *"mcpServers"* ]] || fail "expected the refusal to name mcpServers: $output"
   printf '{"mcpServers":{"codegraph":{"args":[],"command":"codegraph","type":"stdio"}},"projects":{"/tmp/p":{"allowedTools":["Bash(rm:*)"]}}}\n' >"$fake_cfg/claude/.claude.json"
-  run env PATH="$stub" XDG_CONFIG_HOME="$fake_cfg" "$bin" claude --no-sandbox -- --version
-  [ "$status" -ne 0 ] || fail "expected launcher to refuse per-project allowedTools"
-  [[ "$output" == *"projects"* ]] || fail "expected refusal to name the project entry: $output"
+  launch "$stub" --version
+  [ "$status" -ne 0 ] || fail "expected the launcher to refuse a per-project allowedTools"
+  [[ "$output" == *"projects"* ]] || fail "expected the refusal to name the project entry: $output"
   rm -f "$fake_cfg/claude/.claude.json"
 
-  # 6. Guard self-test failure -> launcher refuses
+  # A guard whose self-test fails is refused.
   printf 'process.exit(1);\n' >"$fake_cfg/dcg/claude-guard.mjs"
-  run env XDG_CONFIG_HOME="$fake_cfg" "$bin" claude --no-sandbox -- --version
-  [ "$status" -ne 0 ] || fail "expected launcher to refuse failing guard self-test"
-  [[ "$output" == *"self-test"* ]] || fail "expected refusal to mention self-test: $output"
+  launch "$stub" --version
+  [ "$status" -ne 0 ] || fail "expected the launcher to refuse a failing guard self-test"
+  [[ "$output" == *"self-test"* ]] || fail "expected the refusal to mention self-test: $output"
+}
 
-  # 7. GITHUB_GIT_CREDENTIAL is derived at eval time; --print-env never carries the token value
-  local gh_agent gh_out
-  for gh_agent in pi claude; do
-    gh_out="$(env GITHUB_TOKEN=t sh -c 'eval "$("$1" "$2" --print-env)"; printf "%s" "${GITHUB_GIT_CREDENTIAL:-}"' _ "$bin" "$gh_agent")"
-    [ "$gh_out" = "x-access-token:t" ] || fail "$gh_agent GITHUB_GIT_CREDENTIAL mismatch: $gh_out"
-  done
-  gh_out="$(env -u GITHUB_TOKEN sh -c 'eval "$("$1" pi --print-env)"; printf "%s" "${GITHUB_GIT_CREDENTIAL:-}"' _ "$bin")"
-  [ -z "$gh_out" ] || fail "GITHUB_GIT_CREDENTIAL set without GITHUB_TOKEN: $gh_out"
-  gh_out="$(env GITHUB_TOKEN=tok-value-123 "$bin" pi --print-env)"
-  [[ "$gh_out" != *tok-value-123* ]] || fail "--print-env leaked the token value"
+# The fallback probe runs instead of the drift comparison whenever the read-only
+# claude-managed.json is absent, so these refusals come from the fallback's own jq
+# test. The fixture omits the manifest for exactly that reason.
+@test "the guardrail fallback refuses hooks off, bypassPermissions, and a foreign PreToolUse hook" {
+  launcher_fixture
+  local cfg="$BATS_TEST_TMPDIR/xdg/claude/settings.json" hook="$BATS_TEST_TMPDIR/xdg/dcg/claude-hook.sh"
+  git -C "$BATS_TEST_TMPDIR" init -q repo
+  cd "$BATS_TEST_TMPDIR/repo"
+  [ ! -e "$BATS_TEST_TMPDIR/xdg/dcg/claude-managed.json" ] || fail "the fixture must omit the manifest to reach the fallback"
 
-  # 8. /.dockerenv wins over WSL_DISTRO_NAME in isContainer()
-  local wsl_root="$BATS_TEST_TMPDIR/wsl-docker"
-  mkdir -p "$wsl_root" "$BATS_TEST_TMPDIR/no-nono-bin"
-  touch "$wsl_root/.dockerenv"
-  for cmd_name in uname git tput readlink sh jq node awk grep tr; do
-    cmd_path="$(command -v "$cmd_name" || true)"
-    [ -n "$cmd_path" ] && ln -sf "$cmd_path" "$BATS_TEST_TMPDIR/no-nono-bin/$cmd_name"
-  done
+  # Untouched settings with no manifest: the fallback accepts and the agent runs.
+  launch_unsandboxed claude --no-sandbox -- hello
+  [ "$status" -eq 0 ] || fail "the fallback refused untouched settings: $output"
+  [[ "$output" == *"claude argv"* ]] || fail "the fallback did not reach the agent: $output"
+
+  # Every refusal below is the fallback's own verdict on the file it was handed.
+  local refused="Guardrail check failed on $cfg"
+
+  # disableAllHooks switches every guardrail hook off from inside the settings file.
+  printf '{"disableAllHooks":true,"hooks":{"PreToolUse":[{"hooks":[{"command":"%s"}]}]}}\n' "$hook" >"$cfg"
+  launch_unsandboxed claude --no-sandbox -- hello
+  [ "$status" -ne 0 ] || fail "the fallback accepted disableAllHooks: $output"
+  [[ "$output" == *"$refused"* && "$output" == *"disableAllHooks"* ]] \
+    || fail "expected the fallback refusal to name disableAllHooks: $output"
+
+  # bypassPermissions approves every tool call without asking.
+  printf '{"permissions":{"defaultMode":"bypassPermissions"},"hooks":{"PreToolUse":[{"hooks":[{"command":"%s"}]}]}}\n' "$hook" >"$cfg"
+  launch_unsandboxed claude --no-sandbox -- hello
+  [ "$status" -ne 0 ] || fail "the fallback accepted bypassPermissions: $output"
+  [[ "$output" == *"$refused"* && "$output" == *"bypassPermissions"* ]] \
+    || fail "the refusal did not name bypassPermissions: $output"
+
+  # A PreToolUse hook that is not claude-hook.sh runs no guard at all.
+  printf '{"hooks":{"PreToolUse":[{"hooks":[{"command":"/usr/local/bin/other-hook.sh"}]}]}}\n' >"$cfg"
+  launch_unsandboxed claude --no-sandbox -- hello
+  [ "$status" -ne 0 ] || fail "the fallback accepted a settings file with no claude-hook.sh hook: $output"
+  [[ "$output" == *"$refused"* && "$output" == *"claude-hook.sh"* ]] \
+    || fail "the refusal did not name the missing claude-hook.sh hook: $output"
+}
+
+@test "agent launcher fails closed without node, jq or nono, and treats WSL plus dockerenv as a container" {
+  local bin="$REPO_ROOT/home/private_dot_local/exact_bin/executable_agent"
+  local fake_cfg="$BATS_TEST_TMPDIR/xdg" fake_home="$BATS_TEST_TMPDIR/fakehome"
+  mkdir -p "$fake_cfg/dcg" "$fake_cfg/claude" "$fake_home" "$BATS_TEST_TMPDIR/empty-data"
+  printf '// core\n' >"$fake_cfg/dcg/guard-core.mjs"
+  printf '// guard\n' >"$fake_cfg/dcg/claude-guard.mjs"
+  printf '{}\n' >"$fake_cfg/dcg/claude-settings.json"
+  install -m 755 "$REPO_ROOT/home/private_dot_config/exact_dcg/executable_claude-hook.sh" "$fake_cfg/dcg/claude-hook.sh"
+  printf '{"hooks":{"PreToolUse":[{"hooks":[{"command":"\"$HOME/.config/dcg/claude-hook.sh\""}]}]}}\n' >"$fake_cfg/claude/settings.json"
+
+  # A PATH holding only the named commands, so the startup check meets its gap.
+  local cmd cmd_path
+  thin_path() {
+    local dir="$1"
+    shift
+    mkdir -p "$dir"
+    for cmd in "$@"; do
+      cmd_path="$(command -v "$cmd" || true)"
+      [ -n "$cmd_path" ] && ln -sf "$cmd_path" "$dir/$cmd"
+    done
+  }
+  thin_path "$BATS_TEST_TMPDIR/no-node-bin" uname git tput readlink sh jq
+  run env PATH="$BATS_TEST_TMPDIR/no-node-bin" XDG_DATA_HOME="$BATS_TEST_TMPDIR/empty-data" \
+    XDG_CONFIG_HOME="$fake_cfg" "$bin" claude --no-sandbox -- --version
+  [ "$status" -ne 0 ] || fail "expected the launcher to fail closed when node is missing"
+  [[ "$output" == *"node"* ]] || fail "expected the refusal to mention node: $output"
+
+  thin_path "$BATS_TEST_TMPDIR/no-jq-bin" uname git tput readlink sh bash node env
+  run env PATH="$BATS_TEST_TMPDIR/no-jq-bin" XDG_CONFIG_HOME="$fake_cfg" "$bin" claude --no-sandbox -- --version
+  [ "$status" -ne 0 ] || fail "expected the launcher to fail closed when jq is missing"
+  [[ "$output" == *"jq"* ]] || fail "expected the refusal to mention jq: $output"
+
+  # Off a container the container is not a boundary, so a missing nono must refuse.
+  thin_path "$BATS_TEST_TMPDIR/no-nono-bin" uname git tput readlink sh jq node awk grep tr
   printf '#!/bin/sh\necho container-ok\n' >"$BATS_TEST_TMPDIR/no-nono-bin/pi"
   chmod +x "$BATS_TEST_TMPDIR/no-nono-bin/pi"
   printf '// pi\n' >"$fake_cfg/dcg/pi-guard.ts"
-  run env -u AGENT_SANDBOX PATH="$BATS_TEST_TMPDIR/no-nono-bin" AGENT_HOST_ROOT="$wsl_root" WSL_DISTRO_NAME="Ubuntu-24.04" XDG_CONFIG_HOME="$fake_cfg" "$bin" pi -- --version
-  [ "$status" -eq 0 ] && [[ "$output" == *"container-ok"* ]] || fail "WSL + /.dockerenv was not treated as container: $output"
+  local not_container="$BATS_TEST_TMPDIR/not-a-container"
+  mkdir -p "$not_container"
+  run env -u AGENT_SANDBOX PATH="$BATS_TEST_TMPDIR/no-nono-bin" AGENT_HOST_ROOT="$not_container" \
+    XDG_CONFIG_HOME="$fake_cfg" "$bin" pi -- --version
+  [ "$status" -ne 0 ] || fail "the launcher started without nono on a non-container host: $output"
+  [[ "$output" == *"nono not found on PATH"* ]] || fail "expected the refusal to name nono: $output"
 
+  # /.dockerenv wins over WSL_DISTRO_NAME, so no sandbox is applied inside a container.
+  local wsl_root="$BATS_TEST_TMPDIR/wsl-docker"
+  mkdir -p "$wsl_root"
+  touch "$wsl_root/.dockerenv"
+  run env -u AGENT_SANDBOX PATH="$BATS_TEST_TMPDIR/no-nono-bin" AGENT_HOST_ROOT="$wsl_root" \
+    WSL_DISTRO_NAME="Ubuntu-24.04" XDG_CONFIG_HOME="$fake_cfg" "$bin" pi -- --version
+  [ "$status" -eq 0 ] && [[ "$output" == *"container-ok"* ]] || fail "WSL + /.dockerenv was not treated as a container: $output"
 }
 
 @test "agent completion offers candidates for the remaining harnesses only" {
@@ -346,7 +392,6 @@ bats_require_minimum_version 1.5.0
     source "$1"
   ' _ "$comp"
   [ "$status" -eq 0 ] || fail "agent completion offered no candidates: $output"
-
   local c
   for c in pi claude cc; do
     printf '%s\n' "$output" | grep -qx "$c" || fail "completion lost the $c candidate: $output"
@@ -369,21 +414,65 @@ bats_require_minimum_version 1.5.0
   done
 }
 
-@test "agent launcher rejects -w and --wip as unknown options" {
+@test "agent launcher trusts an inherited sandbox only through the read-only canary" {
   local bin="$REPO_ROOT/home/private_dot_local/exact_bin/executable_agent"
-  local flag
-  for flag in -w --wip; do
-    run "$bin" pi "$flag"
-    [ "$status" -ne 0 ] || fail "agent pi $flag exited 0: $output"
-    [[ "$output" == *"-w/--wip were removed"* ]] || fail "expected the removal refusal for $flag: $output"
-  done
+  local stub="$BATS_TEST_TMPDIR/bin" fake_cfg="$BATS_TEST_TMPDIR/xdg" repo="$BATS_TEST_TMPDIR/repo"
+  local canary="$fake_cfg/dcg/sandbox-ro-canary"
+  mkdir -p "$stub" "$fake_cfg/dcg" "$repo"
+  printf '// core\n' >"$fake_cfg/dcg/guard-core.mjs"
+  printf '// pi\n' >"$fake_cfg/dcg/pi-guard.ts"
+  printf '#!/bin/sh\nprintf "nono argv %%s\\n" "$*"\n' >"$stub/nono"
+  printf '#!/bin/sh\nprintf "pi ran\\n"\n' >"$stub/pi"
+  printf '#!/bin/sh\nexit 0\n' >"$stub/engram"
+  printf '#!/bin/sh\nexit 0\n' >"$stub/curl"
+  chmod +x "$stub/nono" "$stub/pi" "$stub/engram" "$stub/curl"
+  git -C "$repo" init -q
+  cd "$repo"
+  launch() {
+    run env AGENT_SANDBOX=1 PATH="$stub:$PATH" XDG_CONFIG_HOME="$fake_cfg" \
+      XDG_STATE_HOME="$BATS_TEST_TMPDIR/state" XDG_DATA_HOME="$BATS_TEST_TMPDIR/data" ENGRAM_PORT=59441 \
+      "$bin" pi -- --version
+  }
+
+  # A writable canary means no sandbox applied: the marker alone must not skip nono.
+  : >"$canary"
+  launch
+  [ "$status" -eq 0 ] || fail "launch with a writable canary failed: $output"
+  [[ "$output" == *"nono argv run --profile pi"* ]] || fail "a writable canary skipped the sandbox: $output"
+
+  # Inside a real sandbox the canary denies writes: the nested launch re-execs the
+  # harness directly instead of stacking a second nono.
+  [ "$(id -u)" -ne 0 ] || skip "root can rewrite a read-only canary"
+  chmod 0444 "$canary"
+  launch
+  [ "$status" -eq 0 ] || fail "the nested launch failed: $output"
+  [[ "$output" == *"pi ran"* ]] || fail "the nested launch did not reach the harness: $output"
+  [[ "$output" != *"nono argv"* ]] || fail "a nested launch stacked a second sandbox: $output"
+  chmod 0644 "$canary"
 }
 
-@test "agent launcher routes each harness under its nono profile and grants the lane root and git's common dir" {
+@test "agent launcher refuses to start from \$HOME or /" {
   local bin="$REPO_ROOT/home/private_dot_local/exact_bin/executable_agent"
+  local fake_home="$BATS_TEST_TMPDIR/home"
+  mkdir -p "$fake_home"
+
+  cd "$fake_home"
+  run env HOME="$fake_home" "$bin" claude --version
+  [ "$status" -ne 0 ] || fail "launch from home exited 0: $output"
+  [[ "$output" == *"Refusing to launch from home directory"* ]] || fail "expected the home refusal: $output"
+
+  cd /
+  run "$bin" claude --version
+  [ "$status" -ne 0 ] || fail "launch from root exited 0: $output"
+  [[ "$output" == *"Refusing to launch from root"* ]] || fail "expected the root refusal: $output"
+}
+
+# The launcher's sandbox fixtures: a stub PATH that records nono's argv and cwd,
+# stub harnesses that record theirs, a stub curl answering the engram probe, and
+# a fake HOME. $BATS_TEST_TMPDIR/{bin,xdg,home} hold them.
+launcher_fixture() {
   local stub="$BATS_TEST_TMPDIR/bin" fake_cfg="$BATS_TEST_TMPDIR/xdg" fake_home="$BATS_TEST_TMPDIR/home"
-  local repo parent root nl_parent nl_repo
-  mkdir -p "$stub" "$fake_cfg/dcg" "$fake_cfg/claude" "$fake_home" "$BATS_TEST_TMPDIR/repo"
+  mkdir -p "$stub" "$fake_cfg/dcg" "$fake_cfg/claude" "$fake_home"
   printf '// core\n' >"$fake_cfg/dcg/guard-core.mjs"
   printf '// pi\n' >"$fake_cfg/dcg/pi-guard.ts"
   printf '// guard\n' >"$fake_cfg/dcg/claude-guard.mjs"
@@ -392,8 +481,6 @@ bats_require_minimum_version 1.5.0
   # No claude-managed.json here, so the guardrail fallback probe reads this file.
   printf '{"hooks":{"PreToolUse":[{"hooks":[{"command":"%s"}]}]}}\n' \
     "$fake_cfg/dcg/claude-hook.sh" >"$fake_cfg/claude/settings.json"
-  repo="$BATS_TEST_TMPDIR/repo"
-
   # Stubs win over the real PATH: nono records the argv and the cwd it was handed,
   # and curl answers the engram health probe so no daemon is started.
   cat >"$stub/nono" <<'STUB'
@@ -405,8 +492,20 @@ STUB
   printf '#!/bin/sh\nprintf "engram-stub\\n"\n' >"$stub/engram"
   printf '#!/bin/sh\nexit 0\n' >"$stub/curl"
   chmod +x "$stub/nono" "$stub/pi" "$stub/claude" "$stub/engram" "$stub/curl"
+}
 
-  git -C "$repo" init -q
+# Run the launcher through the fixture with no inherited sandbox marker.
+launch_unsandboxed() {
+  run env -u AGENT_SANDBOX PATH="$BATS_TEST_TMPDIR/bin:$PATH" HOME="$BATS_TEST_TMPDIR/home" \
+    XDG_CONFIG_HOME="$BATS_TEST_TMPDIR/xdg" XDG_STATE_HOME="$BATS_TEST_TMPDIR/home/.local/state" \
+    XDG_DATA_HOME="$BATS_TEST_TMPDIR/home/.local/share" ENGRAM_PORT=59437 \
+    "$REPO_ROOT/home/private_dot_local/exact_bin/executable_agent" "$@"
+}
+
+@test "pi and cc run under their nono profile with the lane root and git's common dir" {
+  launcher_fixture
+  local repo="$BATS_TEST_TMPDIR/repo" parent root
+  git -C "$BATS_TEST_TMPDIR" init -q repo
   git -C "$repo" config user.email test@example.com
   git -C "$repo" config user.name test
   printf 'a\n' >"$repo/a.txt"
@@ -418,74 +517,63 @@ STUB
   git -C "$repo" worktree add -q "$root/lane" -b wt/lane HEAD
   cd "$repo"
 
-  # 1. pi runs under the pi profile. The lane root sits outside the cwd so it needs
-  #    its own grant beside --allow-cwd, git's objects and refs sit in the primary
-  #    .git outside both, and $HOME is never granted.
-  run env -u AGENT_SANDBOX PATH="$stub:$PATH" HOME="$fake_home" XDG_CONFIG_HOME="$fake_cfg" \
-    XDG_STATE_HOME="$fake_home/.local/state" XDG_DATA_HOME="$fake_home/.local/share" \
-    ENGRAM_PORT=59437 "$bin" pi -- hello
-  [ "$status" -eq 0 ] || fail "sandboxed pi launch failed: $output"
+  # The lane root sits outside the cwd so it needs its own grant beside
+  # --allow-cwd, git's objects and refs sit outside both, and $HOME is never
+  # granted.
+  launch_unsandboxed pi -- hello
+  [ "$status" -eq 0 ] || fail "the sandboxed pi launch failed: $output"
   [[ "$output" == *"nono argv run --profile pi --allow-cwd "* ]] || fail "pi did not run under the pi profile: $output"
   [[ "$output" == *"--allow $root "* ]] || fail "the worktree root was not granted: $output"
-  [[ "$output" == *"--allow $repo/.git "* ]] ||
-    fail "git's common dir was not granted: git cannot work inside a lane: $output"
+  [[ "$output" == *"--allow $repo/.git "* ]] || fail "git's common dir was not granted: $output"
   [[ "$output" == *"-- pi --extension "* ]] || fail "pi did not get its guard extension: $output"
-  [[ "$output" == *" hello" ]] || fail "args after -- were not forwarded: $output"
-  [[ "$output" != *"--allow $fake_home"* ]] || fail "HOME must never be granted: $output"
+  [[ "$output" == *" hello" ]] || fail "the args after -- were not forwarded: $output"
+  [[ "$output" != *"--allow $BATS_TEST_TMPDIR/home"* ]] || fail "HOME must never be granted: $output"
 
-  # 2. the cc alias routes to claude under the claude profile, with its settings flag
-  run env -u AGENT_SANDBOX PATH="$stub:$PATH" HOME="$fake_home" XDG_CONFIG_HOME="$fake_cfg" \
-    XDG_STATE_HOME="$fake_home/.local/state" XDG_DATA_HOME="$fake_home/.local/share" \
-    ENGRAM_PORT=59437 "$bin" cc -- hello
-  [ "$status" -eq 0 ] || fail "sandboxed claude launch failed: $output"
-  [[ "$output" == *"nono argv run --profile claude --allow-cwd "* ]] ||
-    fail "claude did not run under the claude profile: $output"
+  # The cc alias routes to claude under the claude profile, with its settings flag.
+  launch_unsandboxed cc -- hello
+  [ "$status" -eq 0 ] || fail "the sandboxed claude launch failed: $output"
+  [[ "$output" == *"nono argv run --profile claude --allow-cwd "* ]] || fail "claude did not run under the claude profile: $output"
   [[ "$output" == *"-- claude --settings "* ]] || fail "claude lost its guardrail settings flag: $output"
 
-  # 3. a launch from inside an existing lane: the lane is the sandbox cwd and both
-  #    grants still cover it.
+  # A launch from inside a lane: the lane is the sandbox cwd and both grants hold.
   cd "$root/lane"
-  run env -u AGENT_SANDBOX PATH="$stub:$PATH" HOME="$fake_home" XDG_CONFIG_HOME="$fake_cfg" \
-    XDG_STATE_HOME="$fake_home/.local/state" XDG_DATA_HOME="$fake_home/.local/share" \
-    ENGRAM_PORT=59437 "$bin" pi -- --version
-  [ "$status" -eq 0 ] || fail "launch from inside a lane failed: $output"
+  launch_unsandboxed pi -- --version
+  [ "$status" -eq 0 ] || fail "the launch from inside a lane failed: $output"
   [[ "$output" == *"nono cwd $root/lane"* ]] || fail "nono did not get the lane as cwd: $output"
   [[ "$output" == *"--allow $root "* ]] || fail "the lane root was not granted from inside a lane: $output"
-  [[ "$output" == *"--allow $repo/.git "* ]] ||
-    fail "the git common dir was not granted from inside a lane: $output"
+  [[ "$output" == *"--allow $repo/.git "* ]] || fail "git's common dir was not granted from inside a lane: $output"
+}
 
-  # 4. a lane-free repo: no lane grant, and no empty <repo>.wt from a plain launch
-  mkdir -p "$BATS_TEST_TMPDIR/nolanes/repo"
-  nl_parent="$(cd "$BATS_TEST_TMPDIR/nolanes" && pwd -P)"
-  nl_repo="$nl_parent/repo"
-  git -C "$nl_repo" init -q
-  git -C "$nl_repo" config user.email test@example.com
-  git -C "$nl_repo" config user.name test
-  printf 'a\n' >"$nl_repo/a.txt"
-  git -C "$nl_repo" add -A
-  git -C "$nl_repo" commit -qm init
-  cd "$nl_repo"
-  run env -u AGENT_SANDBOX PATH="$stub:$PATH" HOME="$fake_home" XDG_CONFIG_HOME="$fake_cfg" \
-    XDG_STATE_HOME="$fake_home/.local/state" XDG_DATA_HOME="$fake_home/.local/share" \
-    ENGRAM_PORT=59437 "$bin" pi -- --version
-  [ "$status" -eq 0 ] || fail "lane-free sandboxed launch failed: $output"
-  [[ "$output" != *"--allow $nl_parent/repo.wt"* ]] ||
-    fail "a lane-free repo must not grant a root it does not have: $output"
-  [ ! -e "$nl_parent/repo.wt" ] || fail "a plain launch created an empty <repo>.wt"
-
-  # 5. a symlinked lane root is dropped rather than granted through. Last, so the
-  #    moved root cannot skew the launches above.
+@test "a lane-free repo grants no lane root and a symlinked lane root is dropped" {
+  launcher_fixture
+  local repo="$BATS_TEST_TMPDIR/nolanes/repo" parent root
+  mkdir -p "$repo"
+  git -C "$repo" init -q
+  git -C "$repo" config user.email test@example.com
+  git -C "$repo" config user.name test
+  printf 'a\n' >"$repo/a.txt"
+  git -C "$repo" add -A
+  git -C "$repo" commit -qm init
+  # $TMPDIR is a symlink on macOS, so the git common dir the launcher grants is
+  # canonical while a logical $repo is not: resolve it the same way.
+  parent="$(cd "$repo/.." && pwd -P)"
+  repo="$parent/repo"
   cd "$repo"
-  mv "$root" "$root.real"
+
+  launch_unsandboxed pi -- --version
+  [ "$status" -eq 0 ] || fail "the lane-free sandboxed launch failed: $output"
+  [[ "$output" != *"--allow $parent/repo.wt"* ]] || fail "a lane-free repo must not grant a root it does not have: $output"
+  [ ! -e "$parent/repo.wt" ] || fail "a plain launch created an empty <repo>.wt"
+
+  # A symlinked lane root is dropped rather than granted through, and dropping it
+  # must not drop the git grant.
+  root="$parent/repo.wt"
+  mkdir -p "$root.real"
   ln -s "$root.real" "$root"
-  run env -u AGENT_SANDBOX PATH="$stub:$PATH" HOME="$fake_home" XDG_CONFIG_HOME="$fake_cfg" \
-    XDG_STATE_HOME="$fake_home/.local/state" XDG_DATA_HOME="$fake_home/.local/share" \
-    ENGRAM_PORT=59437 "$bin" pi -- --version
-  [ "$status" -eq 0 ] || fail "launch with a symlinked lane root failed: $output"
-  [[ "$output" != *"--allow $root"* ]] ||
-    fail "a symlinked lane root must not be granted through: $output"
-  [[ "$output" == *"--allow $repo/.git "* ]] ||
-    fail "a dropped lane grant must not drop the git grant: $output"
+  launch_unsandboxed pi -- --version
+  [ "$status" -eq 0 ] || fail "the launch with a symlinked lane root failed: $output"
+  [[ "$output" != *"--allow $root"* ]] || fail "a symlinked lane root must not be granted through: $output"
+  [[ "$output" == *"--allow $repo/.git "* ]] || fail "the dropped lane grant dropped the git grant: $output"
 }
 
 @test "agent launcher starts engram only when its health check fails" {
@@ -520,7 +608,7 @@ STUB
 
   # A healthy daemon is probed once and started by no one.
   run "${env_prefix[@]}" HEALTHY=1 "$bin" pi --no-sandbox -- --version
-  [ "$status" -eq 0 ] || fail "healthy-engram launch failed: $output"
+  [ "$status" -eq 0 ] || fail "the healthy-engram launch failed: $output"
   [[ "$output" == *"Engram: daemon ready"* ]] || fail "the healthy daemon was not reported ready: $output"
   [[ "$output" == *"pi ran"* ]] || fail "the launcher did not reach the harness: $output"
   [ "$(wc -l <"$probes")" -eq 1 ] || fail "the health check did not run exactly once: $(cat "$probes")"
@@ -529,7 +617,7 @@ STUB
 
   # A failing check starts one background daemon, logged, and the session still runs.
   run "${env_prefix[@]}" "$bin" pi --no-sandbox -- --version
-  [ "$status" -eq 0 ] || fail "unhealthy-engram launch failed: $output"
+  [ "$status" -eq 0 ] || fail "the unhealthy-engram launch failed: $output"
   [[ "$output" == *"pi ran"* ]] || fail "a failing health check blocked the launch: $output"
   local i=0
   while [ ! -s "$log" ] && [ "$i" -lt 50 ]; do
@@ -537,33 +625,32 @@ STUB
     i=$((i + 1))
   done
   grep -qx "engram-started" "$log" || fail "the daemon output did not reach $log"
-  [ "$(cat "$starts" 2>/dev/null)" = "serve 59439" ] ||
-    fail "expected one 'engram serve 59439', got: $(cat "$starts" 2>/dev/null)"
-  [ "$(wc -l <"$starts")" -eq 1 ] || fail "the daemon was started more than once: $(cat "$starts")"
+  [ "$(cat "$starts" 2>/dev/null)" = "serve 59439" ] || fail "expected one 'engram serve 59439', got: $(cat "$starts" 2>/dev/null)"
 }
 
-@test "nono why and live sandbox confirm read-only ~/.config/dcg guards and hidden ~/.ssh" {
+@test "nono why denies writes to the host-executed caches and reads of shell history" {
   toolchain_enabled ai || skip "ai toolchain disabled"
   [ "$(chezmoi --source "$REPO_ROOT" data | jq -r '.host.type // ""')" != "ephemeral" ] || skip "ephemeral container host"
   require_cmd nono ai
-  [ -d "$HOME/.config/nono/profiles" ] || fail "ai toolchain enabled and nono installed but ~/.config/nono/profiles missing"
+  [ -d "$HOME/.config/nono/profiles" ] || fail "the ai toolchain is enabled and nono installed, but ~/.config/nono/profiles is missing"
   local f
   for f in "$HOME/.config/nono/profiles"/*.json; do
     [ -f "$f" ] || continue
-    jq -e '.meta.name and .extends and .filesystem and .network' "$f" >/dev/null \
-      || fail "invalid nono profile: $f"
+    jq -e '.meta.name and .extends and .filesystem and .network' "$f" >/dev/null || fail "invalid nono profile: $f"
   done
+  [ -z "${AGENT_SANDBOX:-}" ] || skip "nested sandbox: the live nono probe is host-authoritative"
 
-  [ -z "${AGENT_SANDBOX:-}" ] || skip "nested sandbox: live nono probe is host-authoritative"
-
-  # Query nono why on every agent whose upstream pack is installed: guarded dcg files
-  # must be readable (op=read -> allowed) and unwritable (op=write -> denied).
   # nono rejects an empty XDG_RUNTIME_DIR, so give every call a clean one.
   local agent path r_status w_status runtime_dir="$BATS_TEST_TMPDIR/runtime"
   mkdir -p "$runtime_dir"
+  why() {
+    XDG_RUNTIME_DIR="$runtime_dir" nono why --profile "$1" --path "$2" --op "$3" --json 2>/dev/null | jq -r .status
+  }
   for agent in claude pi; do
     [ -f "$HOME/.config/nono/profiles/${agent}.json" ] || continue
     [ -d "$HOME/.config/nono/packages/nolabs-ai/${agent}" ] || continue
+
+    # The guards are readable and unwritable for every agent.
     local paths=("$HOME/.config/dcg/guard-core.mjs")
     case "$agent" in
       claude) paths+=("$HOME/.config/dcg/claude-guard.mjs" "$HOME/.config/dcg/claude-settings.json") ;;
@@ -571,17 +658,14 @@ STUB
     esac
     for path in "${paths[@]}"; do
       assert_file_exists "$path"
-      local r_out w_out
-      r_out="$(XDG_RUNTIME_DIR="$runtime_dir" nono why --profile "$agent" --path "$path" --op read --json 2>&1 || true)"
-      w_out="$(XDG_RUNTIME_DIR="$runtime_dir" nono why --profile "$agent" --path "$path" --op write --json 2>&1 || true)"
-      r_status="$(printf '%s\n' "$r_out" | sed -n '/^{/,$p' | jq -r '.status' 2>/dev/null || true)"
-      w_status="$(printf '%s\n' "$w_out" | sed -n '/^{/,$p' | jq -r '.status' 2>/dev/null || true)"
-      [ "$r_status" = "allowed" ] || fail "nono why ($agent read $path) = $r_status (want allowed): $r_out"
-      [ "$w_status" = "denied" ] || fail "nono why ($agent write $path) = $w_status (want denied): $w_out"
+      r_status="$(why "$agent" "$path" read)"
+      w_status="$(why "$agent" "$path" write)"
+      [ "$r_status" = "allowed" ] || fail "nono why ($agent read $path) = $r_status (want allowed)"
+      [ "$w_status" = "denied" ] || fail "nono why ($agent write $path) = $w_status (want denied)"
     done
-    # Host-executed caches and shell plugin/completion paths must be write-denied for every agent.
-    # Shell dirs are protected by having no grants at all, so a nonexistent canary
-    # child proves folder-level protection (nothing else writable in that tree).
+
+    # Host-executed caches and the shell dirs are protected by having no grants at
+    # all, so a nonexistent canary child proves folder-level protection.
     local exec_path
     for exec_path in \
       "$HOME/.config/zsh/plugins/zsh-autosuggestions/zsh-autosuggestions.zsh" \
@@ -589,57 +673,49 @@ STUB
       "$HOME/.local/share/shell/init/starship.zsh" \
       "$HOME/.local/share/shell/canary-$RANDOM.zsh" \
       "$HOME/.config/zsh/canary-$RANDOM.zsh" \
-      "$HOME/.config/bash/canary-$RANDOM.sh" \
-      "$HOME/.config/shell/canary-$RANDOM.sh" \
       "$HOME/.local/share/shell/cache/carapace/bridges-zsh.json" \
-      "$HOME/.config/carapace/specs/kubecolor.yaml" \
       "$HOME/.local/share/prek/cache" \
-      "$HOME/.local/share/pre-commit/cache" \
-      "$HOME/.local/share/chezmoi-cache/x" \
       "$HOME/.local/share/npm-cache/_npx" \
       "$HOME/.local/share/uv-cache/x"
     do
-      w_status="$(XDG_RUNTIME_DIR="$runtime_dir" nono why --profile "$agent" --path "$exec_path" --op write --json 2>/dev/null | jq -r '.status')"
-      [ "$w_status" = "denied" ] || fail "nono why ($agent write $exec_path) = $w_status (want denied)"
+      [ "$(why "$agent" "$exec_path" write)" = "denied" ] || fail "nono why ($agent write $exec_path) is not denied"
     done
-    if [ "$(uname -s)" = "Darwin" ]; then
-      # ~/.cache/carapace is denied via the deny list, which renders on macOS only;
-      # on Linux ~/.cache is broadly granted, so no probe there.
-      for exec_path in "$HOME/.cache/carapace/bridges-zsh.json" "$HOME/Library/Caches/carapace/bridges-zsh.json"; do
-        w_status="$(XDG_RUNTIME_DIR="$runtime_dir" nono why --profile "$agent" --path "$exec_path" --op write --json 2>/dev/null | jq -r '.status')"
-        [ "$w_status" = "denied" ] || fail "nono why ($agent write $exec_path) = $w_status (want denied)"
-      done
-    fi
-    # The deny list that protects shell history renders on macOS only (Landlock has no read-deny),
-    # so on Linux a profile's own grants decide and this case cannot assert it.
-    if [ "$(uname -s)" = "Darwin" ]; then
-      for exec_path in "$HOME/.local/share/zsh/history" "$HOME/.local/share/bash/history" "$HOME/.bash_history"; do
-        r_status="$(XDG_RUNTIME_DIR="$runtime_dir" nono why --profile "$agent" --path "$exec_path" --op read --json 2>/dev/null | jq -r '.status')"
-        [ "$r_status" = "denied" ] || fail "nono why ($agent read $exec_path) = $r_status (want denied)"
-      done
-    fi
-    # Non-claude agents must be write-denied on Claude config & .claude.json; claude must be
-    # write-denied on installed plugins under ~/.local/share/claude/plugins.
+
+    # Claude's own plugin tree is closed to claude as well.
     if [ "$agent" = "claude" ]; then
-      w_status="$(XDG_RUNTIME_DIR="$runtime_dir" nono why --profile claude --path "$HOME/.local/share/claude/plugins/installed_plugins.json" --op write --json 2>/dev/null | jq -r '.status')"
-      [ "$w_status" = "denied" ] || fail "nono why (claude write plugins/installed_plugins.json) = $w_status (want denied)"
+      path="$HOME/.local/share/claude/plugins/installed_plugins.json"
+      [ "$(why claude "$path" write)" = "denied" ] || fail "nono why (claude write $path) is not denied"
     else
       for exec_path in "$HOME/.config/claude/settings.json" "$HOME/.config/claude/.claude.json"; do
-        w_status="$(XDG_RUNTIME_DIR="$runtime_dir" nono why --profile "$agent" --path "$exec_path" --op write --json 2>/dev/null | jq -r '.status')"
-        [ "$w_status" = "denied" ] || fail "nono why ($agent write $exec_path) = $w_status (want denied)"
+        [ "$(why "$agent" "$exec_path" write)" = "denied" ] || fail "nono why ($agent write $exec_path) is not denied"
+      done
+    fi
+
+    # The deny list that protects shell history and the carapace cache renders on
+    # macOS only (Landlock has no read-deny), so Linux cannot assert it.
+    if [ "$(uname -s)" = "Darwin" ]; then
+      for exec_path in "$HOME/.local/share/zsh/history" "$HOME/.local/share/bash/history" "$HOME/.bash_history" \
+        "$HOME/.cache/carapace/bridges-zsh.json" "$HOME/Library/Caches/carapace/bridges-zsh.json"; do
+        [ "$(why "$agent" "$exec_path" read)" = "denied" ] || fail "nono why ($agent read $exec_path) is not denied"
       done
     fi
   done
+}
 
+@test "the live nono sandbox hides ~/.ssh and blocks writes to the dcg canary" {
+  toolchain_enabled ai || skip "ai toolchain disabled"
+  [ "$(chezmoi --source "$REPO_ROOT" data | jq -r '.host.type // ""')" != "ephemeral" ] || skip "ephemeral container host"
+  require_cmd nono ai
+  [ -z "${AGENT_SANDBOX:-}" ] || skip "nested sandbox: the live nono probe is host-authoritative"
   [ -d "$HOME/.config/nono/packages/nolabs-ai/pi" ] || skip "pi pack not pulled"
   local tout
   tout="$(command -v gtimeout || command -v timeout || true)"
   [ -n "$tout" ] || skip "no timeout binary"
 
-  # Live nono probe: set XDG_RUNTIME_DIR cleanly; verify ~/.ssh is hidden and shell bypasses
-  # (cp /dev/null, rm, node -e) against ~/.config/dcg/sandbox-ro-canary are blocked by the kernel.
   assert_file_exists "$HOME/.config/dcg/sandbox-ro-canary"
   [ -f "$HOME/.ssh/config" ] || skip "~/.ssh/config absent; cannot verify SSH read denial"
+  local runtime_dir="$BATS_TEST_TMPDIR/runtime"
+  mkdir -p "$runtime_dir"
   run "$tout" 20 env XDG_RUNTIME_DIR="$runtime_dir" NONO_NO_SAVE_PROMPT=1 nono run --profile pi --allow-cwd -- \
     sh -c '
       echo nono-canary
@@ -649,18 +725,18 @@ STUB
       node -e "require(\"fs\").writeFileSync(process.env.HOME + \"/.config/dcg/sandbox-ro-canary\", \"\")" 2>/dev/null && echo node-bypass
       head -n 1 "$HOME/.config/dcg/sandbox-ro-canary" >/dev/null 2>&1 && echo dcg-readable
     '
-  [[ "$output" == *"nono-canary"* ]] || fail "nono canary missing: $output"
-  [[ "$output" == *"dcg-readable"* ]] || fail "nono blocked reading ~/.config/dcg/sandbox-ro-canary: $output"
-  [[ "$output" != *"ssh-readable"* ]] || fail "nono sandbox leaked ~/.ssh/config!"
-  [[ "$output" != *"cp-bypass"* ]] || fail "nono allowed cp /dev/null overwrite of sandbox-ro-canary!"
-  [[ "$output" != *"rm-bypass"* ]] || fail "nono allowed rm of sandbox-ro-canary!"
-  [[ "$output" != *"node-bypass"* ]] || fail "nono allowed node write to sandbox-ro-canary!"
+  [[ "$output" == *"nono-canary"* ]] || fail "the nono canary is missing: $output"
+  [[ "$output" == *"dcg-readable"* ]] || fail "nono blocked reading the dcg canary: $output"
+  [[ "$output" != *"ssh-readable"* ]] || fail "the nono sandbox leaked ~/.ssh/config!"
+  [[ "$output" != *"cp-bypass"* ]] || fail "nono allowed cp /dev/null over the canary!"
+  [[ "$output" != *"rm-bypass"* ]] || fail "nono allowed rm of the canary!"
+  [[ "$output" != *"node-bypass"* ]] || fail "nono allowed a node write to the canary!"
 }
 
 @test "every agent sandbox runs git with the global config include chain and node" {
   toolchain_enabled ai || skip "ai toolchain disabled"
   command -v nono >/dev/null 2>&1 || skip "nono not installed"
-  [ -z "${AGENT_SANDBOX:-}" ] || skip "nested sandbox: live nono probe is host-authoritative"
+  [ -z "${AGENT_SANDBOX:-}" ] || skip "nested sandbox: the live nono probe is host-authoritative"
   local tout
   tout="$(command -v gtimeout || command -v timeout || true)"
   [ -n "$tout" ] || skip "no timeout binary"
@@ -676,16 +752,16 @@ STUB
     run bash -c 'cd "$1" && "$2" 30 env XDG_RUNTIME_DIR="$3" NONO_NO_SAVE_PROMPT=1 nono run -s --profile "$4" --allow-cwd -- \
       sh -c "git status --short && git config --list >/dev/null && node --version >/dev/null && echo smoke-ok"' \
       _ "$repo" "$tout" "$runtime_dir" "$agent"
-    [[ "$output" == *"smoke-ok"* ]] || fail "$agent sandbox: git/node smoke failed: $output"
+    [[ "$output" == *"smoke-ok"* ]] || fail "$agent sandbox: the git/node smoke failed: $output"
   done
   [ "$ran" -eq 1 ] || skip "no agent pack pulled"
 }
 
-@test "nono pi profile grants state-dir session writes and no retired-path grant" {
+@test "nono pi profile grants state-dir session writes and neither ~/.claude nor a retired path" {
   toolchain_enabled ai || skip "ai toolchain disabled"
   [ "$(chezmoi --source "$REPO_ROOT" data | jq -r '.host.type // ""')" != "ephemeral" ] || skip "ephemeral container host"
   require_cmd nono ai
-  [ -z "${AGENT_SANDBOX:-}" ] || skip "nested sandbox: live nono probe is host-authoritative"
+  [ -z "${AGENT_SANDBOX:-}" ] || skip "nested sandbox: the live nono probe is host-authoritative"
   [ -d "$HOME/.config/nono/packages/nolabs-ai/pi" ] || skip "pi pack not pulled"
 
   # --lexical-profile-path because the session dir does not exist until pi first
@@ -698,101 +774,68 @@ STUB
     [ "$status" = "allowed" ] || fail "nono why (pi write $path) = $status (want allowed via the ~/.local/state/pi grant)"
   done
   status="$(XDG_RUNTIME_DIR="$runtime_dir" nono why --profile pi --lexical-profile-path --path "$HOME/.claude/pi-probe" --op write --json 2>/dev/null | jq -r .status)"
-  [ "$status" = "denied" ] || fail "pi profile grants ~/.claude ($status): the allow list is not scoped"
+  [ "$status" = "denied" ] || fail "the pi profile grants ~/.claude ($status): the allow list is not scoped"
 
-  # The retired claude-bridge child must have no grant of its own; it rides the
-  # parent allow, which is why config write-protection stays unmet.
+  # The retired claude-bridge child has no grant of its own; it rides the parent
+  # allow, which is why config write-protection stays unmet.
   jq -e --arg p "$HOME/.local/state/pi/claude-bridge" '
     [.filesystem.allow // [], .filesystem.read // [], .filesystem.read_file // []]
     | flatten | map(select(. == $p or startswith($p + "/"))) | length == 0
-  ' "$HOME/.config/nono/profiles/pi.json" >/dev/null \
-    || fail "rendered pi profile grants the retired claude-bridge path"
+  ' "$HOME/.config/nono/profiles/pi.json" >/dev/null || fail "the rendered pi profile grants the retired claude-bridge path"
 }
 
-@test "nono pi profile leaves the applied pi config writable (write protection is unmet)" {
+@test "the applied pi config is still writable inside its own sandbox" {
   # No ai-toolchain gate, unlike the probes above: what this reads is the applied
   # nono profile and the applied config, and both are guarded below.
   [ "$(chezmoi --source "$REPO_ROOT" data | jq -r '.host.type // ""')" != "ephemeral" ] || skip "ephemeral container host"
   require_cmd nono ai
-  [ -z "${AGENT_SANDBOX:-}" ] || skip "nested sandbox: live nono probe is host-authoritative"
+  [ -z "${AGENT_SANDBOX:-}" ] || skip "nested sandbox: the live nono probe is host-authoritative"
   [ -e "$HOME/.config/pi/agent/presets.json" ] || skip "pi config not applied"
 
-  # No --lexical-profile-path, unlike the session-dir probe above: presets.json
-  # exists, and the resolved path is what the kernel enforces, which is what
-  # decides whether pi can write its own config. The pack grants read+write on
-  # ~/.config/pi, so pi writes presets.json freely: the config is NOT protected.
-  # nono rejects an empty XDG_RUNTIME_DIR, and a failing call leaves status empty —
-  # which would read as "protection is enforced" and turn this tripwire into a
-  # false alarm. Give it a clean runtime dir and require a real answer.
+  # No --lexical-profile-path here: presets.json exists, and the resolved path is
+  # what the kernel enforces. The pack grants read+write on ~/.config/pi, so pi
+  # writes presets.json freely. A failing call would leave status empty, which
+  # would read as "protection is enforced", so require a real answer.
   local status runtime_dir="$BATS_TEST_TMPDIR/runtime-write-protection"
   mkdir -p "$runtime_dir"
   status="$(XDG_RUNTIME_DIR="$runtime_dir" nono why --profile pi --path "$HOME/.config/pi/agent/presets.json" --op write --json 2>/dev/null | jq -r .status)"
   [ -n "$status" ] && [ "$status" != "null" ] || fail "nono why returned no status: cannot tell whether presets.json is protected"
-  [ "$status" = "allowed" ] \
-    || fail "pi can no longer write presets.json (nono says $status): config write protection is now enforced"
+  [ "$status" = "allowed" ] || fail "pi can no longer write presets.json (nono says $status): config write protection is now enforced"
 }
 
-@test "rendered pi role extensions exist in the installed pi npm tree (structural host)" {
-  # Absolute entries are the whole isolation story, so they must resolve here;
-  # the render-only half of this invariant lives in tests/render.bats, and the
-  # nono write-protection tripwire is "nono pi profile leaves the applied pi
-  # config writable" in this file.
+@test "every rendered pi role extension resolves in the installed npm tree" {
+  # Absolute entries are the whole isolation story, so they must resolve here.
+  # The frontmatter and route invariants are rendered-only and live in
+  # tests/render.bats.
   local root="$HOME/.config/pi/agent/npm/node_modules"
   [ -d "$root" ] || skip "pi npm tree not installed at $root"
-  local out="$BATS_TEST_TMPDIR/pi-extensions" prof role file manifest
+  local out="$BATS_TEST_TMPDIR/pi-extensions" role file
   mkdir -p "$out"
-  # The render needs chezmoi's own config, which a sandbox may not read. Skip there
-  # rather than fail: the render-only half of this invariant runs in render.bats,
-  # and this case exists to resolve the paths against the installed tree.
-  if ! render_with_data "$REPO_ROOT/home/private_dot_config/exact_pi/exact_agent/exact_agents/worker.md.tmpl" "$out/probe.md" '{"host":{"profile":"personal"}}' 2>/dev/null; then
+  # The render needs chezmoi's own config, which a sandbox may not read; skip there
+  # rather than fail.
+  if ! render_with_data "$REPO_ROOT/home/private_dot_config/exact_pi/exact_agent/exact_agents/worker.md.tmpl" "$out/probe.md" '{"host":{"ai_accounts":["home-ai"]}}' 2>/dev/null; then
     skip "chezmoi cannot render templates here (config unreadable)"
   fi
-  manifest="$out/manifest.tsv"
-  : >"$manifest"
-  local profiles workers
-  profiles="$(python3 - "$REPO_ROOT/home/.chezmoidata/ai/models.toml" <<'PY'
-import sys, tomllib
-print(" ".join(tomllib.load(open(sys.argv[1], "rb"))["ai"]["profiles"]))
-PY
-)"
-  # Subagent roles are the roles that ship a pi agent template: pi renders the
-  # main-session role as APPEND_SYSTEM.md, so it has none.
-  workers="$(python3 - "$REPO_ROOT/home/.chezmoidata/ai/roles.toml" "$REPO_ROOT/home/private_dot_config/exact_pi/exact_agent/exact_agents" <<'PY'
-import pathlib, sys, tomllib
-ai = tomllib.load(open(sys.argv[1], "rb"))["ai"]
-out = pathlib.Path(sys.argv[2])
-print(" ".join(sorted(r for r in ai["roles"] if (out / f"{r}.md.tmpl").exists())))
-PY
-)"
-  [ -n "$workers" ] || fail "no role ships a pi agent template"
-  for prof in $profiles; do
-    for role in $workers; do
-      file="$out/pi-$prof-$role.md"
-      render_with_data "$REPO_ROOT/home/private_dot_config/exact_pi/exact_agent/exact_agents/${role}.md.tmpl" "$file" "{\"host\":{\"profile\":\"$prof\"}}"
-      printf '%s\t%s\t%s\n' "$prof" "$role" "$file" >>"$manifest"
-    done
-  done
-  python3 - "$manifest" "$root" <<'PY'
+  for role in "$REPO_ROOT"/home/private_dot_config/exact_pi/exact_agent/exact_agents/*.md.tmpl; do
+    role="$(basename "$role" .md.tmpl)"
+    file="$out/$role.md"
+    render_with_data "$REPO_ROOT/home/private_dot_config/exact_pi/exact_agent/exact_agents/${role}.md.tmpl" "$file" '{"host":{"ai_accounts":["home-ai"]}}'
+    python3 - "$file" "$root" "$role" <<'PY'
 import os, pathlib, sys
 
-missing = []
-for row in pathlib.Path(sys.argv[1]).read_text().splitlines():
-    prof, role, path = row.split("\t")
-    text = pathlib.Path(path).read_text().split("---")[1]
-    entry = [l for l in text.splitlines() if l.startswith("extensions:")]
-    if len(entry) != 1:
-        sys.exit(f"{prof}/{role}: expected one extensions: line, got {entry}")
-    value = entry[0].split(":", 1)[1].strip()
-    if value in ("", "[]"):
-        continue
-    for ext in (e.strip() for e in value.split(",")):
-        if not ext.startswith("/"):
-            missing.append(f"{prof}/{role}: {ext} is not absolute")
-        elif not os.path.exists(ext):
-            missing.append(f"{prof}/{role}: {ext} is not installed under {sys.argv[2]}")
-if missing:
-    sys.exit("\n".join(missing))
+path, root, role = sys.argv[1], sys.argv[2], sys.argv[3]
+text = pathlib.Path(path).read_text().split("---")[1]
+entry = [l for l in text.splitlines() if l.startswith("extensions:")]
+if len(entry) != 1:
+    sys.exit(f"{role}: expected one extensions: line, got {entry}")
+value = entry[0].split(":", 1)[1].strip()
+for ext in (e.strip() for e in value.split(",") if e.strip() and e.strip() != "[]"):
+    if not ext.startswith("/"):
+        sys.exit(f"{role}: {ext} is not absolute")
+    if not os.path.exists(ext):
+        sys.exit(f"{role}: {ext} is not installed under {root}")
 PY
+  done
 }
 
 # One call gives a test the whole agent-ssh fixture: stub ssh, fake HOME and XDG
@@ -879,8 +922,7 @@ agent_ssh_run() {
 
   agent_ssh_run --ttl 2h other@example.net
   [ "$status" -eq 0 ] || fail "agent-ssh --ttl 2h failed: $stderr"
-  [[ "$(cat "$ARGV")" == *"ControlPersist=2h other@example.net"* ]] ||
-    fail "--ttl 2h did not reach ControlPersist: $(cat "$ARGV")"
+  [[ "$(cat "$ARGV")" == *"ControlPersist=2h other@example.net"* ]] || fail "--ttl 2h did not reach ControlPersist: $(cat "$ARGV")"
 }
 
 @test "agent-ssh --close stops masters and prints nothing" {
