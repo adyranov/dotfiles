@@ -26,6 +26,59 @@ run_usage() {
   ' "$dir"
 }
 
+# The footer imports @earendil-works/pi-tui, which only pi's own runtime aliases, so
+# run a copy of the extension beside a one-export stub of that package. Prints the
+# copy's own directory.
+footer_sandbox() {
+  local dir="$BATS_TEST_TMPDIR/footer"
+  mkdir -p "$dir/node_modules/@earendil-works/pi-tui" "$dir/ext"
+  printf '%s\n' '{"name":"@earendil-works/pi-tui","version":"0.0.0","type":"module","main":"index.js"}' \
+    >"$dir/node_modules/@earendil-works/pi-tui/package.json"
+  printf '%s\n' 'export const visibleWidth = (text) => [...text].length;' \
+    >"$dir/node_modules/@earendil-works/pi-tui/index.js"
+  cp "$REPO_ROOT/home/private_dot_config/exact_pi/exact_agent/extensions/lean-footer/index.ts" "$dir/ext/index.ts"
+  printf '%s\n' "$dir/ext/index.ts"
+}
+
+# Drive the footer through a session start and one /preset switch and print the row
+# each state renders, one per line. Any extra arguments go to env before node, so a
+# test can set or unset AGENT_SANDBOX.
+run_footer() {
+  local file="$1"
+  shift
+  local program="$BATS_TEST_TMPDIR/footer.mjs"
+  cat >"$program" <<'JS'
+const leanFooter = (await import(process.argv[2])).default;
+const handlers = new Map();
+const on = (event, handler) => handlers.set(event, [...(handlers.get(event) ?? []), handler]);
+const emit = async (event, arg) => {
+  for (const handler of handlers.get(event) ?? []) await handler({ type: event }, arg);
+};
+// pi's surface as the footer uses it: the event hook, the thinking level, the footer
+// factory its session context registers, and the session ledger it reads back.
+leanFooter({ on, getThinkingLevel: () => "medium" });
+let footer = null;
+const entries = [];
+const sessionCtx = (preset) => {
+  entries.push({ type: "custom", customType: "lean-preset", data: { name: preset } });
+  return {
+    hasUI: true,
+    thinkingLevel: "medium",
+    model: { id: "prov/model", contextWindow: 200000 },
+    sessionManager: { getEntries: () => entries, getCwd: () => "/tmp/work" },
+    getContextUsage: () => ({ tokens: 12000, contextWindow: 200000, percent: 6 }),
+    ui: { setFooter: (factory) => { footer = factory; } },
+  };
+};
+await emit("session_start", sessionCtx("home-ai"));
+const row = footer({ requestRender() {} }, { fg: (_token, text) => text }, { getGitBranch: () => "main", onBranchChange: () => () => {} });
+console.log(row.render(200).join(" | "));
+await emit("model_select", sessionCtx("opencode-go"));
+console.log(row.render(200).join(" | "));
+JS
+  run env "$@" node "$program" "$file"
+}
+
 # Print the rows of one window's section.
 section() {
   printf '%s\n' "$output" | awk -v want="last $1 days" '$0 == want { on = 1; next } /^last [0-9]+ days$/ { on = 0 } on'
@@ -87,4 +140,37 @@ EOF
   [ "$status" -eq 0 ] || fail "pi lean-usage failed on a missing dir: $output"
   printf '%s\n' "$output" | grep -q 'no usage data' || fail "missing dir did not report no usage data:
 $output"
+}
+
+@test "pi lean-footer marks a session outside the sandbox and drops the mark inside it" {
+  require_cmd node
+  local file
+  file="$(footer_sandbox)"
+
+  run_footer "$file" -u AGENT_SANDBOX
+  [ "$status" -eq 0 ] || fail "pi lean-footer render failed: $output"
+  [[ "$output" == *"⚠"* ]] || fail "unset AGENT_SANDBOX did not show the caution segment:
+$output"
+
+  run_footer "$file" AGENT_SANDBOX=1
+  [ "$status" -eq 0 ] || fail "pi lean-footer render failed under AGENT_SANDBOX=1: $output"
+  [[ "$output" != *"⚠"* ]] || fail "AGENT_SANDBOX=1 still showed the caution segment:
+$output"
+}
+
+@test "pi lean-footer shows the branch, the context in use and the preset a switch landed on" {
+  require_cmd node
+  local file first second
+  file="$(footer_sandbox)"
+
+  run_footer "$file" -u AGENT_SANDBOX
+  [ "$status" -eq 0 ] || fail "pi lean-footer render failed: $output"
+  first="$(printf '%s\n' "$output" | sed -n 1p)"
+  second="$(printf '%s\n' "$output" | sed -n 2p)"
+
+  [[ "$first" == *"⎇ main"* ]] || fail "the row did not show the git branch: $first"
+  [[ "$first" == *"ctx 12k/200k (6%)"* ]] || fail "the row did not show context usage: $first"
+  [[ "$first" == *"home-ai"* ]] || fail "the row did not show the persisted preset: $first"
+  [[ "$second" == *"opencode-go"* ]] || fail "the row did not follow the /preset switch: $second"
+  [[ "$second" != *"home-ai"* ]] || fail "the row kept the previous preset after a switch: $second"
 }
