@@ -6,17 +6,19 @@
 mcp_servers = ["codegraph"]
 
 # Role sessions load only these extension entry files, relative to the agent npm
-# root; each role file writes them absolute. Any explicit list disables pi's
-# ambient extension discovery, and an empty one renders `extensions: []`, which is
-# how a role says "load nothing". Every worker role has a key, so a new role fails
-# loudly instead of silently loading everything.
+# root; each role file writes them absolute. `library:<name>/<path>` names a shared
+# library from ai/libraries.toml instead, resolved through its `pi_package` (the
+# `npm:` scope stripped), so the package name is stated there once. Any explicit
+# list disables pi's ambient extension discovery, and an empty one renders
+# `extensions: []`, which is how a role says "load nothing". Every worker role has a
+# key, so a new role fails loudly instead of silently loading everything.
 # Orchestrator is absent on purpose: it is the main session and takes extensions
-# from the packages in .chezmoitemplates/ai/pi/settings.<profile>.json.
+# from the packages the managed settings load (.chezmoitemplates/ai/pi/settings.json).
 [ai.agents.pi.role_extensions]
 explorer = []
 # The role that writes: it gets the lint/format feedback loop and the memory used
 # to record build and test gotchas.
-worker = ["@dietrichgebert/ponytail/pi-extension/index.js", "gentle-engram/index.ts", "pi-lens/dist/index.js"]
+worker = ["library:ponytail/pi-extension/index.js", "gentle-engram/index.ts", "pi-lens/dist/index.js"]
 # Judgment only, so memory reads and nothing that executes.
 reviewer = ["gentle-engram/index.ts"]
 # The manifest entry is a directory, so the entry file is the dist dir itself.

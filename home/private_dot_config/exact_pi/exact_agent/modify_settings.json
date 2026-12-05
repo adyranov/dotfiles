@@ -1,15 +1,103 @@
 {{- /* chezmoi:modify-template */ -}}
-{{- /* pi settings.json: every managed key replaces the runtime's, and the keys pi
-  defaults to or the lean core dropped never survive an apply. */ -}}
+{{- /* pi settings.json: every managed key replaces the runtime's. The shared base
+  holds what every host sets; the rest is derived from the host's accounts, and a
+  key no account declares is unset first so a stale value cannot survive an
+  apply. */ -}}
+{{- $root := . -}}
 {{- $current := dict -}}
 {{- if and (hasKey .chezmoi "stdin") (not (empty (trim .chezmoi.stdin))) -}}
 {{-   $current = fromJsonc .chezmoi.stdin | default dict -}}
 {{- end -}}
-{{- range $key := list "bashMode" "enableInstallTelemetry" "notices" "powerline" "theme" "warnings" -}}
+{{- range $key := list "bashMode" "cacheWarming" "compaction" "defaultModel" "defaultProvider" "defaultThinkingLevel" "enableInstallTelemetry" "enabledModels" "notices" "packages" "powerline" "theme" "warnings" -}}
 {{-   $_ := unset $current $key -}}
 {{- end -}}
-{{- $managed := includeTemplate (printf "ai/pi/settings.%s.json" .host.profile) . | fromJson -}}
-{{- range $key, $value := $managed -}}
+{{- range $key, $value := includeTemplate "ai/pi/settings.json" . | fromJson -}}
 {{-   $_ := set $current $key $value -}}
 {{- end -}}
+
+{{- /* The default account is the first listed one carrying a pi preset: a
+  Claude-only or bare account has none to run, so it is skipped. With no such
+  account the host sets none of the keys below and pi falls back to its own
+  defaults. */ -}}
+{{- $providers := $root.ai.providers -}}
+{{- $default := includeTemplate "ai/pi/default-account" (dict "root" $root "role" "orchestrator") | fromJson -}}
+{{- $tuning := $default.tuning -}}
+
+{{- /* Provider, model and thinking level of the account's orchestrator route. */ -}}
+{{- $route := $default.route -}}
+{{- $ref := "" -}}
+{{- if $route -}}
+{{-   $ref = join ":" (initial (splitList ":" $route)) -}}
+{{-   $_ := set $current "defaultProvider" (first (splitList "/" $ref)) -}}
+{{-   $_ := set $current "defaultModel" (join "/" (rest (splitList "/" $ref))) -}}
+{{- end -}}
+{{- with get $tuning "thinking" -}}{{- $_ := set $current "defaultThinkingLevel" . -}}{{- end -}}
+{{- with get $tuning "cache_warming" -}}{{- $_ := set $current "cacheWarming" . -}}{{- end -}}
+{{- with get $tuning "notices" -}}{{- $_ := set $current "notices" . -}}{{- end -}}
+
+{{- /* Compaction reserves: every listed account's own model at the reserve that
+  account was tuned with — the reserve is per account, so a listing more than one
+  keeps all of them, not just the default's — and every local model at the default
+  account's local reserve. */ -}}
+{{- $overrides := dict -}}
+{{- range $id := dig "host" "ai_accounts" list $root -}}
+{{-   $spec := index $providers $id | default dict -}}
+{{-   $ownRef := "" -}}
+{{-   with dig "preset" "orchestrator" "" $spec -}}
+{{-     $ownRef = join ":" (initial (splitList ":" .)) -}}
+{{-   end -}}
+{{-   with dig "tuning" "compaction" "" $spec -}}
+{{-     if $ownRef -}}{{- $_ := set $overrides $ownRef (dict "keepRecentTokens" .keep_recent "reserveTokens" .reserve) -}}{{- end -}}
+{{-   end -}}
+{{- end -}}
+{{- with get $tuning "local_compaction" -}}
+{{-   $local := . -}}
+{{-   range $m := dig "ai" "local" "models" list $root -}}
+{{-     if dig "enabled" true $m -}}
+{{-       $_ := set $overrides (printf "local/%s" $m.id) (dict "keepRecentTokens" $local.keep_recent "reserveTokens" $local.reserve) -}}
+{{-     end -}}
+{{-   end -}}
+{{- end -}}
+{{- $_ := set $current "compaction" (dict "modelOverrides" $overrides) -}}
+
+{{- /* Every listed account's selectable models, in list order: an
+  OpenAI-compatible account's own entries, anyone else's enabled_models, and a
+  Claude-only lane never. The local catalog follows. */ -}}
+{{- $models := list -}}
+{{- range $id := dig "host" "ai_accounts" list $root -}}
+{{-   $spec := index $providers $id | default dict -}}
+{{-   if not (get $spec "claude_only") -}}
+{{-     $prefix := get $spec "pi_alias" | default $id -}}
+{{-     if eq (get $spec "kind" | default "") "openai-compatible" -}}
+{{-       range $m := get $spec "models" | default list -}}
+{{-         $models = append $models (printf "%s/%s" $prefix $m.id) -}}
+{{-       end -}}
+{{-     else -}}
+{{-       range $m := get $spec "enabled_models" | default list -}}
+{{-         $models = append $models (printf "%s/%s" $prefix $m) -}}
+{{-       end -}}
+{{-     end -}}
+{{-   end -}}
+{{- end -}}
+{{- range $m := dig "ai" "local" "models" list $root -}}
+{{-   if dig "enabled" true $m -}}
+{{-     $models = append $models (printf "local/%s" $m.id) -}}
+{{-   end -}}
+{{- end -}}
+{{- $_ := set $current "enabledModels" (uniq $models) -}}
+
+{{- /* Role packages first, then the ones an account brings with it, then the
+  packages every host loads. ponytail's package spec is the library entry's. */ -}}
+{{- $ponytailPackage := index $root.ai.libraries.repositories "ponytail" "pi_package" -}}
+{{- $packages := list "npm:@juicesharp/rpiv-todo" "npm:gentle-engram" "npm:@juicesharp/rpiv-ask-user-question" -}}
+{{- range $id := dig "host" "ai_accounts" list $root -}}
+{{-   range $p := get (index $providers $id | default dict) "packages" | default list -}}
+{{-     $packages = append $packages $p -}}
+{{-   end -}}
+{{- end -}}
+{{- $packages = append $packages "npm:pi-subagents" -}}
+{{- $packages = append $packages (dict "extensions" (list) "skills" (list) "source" $ponytailPackage) -}}
+{{- $packages = append $packages (dict "extensions" (list) "source" "npm:pi-lens") -}}
+{{- $packages = append $packages (dict "extensions" (list) "source" "npm:pi-web-access") -}}
+{{- $_ := set $current "packages" $packages -}}
 {{ toPrettyJson $current }}

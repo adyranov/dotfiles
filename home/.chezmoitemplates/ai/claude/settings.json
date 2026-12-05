@@ -1,21 +1,30 @@
 {{- /* Claude Code managed settings. Everything here is literal except the role
-  model, the toolchain-gated plugins, the subagent budget, the plans path and the
-  sandbox block, which come from the contracts. */ -}}
+  model, the toolchain-gated plugins, the ponytail marketplace repo, the subagent
+  budget, the plans path and the sandbox block, which come from the contracts. */ -}}
 {{- $home := trimSuffix "/" .chezmoi.homeDir -}}
 {{- $plans := .ai.agents.claude.plans_directory -}}
 {{- if hasPrefix "~/" $plans -}}{{- $plans = printf "%s/%s" $home (trimPrefix "~/" $plans) -}}{{- end -}}
 {{- $plugins := dict "engram@engram" true "ponytail@ponytail" true "pyright-lsp@claude-plugins-official" true "rust-analyzer-lsp@claude-plugins-official" true "typescript-lsp@claude-plugins-official" true -}}
 {{- if .toolchains.golang -}}{{- $_ := set $plugins "gopls-lsp@claude-plugins-official" true -}}{{- end -}}
+{{- /* The ponytail marketplace is the library's own repo entry, so its owner is
+  stated once; the plugin and the marketplace are named after the library. */ -}}
+{{- $ponytailRepo := lower (index .ai.libraries.repositories "ponytail" "repo") -}}
 {{- $sandbox := dict "enabled" false -}}
 {{- if eq .host.distro.family "darwin" -}}
 {{-   $denyRead := list -}}
 {{-   range $p := dig "claude_builtin" "deny_read" list .ai.sandbox -}}
 {{-     $denyRead = append $denyRead (ternary (printf "%s/%s" $home (trimPrefix "~/" $p)) $p (hasPrefix "~/" $p)) -}}
 {{-   end -}}
-{{- /* Inlined from base/ai/sandbox/allow-domains: this file must stay single-level. */ -}}
+{{- /* The egress list is flattened here as base/ai/sandbox/render-profile does it;
+  this file must stay single-level, and tests/render.bats holds the two equal. */ -}}
 {{-   $hosts := list -}}
 {{-   range $_, $list := (index .ai.sandbox "allow_domain" | default dict) -}}{{- $hosts = concat $hosts $list -}}{{- end -}}
 {{-   with (dig "agents" "claude" dict .ai.sandbox) -}}{{- $hosts = concat $hosts (index . "allow_domain" | default list) -}}{{- end -}}
+{{-   range $id := dig "host" "ai_accounts" list $ -}}
+{{-     with get (index $.ai.providers $id | default dict) "base_url" -}}
+{{-       $hosts = append $hosts (regexReplaceAll "^(?:[A-Za-z][A-Za-z0-9+.-]*://)?([^/:]+).*$" . "${1}") -}}
+{{-     end -}}
+{{-   end -}}
 {{-   $domains := $hosts | uniq | sortAlpha -}}
 {{-   $sandbox = dict "allowUnsandboxedCommands" true "autoAllowBashIfSandboxed" true "enabled" true "failIfUnavailable" true "filesystem" (dict "denyRead" ($denyRead | uniq | sortAlpha)) "network" (dict "allowedDomains" $domains) -}}
 {{- end -}}
@@ -56,7 +65,7 @@
     },
     "ponytail": {
       "source": {
-        "repo": "dietrichgebert/ponytail",
+        "repo": {{ $ponytailRepo | toJson }},
         "source": "github"
       }
     }

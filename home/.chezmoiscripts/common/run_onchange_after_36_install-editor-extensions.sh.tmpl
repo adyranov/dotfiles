@@ -1,10 +1,15 @@
 {{- includeTemplate "base/headers/script" (dict "root" .) }}
-{{- $extensions := list -}}
-{{- range splitList "\n" (includeTemplate "editors/extensions" .) -}}
-{{-   if and (trim .) (not (hasPrefix "#" (trim .))) -}}
-{{-     $extensions = append $extensions (trim .) -}}
-{{-   end -}}
-{{- end -}}
+{{- /* The one extension list, VS Code / Cursor ids in one place: it feeds the
+      hash below, so changing it makes the next apply reinstall. */ -}}
+{{- $extensions := list
+      "anthropic.claude-code"
+      "catppuccin.catppuccin-vsc"
+      "catppuccin.catppuccin-vsc-icons"
+      "editorconfig.editorconfig"
+      "esbenp.prettier-vscode"
+      "GitHub.copilot"
+      "GitHub.copilot-chat"
+      "streetsidesoftware.code-spell-checker" -}}
 # extensions hash: {{ $extensions | toJson | sha256sum }}
 
 install_extensions() {

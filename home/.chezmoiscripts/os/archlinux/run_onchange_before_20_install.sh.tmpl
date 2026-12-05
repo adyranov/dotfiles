@@ -1,3 +1,4 @@
+{{- includeTemplate "base/headers/script" (dict "root" . "exports" false) -}}
 
 echo "🛠️ Updating pacman DB and installing packages…"
 {{- $pkgs := includeTemplate "base/packages/collect-packages" (dict "root" . "manager" "system" "format" "install") }}

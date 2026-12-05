@@ -48,7 +48,7 @@ jobs:
           path: |
             ~/Library/Caches/Homebrew/api
             ~/Library/Caches/Homebrew/downloads
-          key: host-homebrew-${{ inputs.mode }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('home/.chezmoidata/brew.toml', 'home/.chezmoidata/base/packages/*.toml', 'home/.chezmoidata/os/darwin/**', 'home/.chezmoitemplates/base/packages/**', 'home/.chezmoitemplates/os/darwin/**', 'home/private_dot_config/exact_brew/**') }}
+          key: host-homebrew-${{ inputs.mode }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('home/.chezmoidata/brew.toml', 'home/.chezmoidata/base/packages/*.toml', 'home/.chezmoidata/os/darwin/**', 'home/.chezmoitemplates/base/packages/**', 'home/.chezmoitemplates/os/darwin/**', 'home/.chezmoiscripts/os/darwin/**', 'home/private_dot_config/exact_brew/**') }}
           restore-keys: host-homebrew-${{ inputs.mode }}-${{ runner.os }}-${{ runner.arch }}-
       - name: Restore mise Cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -96,8 +96,8 @@ jobs:
             # Install core packages only
             TOOLCHAINS='' ./install.sh --data=false
             zsh -lic 'mise trust && mise run test -- tests/config.bats'
-            # Re-apply with all toolchains enabled
-            ./install.sh
+            # Re-apply with all toolchains, every AI account, and personal apps
+            AI_ACCOUNTS=all PERSONAL_APPS=true ./install.sh
             zsh -lic 'CHECK_DOTFILES_SUITE_TIMEOUT=420 mise run test'
           } 2>&1 | tee "$RUNNER_TEMP/suite.log"
       - name: Save Homebrew Cache
