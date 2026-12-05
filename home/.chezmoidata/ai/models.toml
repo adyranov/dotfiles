@@ -129,7 +129,11 @@ enabled_models = ["gemini-4-neon", "gemini-4-argon", "gemini-3.8-flash"]
 # The tailnet's local inference endpoint is an ordinary OpenAI-compatible
 # account: its models are the entries below, with no serving block, and the host
 # `base_url` names is the one egress host it needs — the one value to change when
-# the endpoint moves.
+# the endpoint moves. The endpoint authenticates with a key the launching shell
+# exports, so `api_key_env` names the variable pi's auth.json references and never
+# the key itself.
+api_key_env = "HOME_AI_API_KEY"
+auth_keys = ["home-ai"]
 base_url = "http://infer01:8080/v1"
 kind = "openai-compatible"
 
