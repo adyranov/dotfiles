@@ -57,7 +57,9 @@ jobs:
               home: "${HOME}"
               source: "${GITHUB_WORKSPACE}/home"
               type: "desktop"
-              profile: "personal"
+              ai_accounts: []
+              personal_apps: false
+              employer_settings: false
               interactive: false
               restricted: false
               corporate_ca: false
@@ -92,7 +94,7 @@ jobs:
           set -o pipefail
           {
             TOOLCHAINS='' ./install.sh --data=false
-            zsh -lic 'mise trust && mise run test'
+            zsh -lic 'mise trust && CHECK_DOTFILES_SUITE_TIMEOUT=240 mise run test'
           } 2>&1 | tee "$RUNNER_TEMP/suite.log"
       - name: Annotate suite failures
         if: failure()

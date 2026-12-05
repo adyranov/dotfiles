@@ -1,5 +1,5 @@
-{{- /* Render Pi models.json: the local serving catalog plus each declared
-   OpenAI-compatible provider. Remote entries use the literal `no-auth` apiKey
+{{- /* Render Pi models.json: the local serving catalog plus each OpenAI-compatible
+   account the host lists. Remote entries use the literal `no-auth` apiKey
    sentinel required by Pi's model picker; never an env var or a credential. */ -}}
 {{- $root := . -}}
 {{- $providers := dict -}}
@@ -30,10 +30,11 @@
       ) -}}
 {{- end -}}
 
-{{- /* Declared OpenAI-compatible providers: explicit upstream model IDs, no
-       runtime discovery. maxTokens is intentionally omitted so Pi applies its
-       own client defaults rather than a guessed output cap. */ -}}
-{{- range $spId, $sp := dig "ai" "providers" dict $root -}}
+{{- /* Listed OpenAI-compatible accounts: explicit upstream model IDs, no runtime
+       discovery. maxTokens is intentionally omitted so Pi applies its own client
+       defaults rather than a guessed output cap. */ -}}
+{{- range $spId := dig "host" "ai_accounts" list $root -}}
+{{-   $sp := index (dig "ai" "providers" dict $root) $spId | default dict -}}
 {{-   if not (kindIs "map" $sp) -}}{{ continue }}{{- end -}}
 {{-   if ne (get $sp "kind" | default "") "openai-compatible" -}}{{ continue }}{{- end -}}
 {{-   $spEnabled := dig "enabled" true $sp -}}

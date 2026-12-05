@@ -1,10 +1,15 @@
-{{- /* pi /preset route table: each preset's role → "provider/model:thinking" in pi's
-  own provider ids. The claude_only OAuth lane is skipped here: third-party clients
-  must never replay it. */ -}}
-{{- $prof := index .ai.profiles .host.profile -}}
+{{- /* pi /preset route table: one entry per listed account that has a preset, named
+  by the preset's own name or else by the account, each role → "provider/model:
+  thinking" in pi's own provider ids. The claude_only OAuth lane is skipped here:
+  third-party clients must never replay it. A host that lists no such account
+  renders an empty table. */ -}}
 {{- $out := dict -}}
-{{- range $name, $preset := $prof.presets -}}
-{{-   if get $preset "claude_only" | default false -}}{{- continue -}}{{- end -}}
-{{-   $_ := set $out $name (omit $preset "claude_only" "pi_only") -}}
+{{- range $id := dig "host" "ai_accounts" list . -}}
+{{-   $spec := index $.ai.providers $id | default dict -}}
+{{-   if get $spec "claude_only" | default false -}}{{- continue -}}{{- end -}}
+{{-   with get $spec "preset" -}}
+{{-     $name := get . "name" | default $id -}}
+{{-     $_ := set $out $name (omit . "name" "pi_only") -}}
+{{-   end -}}
 {{- end -}}
 {{- $out | toPrettyJson -}}

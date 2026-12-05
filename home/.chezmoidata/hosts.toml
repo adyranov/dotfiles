@@ -1,12 +1,17 @@
 # Host registration and per-distro layering. A key under [hosts] is the first 16
 # hex characters of sha256("dotfiles-host:" + machine id); print it and a
 # ready-to-paste entry with `mise run host-id`. Entries hold an abstract label,
-# never a hostname, serial number, address or employer name. `llm_model` is the
-# local model this host serves (see ai/models.toml); without it the catalog's
-# first model is the default. `restricted` (default false) marks a host that
-# installs as a normal user, so elevation-dependent steps are skipped; `corporate_ca`
+# never a hostname, serial number, address or employer name. `ai_accounts` is the
+# host's ordered list of AI accounts from ai/models.toml; `personal_apps` puts the
+# personal casks on the host, and `employer_settings` selects
+# the work variants of ssh, docker, maven and GOPROXY. `llm_model` is the local
+# model this host serves (see ai/models.toml); without it the catalog's first
+# model is the default. `restricted` (default false) marks a host that installs
+# as a normal user, so elevation-dependent steps are skipped; `corporate_ca`
 # (default false) trusts the corporate CA bundle. Omitting `toolchains` enables
-# [defaults] toolchains below; `toolchains = []` enables core only.
+# [defaults] toolchains below; `toolchains = []` enables core only. A host with no
+# entry reads AI_ACCOUNTS and PERSONAL_APPS from the environment when it cannot
+# prompt.
 
 # Toolchains a free float host enables when TOOLCHAINS is unset. A distro with no
 # [distros] entry below runs its own scripts and layers as a single layer.
@@ -19,9 +24,19 @@ toolchains = ["ai", "cloud", "docker", "golang", "iac", "java", "kubernetes", "n
 scripts = "darwin"
 layers = ["darwin", "macports"]
 
+# TODO(owner): replace the key with the one `mise run host-id` prints on the work Mac.
+[hosts.0000000000000000]
+label = "work-mac"
+ai_accounts = ["github-copilot", "cursor"]
+personal_apps = false
+employer_settings = true
+corporate_ca = true
+
 [hosts.19c60ee958b3c2fd]
 label = "personal-mac"
-profile = "personal"
+ai_accounts = ["home-ai", "deepseek", "google", "openai", "opencode-go", "opencode-zen", "openrouter"]
+personal_apps = true
+employer_settings = false
 distro = "macports"
 
 [owner]
