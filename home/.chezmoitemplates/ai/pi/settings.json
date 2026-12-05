@@ -1,0 +1,51 @@
+{{- /* The npm argv prefix stays an array of strings: pi requires that shape. The
+  release cooldown is the supply-chain value every installer shares. */ -}}
+{{- $cooldown := .supply_chain.release_cooldown_days -}}
+{
+  "branchSummary": {
+    "skipPrompt": true
+  },
+  "defaultProjectTrust": "never",
+  "defaultTools": [
+    "read",
+    "grep",
+    "find",
+    "ls",
+    "bash",
+    "codemode",
+    "tool_search"
+  ],
+  "extensions": [
+    "-builtin:llama.cpp"
+  ],
+  "followUpMode": "all",
+  "fullscreenExitOutput": "resume-hint",
+  "hideThinkingBlock": true,
+  "npmCommand": [
+    "mise",
+    "exec",
+    "node@lts",
+    "--",
+    "npm",
+    "--min-release-age={{ $cooldown }}"
+  ],
+  "quietStartup": true,
+  "retry": {
+    "provider": {
+      "maxRetries": 3
+    }
+  },
+  "selfUpdateCommand": [
+    "mise",
+    "upgrade",
+    "npm:{packageName}"
+  ],
+  "skills": [
+    "../../agents/skills"
+  ],
+  "steeringMode": "all",
+  "subagents": {
+    "disableBuiltins": true
+  },
+  "treeFilterMode": "no-tools"
+}

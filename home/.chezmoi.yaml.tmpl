@@ -3,6 +3,15 @@
        registration data is read here directly. A key under [hosts] registers
        the machine; everything else runs free float. */ -}}
 {{- $hostsDoc := include ".chezmoidata/hosts.toml" | fromToml -}}
+{{- /* The AI catalog is read here too, for the account order and the account
+       names a host may list. */ -}}
+{{- $aiCatalog := index (include ".chezmoidata/ai/models.toml" | fromToml) "ai" | default dict -}}
+{{- $accountOrder := index $aiCatalog "account_order" | default list -}}
+{{- /* The ordered list plus the provider table: an account may be ordered
+       before its provider entry lands. */ -}}
+{{- $knownAccounts := dict -}}
+{{- range $name := $accountOrder -}}{{- $_ := set $knownAccounts $name true -}}{{- end -}}
+{{- range $name, $spec := index $aiCatalog "providers" | default dict -}}{{- $_ := set $knownAccounts $name true -}}{{- end -}}
 {{- $owner := index $hostsDoc "owner" | default dict -}}
 {{- $distroTable := index $hostsDoc "distros" | default dict -}}
 {{- $toolchainDefaults := index $hostsDoc "defaults" "toolchains" -}}
@@ -18,7 +27,9 @@
   {{- $_ := set $data $k (default (dict) (get $data $k)) -}}
 {{- end -}}
 
-{{- $profile := get $data.host "profile" | default "personal" -}}
+{{- $aiAccounts := list -}}
+{{- $personalApps := false -}}
+{{- $employerSettings := false -}}
 {{- /* Derived from this run only: the persisted value would otherwise keep a
        host restricted forever, even after its entry drops the flag. */ -}}
 {{- $restricted := false -}}
@@ -55,7 +66,9 @@
 {{- if $registered -}}
   {{- $interactive = true -}}
   {{- if hasKey $entry "interactive" -}}{{- $interactive = index $entry "interactive" -}}{{- end -}}
-  {{- $profile = index $entry "profile" | default "personal" -}}
+  {{- $aiAccounts = index $entry "ai_accounts" | default list -}}
+  {{- if hasKey $entry "personal_apps" -}}{{- $personalApps = index $entry "personal_apps" -}}{{- end -}}
+  {{- if hasKey $entry "employer_settings" -}}{{- $employerSettings = index $entry "employer_settings" -}}{{- end -}}
   {{- if hasKey $entry "corporate_ca" -}}{{- $corporateCA = index $entry "corporate_ca" -}}{{- end -}}
   {{- if hasKey $entry "restricted" -}}{{- $restricted = index $entry "restricted" -}}{{- end -}}
   {{- $llmModel = index $entry "llm_model" | default "" -}}
@@ -72,7 +85,9 @@
     {{- $selected = $toolchainDefaults -}}
   {{- end -}}
 {{- else if $interactive -}}
-  {{- $profile = promptChoiceOnce $data.host "profile" "Environment profile" (list "personal" "work") $profile -}}
+  {{- $aiAccounts = promptMultichoiceOnce $data.host "ai_accounts" "AI accounts to enable" $accountOrder (list) -}}
+  {{- $personalApps = promptBoolOnce $data.host "personal_apps" "Install personal apps" false -}}
+  {{- $corporateCA = promptBoolOnce $data.host "corporate_ca" "Trust the corporate CA bundle" false -}}
   {{- $personalName = promptStringOnce $data.personal "name" "Git name" $personalName -}}
   {{- $personalEmail = promptStringOnce $data.personal "email" "Git email" $personalEmail -}}
   {{- $selected = promptMultichoice "Toolchains to enable" $toolchainDefaults -}}
@@ -87,6 +102,30 @@
       {{- $name = trim $name -}}
       {{- if $name -}}{{- $selected = append $selected $name -}}{{- end -}}
     {{- end -}}
+  {{- end -}}
+  {{- /* The account overrides mirror TOOLCHAINS: unset means the neutral
+         value. `all` means every account, in the catalog's order. */ -}}
+  {{- if output "sh" "-c" `printf %s "${AI_ACCOUNTS+x}"` -}}
+    {{- if eq (lower (trim (env "AI_ACCOUNTS"))) "all" -}}
+      {{- $aiAccounts = $accountOrder -}}
+    {{- else -}}
+      {{- range $name := splitList "," (regexReplaceAll "\\s+" (trim (env "AI_ACCOUNTS")) ",") -}}
+        {{- $name = trim $name -}}
+        {{- if $name -}}{{- $aiAccounts = append $aiAccounts $name -}}{{- end -}}
+      {{- end -}}
+    {{- end -}}
+  {{- end -}}
+  {{- if output "sh" "-c" `printf %s "${PERSONAL_APPS+x}"` -}}
+    {{- $personalApps = eq (lower (trim (env "PERSONAL_APPS"))) "true" -}}
+  {{- end -}}
+{{- end -}}
+
+{{- /* A listed account the catalog does not know fails here, like an
+       unsupported distro, rather than rendering a host with missing models. */ -}}
+{{- range $name := $aiAccounts -}}
+  {{- if not (hasKey $knownAccounts $name) -}}
+    {{- writeToStdout (printf "⚠️ Unknown AI account: %s\n" $name) -}}
+    {{- exit 1 -}}
   {{- end -}}
 {{- end -}}
 
@@ -108,8 +147,14 @@
 {{- end -}}
 
 {{- /* -------------------- Ephemeral Environment -------------------- */ -}}
-{{- /* Raw host facts only; base/helpers/detect-host holds the rules and
-       mirrors the launcher's isContainer. */ -}}
+{{- /* Raw host facts first, then the rules. They mirror the launcher's
+       isContainer: a mountinfo hit requires the overlay fstype on the ROOT mount
+       line itself (mount point "/", the fstype after " - "), because a desktop
+       running a container runtime nests overlay mounts under /var/lib/docker.
+       WSL ships overlay roots and container-ish cgroups but persists: only an
+       explicit /.dockerenv or /run/.containerenv still marks a container. */ -}}
+{{- $dockerenv := not (not (or (stat "/.dockerenv") false)) -}}
+{{- $containerenv := not (not (or (stat "/run/.containerenv") false)) -}}
 {{- $cgroup := "" -}}
 {{- if stat "/proc/1/cgroup" -}}
   {{- $cgroup = output "cat" "/proc/1/cgroup" -}}
@@ -119,16 +164,43 @@
   {{- $mountinfo = output "cat" "/proc/1/mountinfo" -}}
 {{- end -}}
 {{- $isWSL := or (env "WSL_DISTRO_NAME") (env "WSL_INTEROP") (and (eq $distro.family "linux") (contains "microsoft" (lower (output "uname" "-r")))) -}}
-{{- $detect := includeTemplate "base/helpers/detect-host" (dict
-      "dockerenv" (or (stat "/.dockerenv") false)
-      "containerenv" (or (stat "/run/.containerenv") false)
-      "cgroup" $cgroup
-      "mountinfo" $mountinfo
-      "wsl" $isWSL
-    ) | mustFromJson -}}
-{{- $ephemeral := $detect.ephemeral -}}
-{{- $ephemeralReasons := $detect.reasons -}}
-{{- $chassisType := $detect.type -}}
+{{- $ephemeral := false -}}
+{{- $ephemeralReasons := list -}}
+{{- if $dockerenv -}}
+  {{- $ephemeral = true -}}
+  {{- $ephemeralReasons = append $ephemeralReasons "Detected /.dockerenv" -}}
+{{- end -}}
+{{- if $containerenv -}}
+  {{- $ephemeral = true -}}
+  {{- $ephemeralReasons = append $ephemeralReasons "Detected /run/.containerenv" -}}
+{{- end -}}
+{{- $cgroupMatch := regexFind "(docker|lxc|podman|kubepods|containerd)" $cgroup -}}
+{{- if $cgroupMatch -}}
+  {{- $ephemeral = true -}}
+  {{- $ephemeralReasons = append $ephemeralReasons (printf "/proc/1/cgroup matched %s" $cgroupMatch) -}}
+{{- end -}}
+{{- /* The LAST "/" line is the effective root when mounts stack (same as
+      isContainer). */ -}}
+{{- $rootFs := "" -}}
+{{- range $line := splitList "\n" $mountinfo -}}
+{{-   if regexMatch "^\\S+ \\S+ \\S+ \\S+ / .* - \\S+ " $line -}}
+{{-     $rootFs = regexReplaceAll "^.* - (\\S+) .*$" $line "${1}" -}}
+{{-   end -}}
+{{- end -}}
+{{- if eq $rootFs "overlay" -}}
+  {{- $ephemeral = true -}}
+  {{- $ephemeralReasons = append $ephemeralReasons "/proc/1/mountinfo matched overlay root mount" -}}
+{{- end -}}
+{{- if and $isWSL (not (or $dockerenv $containerenv)) -}}
+  {{- $ephemeral = false -}}
+  {{- $ephemeralReasons = list -}}
+{{- end -}}
+{{- $chassisType := "desktop" -}}
+{{- if $ephemeral -}}
+  {{- $chassisType = "ephemeral" -}}
+{{- else if $isWSL -}}
+  {{- $chassisType = "wsl" -}}
+{{- end -}}
 
 {{- if $ephemeral -}}
   {{- writeToStdout "🛳️ Running in a containerized (ephemeral) environment.\n" -}}
@@ -192,7 +264,13 @@ data:
     home: "{{ .chezmoi.homeDir }}"
     source: "{{ .chezmoi.sourceDir }}"
     type: "{{ $chassisType }}"
-    profile: "{{ $profile }}"
+    ai_accounts:
+    {{- range $account := $aiAccounts }}
+      - "{{ $account }}"
+    {{- end }}
+    {{- if not $aiAccounts }} []{{- end }}
+    personal_apps: {{ $personalApps }}
+    employer_settings: {{ $employerSettings }}
     interactive: {{ $interactive }}
     restricted: {{ $restricted }}
     corporate_ca: {{ $corporateCA }}

@@ -1,6 +1,28 @@
-# Flat AI providers, the local serving catalog, and profile presets.
-# A preset maps every role to one "provider/model:thinking" route in pi's
-# provider ids; the profile's default_preset is the one its agent files render.
+# The AI-account catalog: one entry per account a host may list, plus the local
+# serving catalog. An account is a pi provider with its models, an optional
+# preset, its tuning, packages, auth key reference and egress host; everything it
+# needs renders only on a host whose `ai_accounts` list names it (hosts.toml).
+#
+# Per-account keys, each optional:
+# enabled_models — the pi model ids the account makes selectable; a
+# `kind = "openai-compatible"` account derives them from its `models` tables.
+# preset         — one "provider/model:thinking" route per role, the set pi's
+# /preset switches to. `name` is what that switch calls the seat, `pi_only`
+# and `claude_only` gate which harness reads it.
+# packages       — pi packages the account brings with it; an account whose
+# package owns its auth (cursor) carries no key reference for that reason.
+# base_url       — an openai-compatible account's endpoint; the host it names is
+# also the one extra egress host the account needs, granted to the sandbox profile
+# and Claude's allowlist only while the account is listed.
+# tuning         — pi session knobs: `thinking`, `cache_warming`, `notices`, and
+# the `compaction` / `local_compaction` reserves in tokens.
+
+# ── AI accounts ───────────────────────────────────────────────────────────────
+# The accounts a host may list, in the order `AI_ACCOUNTS=all` and the guided
+# init offer them: [ai.providers] loads as a map that iterates alphabetically, so
+# the intended order is stated once here.
+[ai]
+account_order = ["home-ai", "github-copilot", "cursor", "opencode-go", "opencode-zen", "openrouter", "deepseek", "google", "openai", "openai-codex", "anthropic"]
 
 # ── Local serving catalog ─────────────────────────────────────────────────────
 # One entry per model, shared by both Macs: both engine artifacts and one
@@ -30,134 +52,93 @@ name = "Qwen3 Coder 30B-A3B"
 reasoning = false
 sampling = { min_p = 0.0, repetition_penalty = 1.05, temperature = 0.7, top_k = 20, top_p = 0.8 }
 
-# ── Personal profile ──────────────────────────────────────────────────────────
-[ai.profiles.personal]
-default_preset = "free"
+[ai.providers.anthropic]
+# claude_only: OAuth lane — pi must never replay it, so its models never reach pi's
+# enabled list and it carries no preset. The list is the Claude lane's catalog.
+claude_only = true
+enabled_models = ["claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5"]
 
-# Paused preset (comments sit on this header so toml-sort keeps them);
-# uncomment together with the openai-codex provider line. Needs ChatGPT.
-# [ai.profiles.personal.presets.openai]
-# explorer = "openai-codex/gpt-6-luna:off"
-# orchestrator = "openai-codex/gpt-6-luna:high"
-# researcher = "openai-codex/gpt-6-luna:off"
-# reviewer = "openai-codex/gpt-6.1-sol:high"
-# worker = "openai-codex/gpt-6-luna:medium"
-#
-# One lane: local inference. qwen3.8-flash-next is the strongest zero-cost model
-# available here, so the orchestrator, the workers and the reviewer all run on it;
-# the measured paid alternatives sat at or below Haiku class, which does not buy an
-# upgrade. Judgment that genuinely exceeds local lives in Claude Code on the Pro
-# plan (Opus, fixed $20, zero marginal), not in a paid pi oracle.
-#
-# Roles differ by effort rather than by model: planning and review get the top
-# effort, implementation the middle, reading the low end. That keeps one model
-# loaded and one cache warm while still spending thinking where it matters.
-[ai.profiles.personal.presets.free]
-explorer = "infer01/qwen3.8-flash-next:low"
-orchestrator = "infer01/qwen3.8-flash-next:medium"
-researcher = "infer01/qwen3.8-flash-next:low"
-reviewer = "infer01/qwen3.8-flash-next:xhigh"
-worker = "infer01/qwen3.8-flash-next:medium"
-
-# pi-only lane to opencode-go's DeepSeek V4.1 Flash: one model, effort only, so a
-# switch costs nothing marginal ($0.15/$0.60 per 1M) and keeps one cache warm. The
-# levels are the ones this model takes: pi's fetched opencode-go catalogue gives it
-# a thinkingLevelMap of low|high|max, with medium and xhigh null, so the free
-# preset's ladder is mapped onto those three rather than copied.
-# pi_only: opencode-go reaches pi only, so Claude's settings never read this preset.
-# The orchestrator route is listed even here because /preset switches the main
-# session onto the preset.
-[ai.profiles.personal.presets.opencode-go]
-pi_only = true
-explorer = "opencode-go/deepseek-v4.1-flash:low"
-orchestrator = "opencode-go/deepseek-v4.1-flash:high"
-researcher = "opencode-go/deepseek-v4.1-flash:low"
-reviewer = "opencode-go/deepseek-v4.1-flash:max"
-worker = "opencode-go/deepseek-v4.1-flash:high"
-
-[ai.profiles.personal.providers]
-anthropic = ["claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5"]
-deepseek = ["deepseek-v4-pro", "deepseek-flash"]
-google = ["gemini-4-neon", "gemini-4-argon", "gemini-3.8-flash"]
-openai = ["gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-terra", "gpt-6-luna"]
-# Paused until a ChatGPT subscription is confirmed.
-# openai-codex = ["gpt-6-luna", "gpt-6.1-sol"]
-opencode-go = ["gpt-6-luna", "glm-5.3", "glm-5.3-flash", "kimi-k3.1-pro", "qwen3.8-max", "deepseek-v4.1-flash"]
-opencode-zen = ["claude-opus-5-5", "claude-sonnet-5-5", "kimi-k3.1-pro", "glm-5.3", "deepseek-v4.1-flash"]
-openrouter = ["anthropic/claude-opus-5.5", "openai/gpt-6.2-astra", "openai/gpt-6.2-sol", "z-ai/glm-5.3", "google/gemini-4-neon", "deepseek/deepseek-v4.1-flash", "openai/gpt-6-luna"]
-
-# Work policy: GitHub Copilot is the default lane; Cursor is a second, opt-in
-# preset on this profile only. Opus is disabled on this seat, so the reviewer runs
-# the seat's one frontier model at top effort rather than a second model that
-# cannot be selected.
-[ai.profiles.work]
-default_preset = "copilot"
-
-# Copilot bills per token against 1,900 pooled credits a month (~4.7 sessions at
-# sol rates), so the orchestrator runs on terra: the same seat buys ~15 sessions,
-# and anything that genuinely needs the frontier model asks the reviewer.
-[ai.profiles.work.presets.copilot]
-explorer = "github-copilot/gpt-6-luna:low"
-orchestrator = "github-copilot/gpt-6.1-terra:high"
-researcher = "github-copilot/gpt-6-luna:low"
-reviewer = "github-copilot/gpt-6.2-sol:xhigh"
-worker = "github-copilot/gpt-6.1-terra:medium"
-
-# pi_only: only pi has a cursor provider (the route is a pi extension that owns its
-# own auth), so only pi reads this preset.
-[ai.profiles.work.presets.cursor]
-pi_only = true
+[ai.providers.cursor]
 # Cursor's own catalogue, Pareto by capability. grok-4.5 and grok-4.6 are
 # dominated: same $2/$6 as grok-4.7 but older. Every id here is in Cursor's
 # included seat pool except grok-4.7-500k, the reviewer's long-context premium at
 # $4/$12. Reading and implementation reuse composer-2.5 on purpose — Cursor's own
 # cheap workhorse ($0.50/$2.50), exempt from Cursor's third-party token rate.
+#
+# No kind, auth_keys or api_key_env: GO is available on terms only through
+# `@cursor/sdk` with a member API key. pi has no built-in `cursor` id and
+# models.json only accepts supported wire protocols (openai-completions,
+# openai-responses, anthropic-messages, google-generative-ai), which Cursor's SDK
+# is not, so the id comes from the `pi-cursor-sdk` package's own
+# pi.registerProvider — the package owns the auth, which is why the account only
+# needs its package entry.
+# UNVERIFIED: whether the seat's included pool covers SDK calls, so budget every
+# cursor turn as metered spend, tagged SDK in the team dashboard.
+# Scope this account to the host that pays for it (the employer seat), never to
+# the home host.
+enabled_models = ["composer-2.5", "grok-4.7", "grok-4.7-500k"]
+packages = [{ source = "npm:pi-cursor-sdk" }]
+
+# pi_only: only pi has a cursor provider (the route is a pi extension that owns its
+# own auth), so only pi reads this preset.
+[ai.providers.cursor.preset]
 explorer = "cursor/composer-2.5:off"
 orchestrator = "cursor/grok-4.7:high"
+pi_only = true
 researcher = "cursor/composer-2.5:off"
 reviewer = "cursor/grok-4.7-500k:high"
 worker = "cursor/composer-2.5:medium"
 
-# Two subscription lanes are excluded on purpose, not overlooked:
-# cursor: GO on terms only through `@cursor/sdk` with a member API key. pi has no
-# built-in `cursor` id and models.json only accepts supported wire protocols
-# (openai-completions, openai-responses, anthropic-messages,
-# google-generative-ai), which Cursor's SDK is not, so the id comes from the
-# `pi-cursor-sdk` package's own pi.registerProvider — no [ai.providers] entry,
-# because the extension owns its auth rather than taking an env-ref route.
-# UNVERIFIED: whether the seat's included pool covers SDK calls, so budget every
-# cursor turn as metered spend, tagged SDK in the team dashboard. Work profile
-# only: never add a cursor lane to the personal profile.
-# antigravity: absent on purpose — its terms forbid third-party access and account
-# suspensions for third-party clients are documented. Do not re-propose.
-[ai.profiles.work.providers]
-cursor = ["composer-2.5", "grok-4.7", "grok-4.7-500k"]
-github-copilot = ["gpt-6.2-sol", "gpt-6.1-terra", "gemini-3.8-flash", "claude-sonnet-5.5", "gpt-6-luna"]
+[ai.providers.deepseek]
+api_key_env = "DEEPSEEK_API_KEY"
+auth_keys = ["deepseek"]
+enabled_models = ["deepseek-v4-pro", "deepseek-flash"]
 
-[ai.providers]
-# Keys are Pi's own provider ids, not the vendors' (google, not gemini).
-# claude_only: OAuth lane — pi must never replay it.
-anthropic = { claude_only = true }
-deepseek = { api_key_env = "DEEPSEEK_API_KEY", auth_keys = ["deepseek"] }
-github-copilot = {}
-google = { api_key_env = "GEMINI_API_KEY", auth_keys = ["google"] }
-openai = { api_key_env = "OPENAI_API_KEY", auth_keys = ["openai"] }
-openai-codex = {}
-opencode-go = { api_key_env = "OPENCODE_API_KEY", auth_keys = ["opencode-go"] }
-opencode-zen = { api_key_env = "OPENCODE_API_KEY", auth_keys = ["opencode", "opencode-zen"], pi_alias = "opencode" }
-openrouter = { api_key_env = "OPENROUTER_API_KEY", auth_keys = ["openrouter"] }
+[ai.providers.github-copilot]
+enabled_models = ["gpt-6.2-sol", "gpt-6.1-terra", "gemini-3.8-flash", "claude-sonnet-5.5", "gpt-6-luna"]
 
+# Copilot bills per token against 1,900 pooled credits a month (~4.7 sessions at
+# sol rates), so the orchestrator runs on terra: the same seat buys ~15 sessions,
+# and anything that genuinely needs the frontier model asks the reviewer. Opus is
+# disabled on this seat, so the reviewer runs the seat's one frontier model at top
+# effort rather than a second model that cannot be selected.
+# name = "copilot": the /preset name the seat is known by.
+[ai.providers.github-copilot.preset]
+explorer = "github-copilot/gpt-6-luna:low"
+name = "copilot"
+orchestrator = "github-copilot/gpt-6.1-terra:high"
+researcher = "github-copilot/gpt-6-luna:low"
+reviewer = "github-copilot/gpt-6.2-sol:xhigh"
+worker = "github-copilot/gpt-6.1-terra:medium"
+
+[ai.providers.github-copilot.tuning]
+cache_warming = "streaming"
+notices = { cacheMisses = true, compactionCosts = true, reasoningDrops = true }
+thinking = "high"
+
+[ai.providers.github-copilot.tuning.local_compaction]
+keep_recent = 20000
+reserve = 8192
+
+[ai.providers.google]
+api_key_env = "GEMINI_API_KEY"
+auth_keys = ["google"]
+enabled_models = ["gemini-4-neon", "gemini-4-argon", "gemini-3.8-flash"]
+
+[ai.providers.home-ai]
 # The tailnet's local inference endpoint is an ordinary OpenAI-compatible
-# provider: its models are preset routes like any other, with no serving block.
-[ai.providers.infer01]
+# account: its models are the entries below, with no serving block, and the host
+# `base_url` names is the one egress host it needs — the one value to change when
+# the endpoint moves. The endpoint authenticates with a key the launching shell
+# exports, so `api_key_env` names the variable pi's auth.json references and never
+# the key itself.
+api_key_env = "HOME_AI_API_KEY"
+auth_keys = ["home-ai"]
 base_url = "http://infer01:8080/v1"
 kind = "openai-compatible"
 
-[[ai.providers.infer01.models]]
+[[ai.providers.home-ai.models]]
 chat_format = "qwen-chat-template"
-# Hand-tuned: the 262k window fits a long working set, so recent turns are kept
-# longer than pi's default. reserve_tokens is derived from max_output instead.
-compaction_keep_recent = 24000
 context_window = 262144
 cost = { input = 0.0, output = 0.0 }
 efforts = ["low", "medium", "xhigh"]
@@ -167,8 +148,88 @@ max_output = 32768
 name = "qwen3.8-flash-next"
 reasoning = true
 
-# Pareto backlog — frontier hosts with no credits today. Uncomment the entry
-# here and add the id to a profile's providers map to make its models selectable.
+# One lane: local inference. qwen3.8-flash-next is the strongest zero-cost model
+# available here, so the orchestrator, the workers and the reviewer all run on it;
+# the measured paid alternatives sat at or below Haiku class, which does not buy an
+# upgrade. Judgment that genuinely exceeds local lives in Claude Code on the Pro
+# plan (Opus, fixed $20, zero marginal), not in a paid pi oracle.
+#
+# Roles differ by effort rather than by model: planning and review get the top
+# effort, implementation the middle, reading the low end. That keeps one model
+# loaded and one cache warm while still spending thinking where it matters.
+[ai.providers.home-ai.preset]
+explorer = "home-ai/qwen3.8-flash-next:low"
+orchestrator = "home-ai/qwen3.8-flash-next:medium"
+researcher = "home-ai/qwen3.8-flash-next:low"
+reviewer = "home-ai/qwen3.8-flash-next:xhigh"
+worker = "home-ai/qwen3.8-flash-next:medium"
+
+[ai.providers.home-ai.tuning]
+cache_warming = "off"
+thinking = "medium"
+
+# The account's own model override. Hand-tuned: the 262k window fits a long
+# working set, so recent turns are kept longer than pi's default, and reserve
+# leaves room for the output cap.
+[ai.providers.home-ai.tuning.compaction]
+keep_recent = 24000
+reserve = 65536
+
+# The local models' reserve: the room their 32k and 64k windows leave for output
+# on this account.
+[ai.providers.home-ai.tuning.local_compaction]
+keep_recent = 20000
+reserve = 16384
+
+[ai.providers.openai]
+api_key_env = "OPENAI_API_KEY"
+auth_keys = ["openai"]
+enabled_models = ["gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-terra", "gpt-6-luna"]
+
+# Paused until a ChatGPT subscription is confirmed: no env-ref auth and no models
+# until then. The preset is paused with it.
+[ai.providers.openai-codex]
+
+[ai.providers.opencode-go]
+api_key_env = "OPENCODE_API_KEY"
+auth_keys = ["opencode-go"]
+enabled_models = ["gpt-6-luna", "glm-5.3", "glm-5.3-flash", "kimi-k3.1-pro", "qwen3.8-max", "deepseek-v4.1-flash"]
+
+# pi-only lane to opencode-go's DeepSeek V4.1 Flash: one model, effort only, so a
+# switch costs nothing marginal ($0.15/$0.60 per 1M) and keeps one cache warm. The
+# levels are the ones this model takes: pi's fetched opencode-go catalogue gives it
+# a thinkingLevelMap of low|high|max, with medium and xhigh null, so the home-ai
+# preset's ladder is mapped onto those three rather than copied.
+# pi_only: opencode-go reaches pi only, so Claude's settings never read this preset.
+# The orchestrator route is listed even here because /preset switches the main
+# session onto the preset.
+[ai.providers.opencode-go.preset]
+explorer = "opencode-go/deepseek-v4.1-flash:low"
+orchestrator = "opencode-go/deepseek-v4.1-flash:high"
+pi_only = true
+researcher = "opencode-go/deepseek-v4.1-flash:low"
+reviewer = "opencode-go/deepseek-v4.1-flash:max"
+worker = "opencode-go/deepseek-v4.1-flash:high"
+
+[ai.providers.opencode-zen]
+api_key_env = "OPENCODE_API_KEY"
+auth_keys = ["opencode", "opencode-zen"]
+enabled_models = ["claude-opus-5-5", "claude-sonnet-5-5", "kimi-k3.1-pro", "glm-5.3", "deepseek-v4.1-flash"]
+# Zen is pi's own `opencode` provider, so its models carry that prefix.
+pi_alias = "opencode"
+
+[ai.providers.openrouter]
+api_key_env = "OPENROUTER_API_KEY"
+auth_keys = ["openrouter"]
+enabled_models = ["anthropic/claude-opus-5.5", "openai/gpt-6.2-astra", "openai/gpt-6.2-sol", "z-ai/glm-5.3", "google/gemini-4-neon", "deepseek/deepseek-v4.1-flash", "openai/gpt-6-luna"]
+
+# ── Excluded and backlog accounts ────────────────────────────────────────────
+# antigravity: absent on purpose — its terms forbid third-party access and account
+# suspensions for third-party clients are documented. Do not re-propose.
+#
+# Pareto backlog — frontier hosts with no credits today. Each becomes its own
+# `[ai.providers.<id>]` table with these keys, an enabled_models list and the id
+# in a host's ai_accounts:
 # zai = { api_key_env = "ZAI_API_KEY", auth_keys = ["zai"] }
 # moonshotai = { api_key_env = "MOONSHOT_API_KEY", auth_keys = ["moonshotai"] }
 # xai = { api_key_env = "XAI_API_KEY", auth_keys = ["xai"] }
@@ -178,8 +239,6 @@ reasoning = true
 # fireworks = { api_key_env = "FIREWORKS_API_KEY", auth_keys = ["fireworks"] }
 # amazon-bedrock: no api_key_env — pi authenticates it through the AWS credential
 # chain, so it needs its own provider wiring, not an env-ref entry like these.
-# cursor: deliberately absent — the `pi-cursor-sdk` package registers that
-# provider itself and owns its own auth (see the work-profile note).
 
 # Pareto backlog — DeepInfra as one more `[ai.providers.deepinfra]` entry with
 # base_url/kind and its models. Costs are DeepInfra's own catalogue

@@ -8,7 +8,7 @@ taps = [
 azure-cli = { description = "Manage Azure resources", name = "Azure CLI", url = "https://github.com/Azure/azure-cli", include = { arch = ["arm64"], toolchains = ["cloud"] } }
 font-meslo-lg-nerd-font = { description = "Monospaced Nerd Font for terminals and editors", name = "Meslo LG Nerd Font", url = "https://github.com/ryanoasis/nerd-fonts", exclude = { mode = ["headless"], type = ["ephemeral"] } }
 
-[brew.personal]
+[brew.personal_apps]
 mas = [
   { description = "Keep-awake utility", id = 937984704, name = "Amphetamine", url = "https://apps.apple.com/app/amphetamine/id937984704" },
   { description = "Printer and scanner utility", id = 1193539993, name = "Brother iPrint&Scan", url = "https://apps.apple.com/app/brother-iprint-scan/id1193539993" },
@@ -24,7 +24,7 @@ mas = [
   { description = "Team messaging", id = 803453959, name = "Slack", url = "https://slack.com" }
 ]
 
-[brew.personal.casks]
+[brew.personal_apps.casks]
 anydesk = { description = "Remote desktop access", name = "AnyDesk", url = "https://anydesk.com" }
 brave-browser = { description = "Privacy-focused web browser", name = "Brave Browser", url = "https://brave.com" }
 calibre = { description = "E-book manager", name = "calibre", url = "https://calibre-ebook.com" }

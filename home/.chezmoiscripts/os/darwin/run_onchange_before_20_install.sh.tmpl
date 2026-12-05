@@ -1,3 +1,4 @@
+{{- includeTemplate "base/headers/script" (dict "root" . "exports" false) -}}
 {{- $macportsEnabled := and (eq .host.distro.family "darwin") (has "macports" (get .host.distro "layers" | default list)) -}}
 {{- $macportsPath := "/opt/local" -}}
 {{- if $macportsEnabled }}

@@ -23,7 +23,9 @@ printf '%s\n\n' "${key}"
 cat <<EOF
 [hosts.${key}]
 label = "work-laptop"
-profile = "personal"
+ai_accounts = ["github-copilot", "cursor"]
+personal_apps = false
+employer_settings = false
 distro = "${distro}"
 toolchains = ${toolchains}
 corporate_ca = false

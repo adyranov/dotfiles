@@ -1,6 +1,8 @@
 {{- /* chezmoi:modify-template */ -}}
-{{- /* pi auth.json: every managed provider points at its environment variable, so a
-  stored literal key is replaced, and a claude_only OAuth lane never survives. */ -}}
+{{- /* pi auth.json: every listed account with an api_key_env points at that
+  environment variable, so a stored literal key is replaced, and a claude_only
+  OAuth lane never survives. */ -}}
+{{- $root := . -}}
 {{- $current := dict -}}
 {{- if and (hasKey .chezmoi "stdin") (not (empty (trim .chezmoi.stdin))) -}}
 {{-   $current = fromJsonc .chezmoi.stdin | default dict -}}
@@ -10,8 +12,13 @@
 {{-     $_ := unset $current $provider -}}
 {{-   end -}}
 {{- end -}}
-{{- $managed := includeTemplate (printf "ai/pi/auth.%s.json" .host.profile) . | fromJson -}}
-{{- range $provider, $envRef := $managed -}}
-{{-   $_ := set $current $provider (dict "type" "api_key" "key" $envRef) -}}
+{{- range $id := dig "host" "ai_accounts" list $root -}}
+{{-   $spec := index $root.ai.providers $id | default dict -}}
+{{-   with get $spec "api_key_env" -}}
+{{-     $env := . -}}
+{{-     range $key := get $spec "auth_keys" | default list -}}
+{{-       $_ := set $current $key (dict "type" "api_key" "key" (printf "$%s" $env)) -}}
+{{-     end -}}
+{{-   end -}}
 {{- end -}}
 {{ toPrettyJson $current }}

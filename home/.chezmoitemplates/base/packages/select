@@ -6,7 +6,7 @@
   matches; exclusion wins. An absent axis or an explicitly empty axis list
   imposes no constraint.
 
-  Axes: profile, os (distro family), distro (the host's distro layers), arch, mode
+  Axes: os (distro family), distro (the host's distro layers), arch, mode
   (interactive|headless from host.interactive), privilege (rootless when
   host.restricted, root otherwise — configured policies, not sudo capability),
   type (host.type), toolchains (any enabled toolchain flag; core is always
@@ -36,7 +36,7 @@
 {{-     fail "selector exclude must be a table of axis = [values]" -}}
 {{-   end -}}
 {{- end -}}
-{{- $axisNames := list "arch" "distro" "mode" "os" "privilege" "profile" "toolchains" "type" -}}
+{{- $axisNames := list "arch" "distro" "mode" "os" "privilege" "toolchains" "type" -}}
 {{- $enums := dict
       "mode" (list "interactive" "headless")
       "privilege" (list "root" "rootless")
@@ -49,7 +49,6 @@
       so an entry scoped to a layer such as macports selects. */ -}}
 {{- $distroLayers := get $root.host.distro "layers" | default (list $root.host.distro.id) -}}
 {{- $axisValues := dict
-      "profile" (printf "%s" (index $root.host "profile" | default ""))
       "os" (printf "%s" $root.host.distro.family)
       "distro" (printf "%s" $root.host.distro.id)
       "arch" (printf "%s" $root.host.arch)

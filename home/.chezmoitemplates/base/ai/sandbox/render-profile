@@ -3,8 +3,9 @@
   The profile extends the agent's upstream pack (ai.sandbox.agents.<agent>.pack)
   and ai.sandbox.extends, and adds only the overlay from sandbox.toml:
   filesystem allow/read paths, per-file grants, the agent-join socket directory,
-  the flattened egress allowlist, the agent's credential routes, and the env
-  deny globs.
+  the egress allowlist (the sandbox floor, the agent's own list and each listed
+  account's endpoint host), the agent's credential routes, and the env deny
+  globs.
 
   Args (dict): root — template data root; agent — agent name.
 */ -}}
@@ -30,7 +31,20 @@
 {{-   if $paths -}}{{- $_ := set $fs $k ($paths | uniq | sortAlpha) -}}{{- end -}}
 {{- end -}}
 
-{{- $hosts := includeTemplate "base/ai/sandbox/allow-domains" (dict "root" $root "agent" $agent) | mustFromJson -}}
+{{- /* Flatten ai.sandbox.allow_domain, the optional agent allow_domain, and the
+      host each listed account's base_url names, with the scheme, port and path
+      stripped (http://infer01:8080/v1 grants infer01). The floor is literal in
+      sandbox.toml; an account's egress host is the one grant that follows the
+      account. */ -}}
+{{- $hosts := list -}}
+{{- range $_, $list := (index $s "allow_domain" | default dict) -}}{{- $hosts = concat $hosts $list -}}{{- end -}}
+{{- $hosts = concat $hosts (index $a "allow_domain" | default list) -}}
+{{- range $id := dig "host" "ai_accounts" list $root -}}
+{{-   with get (index $root.ai.providers $id | default dict) "base_url" -}}
+{{-     $hosts = append $hosts (regexReplaceAll "^(?:[A-Za-z][A-Za-z0-9+.-]*://)?([^/:]+).*$" . "${1}") -}}
+{{-   end -}}
+{{- end -}}
+{{- $hosts = $hosts | uniq | sortAlpha -}}
 
 {{- /* Localhost ports reachable past the proxy are literal in sandbox.toml. */ -}}
 {{- $ports := index $s "open_port" | default list -}}

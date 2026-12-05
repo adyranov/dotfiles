@@ -3,10 +3,12 @@
 # holds only the overlay: egress allowlist, credential routes, env deny
 # globs, and the per-agent paths this repo relocates. Plain TOML only.
 #
-# Egress rules — this file is the only place a host is added:
+# Egress rules — the floor is here, and an AI account adds its own host:
 #
 # - The base groups in [ai.sandbox.allow_domain] are the floor for every agent; an
 # agent's own allow_domain list adds to it and never replaces it.
+# - A host one AI account needs is the host its `base_url` in ai/models.toml names,
+# so the grant follows the account and reaches only the hosts that list it.
 # - Nothing crosses between agents: an agent's list is read for that agent alone.
 # The provider groups exist for git and mise transport, so they stay in the floor
 # rather than becoming one agent's grant.
@@ -272,9 +274,6 @@ js_cdns = [
   "unpkg.com"
 ]
 kubernetes_release = ["*.k3s.io", "dl.k8s.io", "get.helm.sh"]
-# The personal profile's LAN inference endpoint. A host, not a port: the local
-# gateway is reached on open_port.
-local_inference = ["infer01"]
 models_catalog = ["models.dev", "pi.dev"]
 registries = [
   "*.crates.io",

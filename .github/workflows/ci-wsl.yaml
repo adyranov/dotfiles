@@ -31,7 +31,7 @@ jobs:
         id: restore-wsl-apt
         with:
           path: \\wsl$\Ubuntu-24.04\var\cache\apt\archives
-          key: wsl-apt-${{ hashFiles('home/.chezmoidata/repositories.toml', 'home/.chezmoidata/base/packages/*.toml', 'home/.chezmoidata/os/ubuntu/**', 'home/.chezmoitemplates/os/ubuntu/**', 'home/.chezmoiscripts/os/ubuntu/**', 'home/.chezmoiscripts/before/run_onchange_before_20_install.sh.tmpl') }}
+          key: wsl-apt-${{ hashFiles('home/.chezmoidata/repositories.toml', 'home/.chezmoidata/base/packages/*.toml', 'home/.chezmoidata/os/ubuntu/**', 'home/.chezmoiscripts/os/ubuntu/**') }}
           restore-keys: wsl-apt-
       - name: Run install.sh
         shell: wsl-bash {0}

@@ -1,3 +1,4 @@
+{{- includeTemplate "base/headers/script" (dict "root" . "exports" false) -}}
 {{- $repos := .repositories.fedora -}}
 
 dnf_repo_configured() {

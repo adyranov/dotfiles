@@ -1,8 +1,11 @@
+# Shared skill libraries and the packages they ship. `pi_package` is the pi package
+# spec (npm:<name>): it cannot be derived from the repo slug, because the npm scope
+# is not the GitHub owner.
 [ai.libraries.repositories]
 compound-engineering = { ref = "main", repo = "EveryInc/compound-engineering-plugin" }
 engram = { ref = "main", repo = "Gentleman-Programming/engram" }
 karpathy = { ref = "main", repo = "multica-ai/andrej-karpathy-skills" }
-ponytail = { ref = "main", repo = "DietrichGebert/ponytail" }
+ponytail = { pi_package = "npm:@dietrichgebert/ponytail", ref = "main", repo = "DietrichGebert/ponytail" }
 
 [ai.libraries.skills.compound-engineering]
 include = [

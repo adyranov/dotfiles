@@ -1,3 +1,4 @@
+{{- includeTemplate "base/headers/script" (dict "root" . "exports" false) -}}
 
 echo "🛠️ Installing DNF packages…"
 sudo dnf -y install --setopt=install_weak_deps=False {{ includeTemplate "base/packages/collect-packages" (dict "root" . "manager" "system" "format" "install") }}

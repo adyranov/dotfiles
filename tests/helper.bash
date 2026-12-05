@@ -20,7 +20,7 @@ assert_symlink_resolves() {
   [ "$actual" = "$(readlink -f "$expected")" ] || fail "symlink $link -> $actual (want $expected)"
 }
 
-# Render a chezmoi source template against an optional host/profile override JSON.
+# Render a chezmoi source template against an optional host override JSON.
 render_with_data() {
   local src="$1" out="$2" override="${3:-}"
   if [ -n "$override" ]; then
