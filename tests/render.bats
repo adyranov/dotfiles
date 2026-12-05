@@ -705,14 +705,27 @@ PY
   # models.json carries an OpenAI-compatible account only where the host lists it,
   # and always the local catalog.
   render_with_data "$models" "$out/models-home.json" "$home_accts"
-  jq -e '(.providers["home-ai"].models | length == 1) and (.providers.local.models | length > 0)' "$out/models-home.json" >/dev/null \
+  jq -e '(.providers["home-ai"].models | length == 1) and (.providers["home-ai"].baseUrl == "http://infer01:8080/v1")
+    and (.providers.local.models | length > 0)' "$out/models-home.json" >/dev/null \
     || fail "the home host lost its endpoint account or the local catalog"
+  # A keyed account renders the env reference, never a literal and never the
+  # no-auth sentinel the unkeyed ones get.
+  jq -e '.providers["home-ai"].apiKey == "$HOME_AI_API_KEY"' "$out/models-home.json" >/dev/null \
+    || fail "the home host's account apiKey is not the env reference: $(jq -c '.providers["home-ai"].apiKey' "$out/models-home.json")"
   render_with_data "$models" "$out/models-employer.json" '{"host":{"ai_accounts":["github-copilot","cursor"]}}'
   jq -e '(.providers | has("home-ai") | not) and (.providers | keys | sort == ["anthropic","local"])' "$out/models-employer.json" >/dev/null \
     || fail "the employer host's models.json names an account it does not list"
   render_with_data "$models" "$out/models-none.json" '{"host":{"ai_accounts":[]}}'
   jq -e '(.providers.anthropic.baseUrl == "http://127.0.0.1:1") and (.providers | has("home-ai") | not)' "$out/models-none.json" >/dev/null \
     || fail "a host with no accounts lacks the dead Anthropic endpoint or kept the home-ai provider"
+
+  # Whatever a host lists, no rendered apiKey is a secret: only pi's sentinels or
+  # the $ENV_VAR reference.
+  local f
+  for f in "$out/models-home.json" "$out/models-employer.json" "$out/models-none.json"; do
+    jq -e '[.providers[].apiKey] | all(. == "no-auth" or . == "local" or . == "disabled" or test("^\\$[A-Z][A-Z0-9_]*$"))' "$f" >/dev/null \
+      || fail "a rendered apiKey is neither a sentinel nor an env reference: $(jq -c '[.providers[].apiKey]' "$f")"
+  done
 
   # extensions/* ignores everything else in pi's agent dir, so an extension is only
   # managed if it is re-included by name.
@@ -780,9 +793,15 @@ PY
     || fail "pi auth did not normalize the managed provider"
   render_modify_with_stdin "$REPO_ROOT/home/private_dot_config/exact_pi/exact_agent/modify_private_auth.json" '' "$out/pi-auth-empty.json" "$home_accts"
   jq -e '
-    (keys == ["deepseek","google","openai","opencode","opencode-go","opencode-zen","openrouter"])
+    (keys == ["deepseek","google","home-ai","openai","opencode","opencode-go","opencode-zen","openrouter"])
+    and ."home-ai" == {"type":"api_key","key":"$HOME_AI_API_KEY"}
     and (to_entries | all(.value.type == "api_key" and (.value.key | startswith("$"))))
   ' "$out/pi-auth-empty.json" >/dev/null || fail "empty stdin did not yield exactly the listed accounts' auth keys"
+  # A stored literal is replaced by its env reference, so no auth key is a secret.
+  for f in "$out/pi-auth.json" "$out/pi-auth-empty.json"; do
+    jq -e '[to_entries[] | select(.value.type == "api_key") | .value.key] | all(test("^\\$[A-Z][A-Z0-9_]*$"))' "$f" >/dev/null \
+      || fail "an auth entry's key is not an env reference: $(jq -c '[to_entries[] | .value.key]' "$f")"
+  done
   render_modify_with_stdin "$REPO_ROOT/home/private_dot_config/exact_pi/exact_agent/modify_private_auth.json" '' "$out/pi-auth-employer.json" '{"host":{"ai_accounts":["github-copilot","cursor"]}}'
   jq -e '. == {}' "$out/pi-auth-employer.json" >/dev/null || fail "a host with no env-ref account rendered an auth entry"
 
@@ -828,6 +847,14 @@ PY
   # deepseek/openrouter/opencode provider phantoms route to pi only.
   jq -e '(.network.credentials // []) | sort == ["brave","deepseek","exa","github","github_git","opencode","openrouter"]' "$BATS_TEST_TMPDIR/nono-pi.json" >/dev/null
   jq -e '(.network.credentials // []) | sort == ["github","github_git"]' "$BATS_TEST_TMPDIR/nono-claude.json" >/dev/null
+  # The endpoint authenticates over plain http, and nono refuses a non-loopback
+  # upstream that is not HTTPS, so home-ai ships no credential route at all — not
+  # even on the host that lists it. pi's auth.json still names $HOME_AI_API_KEY,
+  # but deny_vars drops *_KEY inside the sandbox, so that reference resolves to
+  # nothing: the key reaches pi only outside it, until infer01 serves TLS.
+  jq -e '((.network.credentials // []) | index("home-ai") == null)
+    and ((.network.custom_credentials // {}) | has("home-ai") | not)' "$BATS_TEST_TMPDIR/nono-pi.json" >/dev/null \
+    || fail "the pi profile carries a home-ai credential route nono cannot serve"
   jq -e '.network.custom_credentials | (.deepseek.credential_key == "env://DEEPSEEK_API_KEY")
     and (.opencode.credential_key == "env://OPENCODE_API_KEY") and (.openrouter.credential_key == "env://OPENROUTER_API_KEY")
     and (.github.credential_key == "env://GITHUB_TOKEN") and (.brave.credential_key == "env://BRAVE_SEARCH_API_KEY")
