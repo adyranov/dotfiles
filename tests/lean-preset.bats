@@ -5,14 +5,20 @@ load 'helper'
 
 # The extension reads presets.json from pi's agent root by walking up from its own
 # module path, so a scratch agent dir is enough: no pi runtime and no network.
-@test "pi /preset switches the session, stamps subagent routes and persists its choice" {
+@test "pi /preset switches the session, stamps subagent routes, persists its choice and warns only on a missing file" {
   require_cmd node
   local src="$REPO_ROOT/home/private_dot_config/exact_pi/exact_agent/extensions/lean-preset/index.ts"
-  local agent="$BATS_TEST_TMPDIR/agent" bare="$BATS_TEST_TMPDIR/bare"
+  local agent="$BATS_TEST_TMPDIR/agent" bare="$BATS_TEST_TMPDIR/bare" empty="$BATS_TEST_TMPDIR/empty" broken="$BATS_TEST_TMPDIR/broken"
   assert_file_exists "$src"
-  mkdir -p "$agent/extensions/lean-preset" "$bare/extensions/lean-preset"
+  mkdir -p "$agent/extensions/lean-preset" "$bare/extensions/lean-preset" "$empty/extensions/lean-preset" "$broken/extensions/lean-preset"
   cp "$src" "$agent/extensions/lean-preset/index.ts"
   cp "$src" "$bare/extensions/lean-preset/index.ts"
+  cp "$src" "$empty/extensions/lean-preset/index.ts"
+  cp "$src" "$broken/extensions/lean-preset/index.ts"
+  # A host that lists no account with a preset renders an empty route table, which is
+  # not the same thing as a presets.json that is missing.
+  printf '{}\n' >"$empty/presets.json"
+  printf '{"free": ' >"$broken/presets.json"
   cat >"$agent/presets.json" <<'EOF'
 {
   "free": {
@@ -142,6 +148,19 @@ EOF
     if ("model" in bareCall.input) bad("missing presets.json invented a route");
     await bare.commands.preset.handler("free", ctx([]));
     if (bare.api.changes.length) bad("/preset switched models without presets.json");
+
+    // The warning is about a file that cannot be read, never about an empty table.
+    notices.length = 0;
+    await bare.events.get("session_start")({}, ctx([]));
+    if (!notices.some((n) => n.includes("no presets.json"))) bad("a missing presets.json did not warn");
+    const empty = stub((await import("'"$empty"'/extensions/lean-preset/index.ts")).default);
+    notices.length = 0;
+    await empty.events.get("session_start")({}, ctx([]));
+    if (notices.some((n) => n.includes("no presets.json"))) bad("an empty route table warned as if the file were missing");
+    const broken = stub((await import("'"$broken"'/extensions/lean-preset/index.ts")).default);
+    notices.length = 0;
+    await broken.events.get("session_start")({}, ctx([]));
+    if (!notices.some((n) => n.includes("no presets.json"))) bad("an unreadable presets.json did not warn");
   '
   [ "$status" -eq 0 ] || fail "pi /preset behavior checks failed: $output"
 }

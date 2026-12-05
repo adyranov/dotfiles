@@ -1,8 +1,8 @@
 {{- $root := . -}}
-{{- $profileKey := dig "host" "profile" "" $root -}}
 {{- $darwinBrew := dig "brew" "darwin" dict $root -}}
-{{- $profileBrew := dig "brew" $profileKey dict $root -}}
-{{- $brew := mergeOverwrite (dict) (deepCopy $darwinBrew) (deepCopy $profileBrew) -}}
+{{- $personalBrew := dict -}}
+{{- if dig "host" "personal_apps" false $root -}}{{- $personalBrew = dig "brew" "personal_apps" dict $root -}}{{- end -}}
+{{- $brew := mergeOverwrite (dict) (deepCopy $darwinBrew) (deepCopy $personalBrew) -}}
 
 {{- $taps := index $brew "taps" | default list -}}
 {{- $brewPkgs := includeTemplate "base/packages/collect-packages" (dict "root" . "manager" "brew" "format" "install") | trim -}}
@@ -11,7 +11,7 @@
 {{-   $brews = concat (splitList " " $brewPkgs) $brews -}}
 {{- end -}}
 {{- $caskMap := dict -}}
-{{- range $caskLayer := list $darwinBrew $profileBrew -}}
+{{- range $caskLayer := list $darwinBrew $personalBrew -}}
 {{-   range $name, $entry := (index $caskLayer "casks" | default dict) -}}
 {{-     $merged := dict -}}
 {{-     if hasKey $caskMap $name -}}

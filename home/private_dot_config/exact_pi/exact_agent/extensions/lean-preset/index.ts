@@ -19,11 +19,16 @@ function readJson(path) {
 }
 
 // presets.json sits at pi's agent root while this file's own depth depends on how
-// pi discovered it, so walk the plausible depths.
+// pi discovered it, so walk the plausible depths. `presetsFileFound` separates a
+// file that is missing or unreadable from one that carries no preset: a host with
+// no pi account renders an empty table, and that is not a warning.
+let presetsFileFound = false;
+
 function loadPresets(extDir) {
   for (let up = 0; up < 3; up += 1) {
     const file = readJson(join(extDir, ...Array(up).fill(".."), "presets.json"));
     if (!file || typeof file !== "object") continue;
+    presetsFileFound = true;
     const presets = Object.fromEntries(
       Object.entries(file).filter(([, routes]) => routes && typeof routes === "object" && Object.keys(routes).length > 0),
     );
@@ -156,7 +161,7 @@ export default function leanPreset(pi) {
     ctx = startCtx;
     restorePreset();
     resolveActive();
-    if (names.length === 0) startCtx.ui.notify("lean-preset: no presets.json, /preset has nothing to switch to", "warning");
+    if (!presetsFileFound) startCtx.ui.notify("lean-preset: no presets.json, /preset has nothing to switch to", "warning");
   });
 
   for (const event of ["model_select", "thinking_level_select"]) {

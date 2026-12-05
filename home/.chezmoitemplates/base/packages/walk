@@ -3,10 +3,10 @@
   Walks every enabled toolchain (core + any flags in `.toolchains` that are
   true) and per package id merges one logical entry from the layers in order:
   `packages.base`, `packages.os.<host.distro.family>`, `packages.os.<layer>`
-  for every entry of `host.distro.layers` not already applied, then
-  `packages.profile.<profile>`. Every layer is optional, and a later layer
-  replaces only the fields it sets: an absent key inherits, and an `include`
-  or `exclude` replaces the earlier selector wholesale.
+  for every entry of `host.distro.layers` not already applied. Every layer is
+  optional, and a later layer replaces only the fields it sets: an absent key
+  inherits, and an `include` or `exclude` replaces the earlier selector
+  wholesale.
 
   The merged entry's selection runs through `base/packages/select`, `manager`
   is emitted exactly as declared (default "system") and must be supported, and
@@ -31,7 +31,6 @@
 {{-   if $enabled -}}{{- $enabledToolchains = append $enabledToolchains $toolName -}}{{- end -}}
 {{- end -}}
 
-{{- $profileKey := "" -}}{{- if hasKey $root.host "profile" -}}{{- $profileKey = $root.host.profile -}}{{- end -}}
 {{- $osPackages := index $root.packages "os" | default dict -}}
 {{- $layerMaps := list (index $root.packages "base" | default dict) -}}
 {{- $applied := list -}}
@@ -41,7 +40,6 @@
 {{-     $layerMaps = append $layerMaps (index $osPackages $name | default dict) -}}
 {{-   end -}}
 {{- end -}}
-{{- $layerMaps = append $layerMaps (index (index $root.packages "profile" | default dict) $profileKey | default dict) -}}
 
 {{- $validManagers := list "system" "brew" "macports" "mise" "helm" "external" -}}
 {{- $result := list -}}
