@@ -456,6 +456,19 @@ env_var = "OPENROUTER_API_KEY"
 inject_header = "authorization"
 upstream = "https://openrouter.ai"
 
+# TEMPORARY: the pi sandbox receives the real HOME_AI_API_KEY. deny_vars beats
+# allow_vars inside nono, so `*_KEY` still strips the key from every agent env;
+# env_credentials is injected after that filtering, which is the only route that
+# survives without narrowing deny_vars. The key only opens the home inference
+# endpoint. Once infer01 serves HTTPS the fix is two changes here: a
+# [ai.sandbox.credentials.home-ai] route, and deleting this table.
+# `account` scopes the entry the way an egress host is scoped — only the hosts
+# that list home-ai get it — and `agents` keeps it to pi.
+[ai.sandbox.env_credentials.HOME_AI_API_KEY]
+account = "home-ai"
+agents = ["pi"]
+source = "env://HOME_AI_API_KEY"
+
 [ai.sandbox.set_vars]
 # Skip /etc/gitconfig (unreadable under Linux Landlock) and isolate caches under ~/.cache.
 GIT_CONFIG_NOSYSTEM = "1"

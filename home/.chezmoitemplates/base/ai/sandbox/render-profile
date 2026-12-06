@@ -69,6 +69,17 @@
 {{- range $k, $v := (index $s "set_vars" | default dict) -}}
 {{-   $_ := set $setVars $k (ternary (printf "%s/%s" $home (trimPrefix "~/" $v)) $v (hasPrefix "~/" $v)) -}}
 {{- end -}}
+{{- /* Env exemption (nono env_credentials): deny_vars beats allow_vars, so a
+      variable the agent must hold is injected after that filtering. `account`
+      scopes an entry to the hosts that list it; no entry means no map at all. */ -}}
+{{- $envCreds := dict -}}
+{{- range $name, $c := (index $s "env_credentials" | default dict) -}}
+{{-   $account := index $c "account" -}}
+{{-   if and (has $agent (index $c "agents" | default list)) (or (not $account) (has $account (dig "host" "ai_accounts" list $root))) -}}
+{{-     $_ := set $envCreds (index $c "source") $name -}}
+{{-   end -}}
+{{- end -}}
+
 {{- $envCfg := dict "deny_vars" (concat (index $s "deny_vars" | default list) (index $a "deny_vars" | default list) | uniq | sortAlpha) -}}
 {{- if $setVars -}}{{- $_ := set $envCfg "set_vars" $setVars -}}{{- end -}}
 {{- if index $s "case_insensitive_vars" -}}{{- $_ := set $envCfg "case_insensitive_vars" true -}}{{- end -}}
@@ -79,4 +90,5 @@
       "network" $network
       "environment" $envCfg
 -}}
+{{- if $envCreds -}}{{- $_ := set $profile "env_credentials" $envCreds -}}{{- end -}}
 {{- $profile | toPrettyJson -}}
