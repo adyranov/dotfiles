@@ -849,12 +849,24 @@ PY
   jq -e '(.network.credentials // []) | sort == ["github","github_git"]' "$BATS_TEST_TMPDIR/nono-claude.json" >/dev/null
   # The endpoint authenticates over plain http, and nono refuses a non-loopback
   # upstream that is not HTTPS, so home-ai ships no credential route at all — not
-  # even on the host that lists it. pi's auth.json still names $HOME_AI_API_KEY,
-  # but deny_vars drops *_KEY inside the sandbox, so that reference resolves to
-  # nothing: the key reaches pi only outside it, until infer01 serves TLS.
+  # even on the host that lists it. pi's auth.json names $HOME_AI_API_KEY and the
+  # real value reaches pi through env_credentials below, not through a route,
+  # until infer01 serves TLS.
   jq -e '((.network.credentials // []) | index("home-ai") == null)
     and ((.network.custom_credentials // {}) | has("home-ai") | not)' "$BATS_TEST_TMPDIR/nono-pi.json" >/dev/null \
     || fail "the pi profile carries a home-ai credential route nono cannot serve"
+  # nono cannot exempt one variable from deny_vars, so the key pi needs inside the
+  # sandbox arrives as an env_credentials grant: the listing account's own key, on
+  # the pi profile only.
+  jq -e '.env_credentials == {"env://HOME_AI_API_KEY":"HOME_AI_API_KEY"}' "$BATS_TEST_TMPDIR/nono-pi.json" >/dev/null \
+    || fail "the pi profile did not render the home-ai env credential: $(jq -c '.env_credentials' "$BATS_TEST_TMPDIR/nono-pi.json")"
+  # Every entry names a variable, never a value: the key is the env:// source and
+  # the value the name nono reads, so no secret can land in a rendered profile.
+  jq -e '.env_credentials | to_entries
+    | all((.key | startswith("env://")) and (.value | test("^[A-Z][A-Z0-9_]*$")))' "$BATS_TEST_TMPDIR/nono-pi.json" >/dev/null \
+    || fail "an env_credentials entry is not an environment reference: $(jq -c '.env_credentials' "$BATS_TEST_TMPDIR/nono-pi.json")"
+  jq -e '(. | has("env_credentials")) | not' "$BATS_TEST_TMPDIR/nono-claude.json" >/dev/null \
+    || fail "the claude profile rendered an env credential"
   jq -e '.network.custom_credentials | (.deepseek.credential_key == "env://DEEPSEEK_API_KEY")
     and (.opencode.credential_key == "env://OPENCODE_API_KEY") and (.openrouter.credential_key == "env://OPENROUTER_API_KEY")
     and (.github.credential_key == "env://GITHUB_TOKEN") and (.brave.credential_key == "env://BRAVE_SEARCH_API_KEY")
@@ -888,6 +900,11 @@ PY
   render_with_data "$REPO_ROOT/home/private_dot_config/nono/exact_profiles/pi.json.tmpl" "$BATS_TEST_TMPDIR/nono-employer.json" '{"host":{"arch":"arm64","distro":{"family":"darwin","id":"darwin"},"ai_accounts":["github-copilot","cursor"]}}'
   jq -e '(.network.allow_domain // []) | index("infer01") == null' "$BATS_TEST_TMPDIR/nono-employer.json" >/dev/null \
     || fail "a host that does not list home-ai was granted its endpoint host"
+  # The exemption is additive: a host that does not list home-ai gets no key, and
+  # the blanket *_KEY deny survives on every profile either way.
+  jq -e '(. | has("env_credentials") | not)
+    and ((.environment.deny_vars // []) | index("*_KEY") != null)' "$BATS_TEST_TMPDIR/nono-employer.json" >/dev/null \
+    || fail "the employer pi profile dropped the *_KEY deny or rendered a home-ai key"
   jq -e --arg p "$HOME/.local/state/pi" '(.filesystem.allow // []) | index($p) != null' "$BATS_TEST_TMPDIR/nono-employer.json" >/dev/null \
     || fail "the rendered pi profile filesystem.allow lacks $HOME/.local/state/pi"
 }
