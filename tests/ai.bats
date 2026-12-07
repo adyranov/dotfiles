@@ -716,7 +716,7 @@ STUB
   [ -f "$HOME/.ssh/config" ] || skip "~/.ssh/config absent; cannot verify SSH read denial"
   local runtime_dir="$BATS_TEST_TMPDIR/runtime"
   mkdir -p "$runtime_dir"
-  run "$tout" 20 env XDG_RUNTIME_DIR="$runtime_dir" NONO_NO_SAVE_PROMPT=1 nono run --profile pi --allow-cwd -- \
+  run "$tout" 20 env HOME_AI_API_KEY=sandbox-probe XDG_RUNTIME_DIR="$runtime_dir" NONO_NO_SAVE_PROMPT=1 nono run --profile pi --allow-cwd -- \
     sh -c '
       echo nono-canary
       cat "$HOME/.ssh/config" >/dev/null 2>&1 && echo ssh-readable
@@ -749,7 +749,7 @@ STUB
     [ -f "$HOME/.config/nono/profiles/${agent}.json" ] || continue
     [ -d "$HOME/.config/nono/packages/nolabs-ai/${agent}" ] || continue
     ran=1
-    run bash -c 'cd "$1" && "$2" 30 env XDG_RUNTIME_DIR="$3" NONO_NO_SAVE_PROMPT=1 nono run -s --profile "$4" --allow-cwd -- \
+    run bash -c 'cd "$1" && "$2" 30 env HOME_AI_API_KEY=sandbox-probe XDG_RUNTIME_DIR="$3" NONO_NO_SAVE_PROMPT=1 nono run -s --profile "$4" --allow-cwd -- \
       sh -c "git status --short && git config --list >/dev/null && node --version >/dev/null && echo smoke-ok"' \
       _ "$repo" "$tout" "$runtime_dir" "$agent"
     [[ "$output" == *"smoke-ok"* ]] || fail "$agent sandbox: the git/node smoke failed: $output"
