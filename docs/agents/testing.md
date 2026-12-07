@@ -1,24 +1,44 @@
 # Tests and validation
 
-Bats suites live in `tests/` and never deploy to `$HOME`. Write a case in the suite that owns the behavior, and keep it concise.
+Bats suites live in `tests/` and never deploy to `$HOME`.
+
+## Policy
+
+Test only behavior something else depends on (rendered tool configs, guard/sandbox denials, package routing, profile/key handling). A refactor adds no tests and passes existing ones unchanged. One case per behavior, with a failure message naming what broke; removing a feature removes its tests.
 
 | To change or cover | Edit |
 | --- | --- |
-| Template rendering, non-interactive init, AI cross-refs, the OS/arch/host-field render matrix | `tests/render.bats` |
-| Applied package state, aggregate CLI smoke, Intel MacPorts vs ARM Homebrew routing | `tests/packages.bats` |
-| DCG guards, the `agent` launcher, rendered nono profiles, harness parity, live sandbox probes | `tests/ai.bats` |
-| A pi extension's behavior (footer, usage report) | `tests/pi-usage.bats` |
-| The pi `/preset` extension's behavior (session switch, subagent routes, persisted choice) | `tests/lean-preset.bats` |
-| The `llm` command (engine selection, config, serve/stop/status/logs, pull, bench) | `tests/llm.bats` |
+| Template rendering, init, profiles/keys, AI cross-refs, OS/arch/distro render matrix | `tests/render.bats` |
+| Applied packages, CLI smoke, Intel MacPorts vs ARM Homebrew routing | `tests/packages.bats` |
+| DCG guards, `agent` launcher, nono profiles, harness parity, live sandbox probes | `tests/ai.bats` |
+| Pi footer and `/usage` extensions | `tests/pi-usage.bats` |
+| Pi `/preset` extension | `tests/lean-preset.bats` |
+| `llm` CLI (engine, config, serve/stop/status/logs, pull, bench) | `tests/llm.bats` |
 | Applied XDG config, git defaults, shell behavior, `chezmoi data` | `tests/config.bats` |
-| CI log-to-annotation script (`.github/scripts/annotate-suite-failures.sh`) | `tests/ci-annotate.bats` |
+| CI failure annotator (`.github/scripts/annotate-suite-failures.sh`) | `tests/ci-annotate.bats` |
 | Shared setup and assertions | `tests/helper.bash` |
-| Where a change needs a test | a behavior change gets a case in the owning suite; documentation-only changes need none |
 
-- Commands: `mise run test` runs every suite; `mise run test -- tests/render.bats` one suite; `--filter-tags suite:ai` a tag; `--filter 'git config'` a name regex; `--count` the discovered total.
-- Timeouts are mandatory: `mise run test` caps a run at 120s with a 10s kill-after (`CHECK_DOTFILES_SUITE_TIMEOUT` overrides; CI uses 240 in the fast PR job, 420 in the full matrix, 600 in WSL). A suite that overruns is a suite bug — keep aggregate probes bounded.
-- Invariants only: a few high-value invariants or one aggregate smoke beat exhaustive assertions; keep standalone cases for corner cases (manager routing, rejected Brewfile entries, render failures, parity invariants).
-- No source-text tests: assert on rendered output and behavior, never on another source file's text or line order. Narrow data-hygiene invariants over source data (no template directives in `.chezmoidata`) are allowed.
-- CI (`.github/workflows/ci.yaml`) runs one Linux job on pull requests: `mise run lint`, then a core-only `./install.sh --data=false` and `mise run test`; the full host (all toolchains), container and WSL matrix runs weekly and on dispatch. A case that needs a non-core toolchain must skip, not fail, under that core-only install (`toolchain_enabled`).
-- CI failures are published as check-run annotations (`if: failure()` steps run `.github/scripts/annotate-suite-failures.sh` over the step's `$RUNNER_TEMP/suite.log`), so an agent can read what failed from the check-runs API without the raw job log.
-- Validate in the user's terminal: `chezmoi doctor`, targeted `chezmoi diff` / `chezmoi apply --dry-run`, `chezmoi verify`; source-only rendering: `chezmoi --source . execute-template -f <source>`.
+## Commands & Tiers
+
+- `mise run test` — fast tier (`!slow`, 20 s cap).
+- `mise run test --all` — full suite (120 s cap).
+- Scoped runs (`mise run test -- tests/render.bats`, `--filter '<regex>'`, `--filter-tags <tag>`) drop `!slow` and use the 120 s cap.
+- Tag `slow` on anything that exceeds the fast budget (per-file subprocesses, applied packages, network, live sandboxes). `CHECK_DOTFILES_SUITE_TIMEOUT` overrides the cap (CI uses 240 s fast, 420 s host, 600 s WSL); an overrun is a suite bug.
+
+## Rules
+
+- **Invariants only**: prefer concise invariants or one aggregate smoke over exhaustive checks; keep standalone cases for corner cases (manager routing, rejected Brewfile entries, render failures, parity).
+- **No source-text tests**: assert rendered output and behavior, never source formatting or line order (narrow `.chezmoidata` hygiene checks are allowed).
+- Non-core cases must skip, not fail, under `PROFILE=minimal` (`toolchain_enabled`).
+
+## Ready for review & CI
+
+Changes touching install/OS scripts, package tables, sandbox/launcher, shell startup, or profiles/keys require full CI regression (local `mise run test --all` covers only one host):
+
+1. Run `mise run ci` (all cells).
+2. Re-run only failed cells on the fixing commit (`mise run ci docker-archlinux`).
+3. Finish with one green `mise run ci` across all cells on that commit.
+
+CI (`.github/workflows/ci.yaml`) runs `mise run lint` + fast tier (`PROFILE=minimal`) on PRs, and full regression (`PROFILE=full`, `mise run test --all`) across host, container, and WSL cells on `push` to `main`, weekly, and dispatch. Failed steps emit check-run annotations via `.github/scripts/annotate-suite-failures.sh` over `$RUNNER_TEMP/suite.log`.
+
+Validate locally in the user's terminal: `chezmoi doctor`, `chezmoi diff` / `chezmoi apply --dry-run`, `chezmoi verify`; source-only render: `chezmoi --source . execute-template -f <source>`.
