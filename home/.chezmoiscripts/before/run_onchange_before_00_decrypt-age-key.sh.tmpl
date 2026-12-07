@@ -1,23 +1,43 @@
-{{- if .secrets.age -}}
+{{- $profileDir := dig "profile" "dir" "" . -}}
+{{- /* A config that predates profiles names no key, so there is nothing to sync. */ -}}
+{{- if and $profileDir .secrets.age -}}
 {{- includeTemplate "base/headers/script" (dict "root" . "exports" false) -}}
-{{- $encryptedKey := joinPath .host.source ".keys/chezmoi.txt.age" -}}
+{{- $encryptedKey := joinPath $profileDir "key.txt.age" -}}
 {{- $decryptedKey := joinPath .host.home ".config/age/chezmoi.txt" -}}
-{{- if (stat $encryptedKey) }}
-# Hash: {{ include $encryptedKey | sha256sum }}
-{{- end }}
-{{- if not (stat $decryptedKey) }}
+{{- $keyHash := include $encryptedKey | sha256sum -}}
+# Hash: {{ $keyHash }}
+{{- $st := stat $decryptedKey -}}
+{{- if or (not $st) (eq (dig "size" 0 $st | int) 0) }}
 # TargetMissing: true
 {{- end }}
 
-if [ ! -f "{{ $decryptedKey }}" ]; then
-    echo "🔐 Decrypting age key: {{ $encryptedKey }}"
-    mkdir -p -m 700 "{{ .host.home }}/.config/age"
-    if chezmoi age decrypt -p --output "{{ $decryptedKey }}" "{{ $encryptedKey }}"; then
-        chmod 600 "{{ $decryptedKey }}"
-        echo "✅ Wrote key to {{ $decryptedKey }} (0600)"
-    else
-        echo "❌ Failed to decrypt age key." >&2
-        exit 1
-    fi
+# The recorded hash decides, not this script's run: two profiles that share one
+# key leave the identity and its passphrase prompt alone.
+identity="{{ $decryptedKey }}"
+key="{{ $encryptedKey }}"
+hash="{{ $keyHash }}"
+tmp="$identity.new"
+recorded=""
+if [ -f "$identity" ] && [ -f "$identity.sha256" ]; then
+    recorded="$(cat "$identity.sha256")"
 fi
+if [ "$recorded" = "$hash" ] && [ -s "$identity" ]; then
+    exit 0
+fi
+mkdir -p -m 700 "{{ .host.home }}/.config/age"
+if chezmoi age decrypt -p --output "$tmp" "$key"; then
+    chmod 600 "$tmp"
+    mv -f "$tmp" "$identity"
+    printf '%s\n' "$hash" >"$identity.sha256"
+    echo "✅ Wrote key to $identity (0600)"
+else
+    rm -f "$tmp"
+    echo "❌ Failed to decrypt age key." >&2
+    exit 1
+fi
+{{- else if $profileDir -}}
+{{- includeTemplate "base/headers/script" (dict "root" . "exports" false) -}}
+{{- $decryptedKey := joinPath .host.home ".config/age/chezmoi.txt" -}}
+# The selected profile has no key, so the identity a previous profile wrote goes.
+rm -f "{{ $decryptedKey }}" "{{ $decryptedKey }}.sha256" "{{ $decryptedKey }}.new"
 {{- end -}}

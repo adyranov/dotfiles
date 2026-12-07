@@ -1,10 +1,9 @@
-{{- /* -------------------- Host Registration -------------------- */ -}}
+{{- /* -------------------- Profile -------------------- */ -}}
 {{- /* Data files are not loaded while this config template runs, so the
-       registration data is read here directly. A key under [hosts] registers
-       the machine; everything else runs free float. */ -}}
+       registration and profile data are read here directly. */ -}}
 {{- $hostsDoc := include ".chezmoidata/hosts.toml" | fromToml -}}
-{{- /* The AI catalog is read here too, for the account order and the account
-       names a host may list. */ -}}
+{{- /* The AI catalog is read here too, for the account names a profile may
+       list. */ -}}
 {{- $aiCatalog := index (include ".chezmoidata/ai/models.toml" | fromToml) "ai" | default dict -}}
 {{- $accountOrder := index $aiCatalog "account_order" | default list -}}
 {{- /* The ordered list plus the provider table: an account may be ordered
@@ -12,8 +11,7 @@
 {{- $knownAccounts := dict -}}
 {{- range $name := $accountOrder -}}{{- $_ := set $knownAccounts $name true -}}{{- end -}}
 {{- range $name, $spec := index $aiCatalog "providers" | default dict -}}{{- $_ := set $knownAccounts $name true -}}{{- end -}}
-{{- $owner := index $hostsDoc "owner" | default dict -}}
-{{- $distroTable := index $hostsDoc "distros" | default dict -}}
+{{- $distroTable := index (include ".chezmoidata/distros.toml" | fromToml) "distros" | default dict -}}
 {{- $toolchainDefaults := index $hostsDoc "defaults" "toolchains" -}}
 {{- $hostKey := includeTemplate "base/helpers/host-id" (dict "root" .) -}}
 {{- $entry := dict -}}
@@ -27,97 +25,69 @@
   {{- $_ := set $data $k (default (dict) (get $data $k)) -}}
 {{- end -}}
 
-{{- $aiAccounts := list -}}
-{{- $personalApps := false -}}
-{{- $employerSettings := false -}}
-{{- /* Derived from this run only: the persisted value would otherwise keep a
-       host restricted forever, even after its entry drops the flag. */ -}}
-{{- $restricted := false -}}
-{{- $personalName := "Change Me" -}}
-{{- $personalEmail := "change.me@example.com" -}}
-{{- $gpgSign := "" -}}
-{{- $gpgEncrypt := "" -}}
-{{- $secretsAge := false -}}
-{{- $corporateCA := false -}}
-{{- $llmModel := "" -}}
-{{- $selected := list -}}
+{{- /* Selection order: the machine's entry, PROFILE, the init prompt, then the
+       minimal profile. */ -}}
+{{- $profileNames := list -}}
+{{- range $path := glob (joinPath .chezmoi.sourceDir ".profiles" "*/profile.toml") -}}
+  {{- $profileNames = append $profileNames (base (dir $path)) -}}
+{{- end -}}
+{{- $profileName := index $entry "profile" | default "" -}}
+{{- if not $profileName -}}{{- $profileName = trim (env "PROFILE") -}}{{- end -}}
+{{- if and (not $profileName) (stdinIsATTY) $profileNames -}}
+  {{- $profileName = promptChoice "Profile" $profileNames "minimal" -}}
+{{- end -}}
+{{- if not $profileName -}}{{- $profileName = "minimal" -}}{{- end -}}
+{{- $profileDir := joinPath .chezmoi.sourceDir ".profiles" $profileName -}}
+{{- /* An unknown name fails here, like an unsupported distro, rather than
+       rendering a machine with no profile settings. */ -}}
+{{- if not (stat (joinPath $profileDir "profile.toml")) -}}
+  {{- writeToStdout (printf "⚠️ Unknown profile: %s\n" $profileName) -}}
+  {{- exit 1 -}}
+{{- end -}}
+{{- $profile := include (joinPath $profileDir "profile.toml") | fromToml -}}
+
+{{- $aiAccounts := index $profile "ai_accounts" | default list -}}
+{{- $personalApps := index $profile "personal_apps" | default false -}}
+{{- $restricted := index $profile "restricted" | default false -}}
+{{- $corporateCA := index $profile "corporate_ca" | default false -}}
+{{- $profileEnv := index $profile "env" | default dict -}}
+{{- /* An omitted list falls back to the [defaults] toolchains, so a profile
+       never silently unmanages a toolchain; an explicit empty list is core only. */ -}}
+{{- $selected := $toolchainDefaults -}}
+{{- if hasKey $profile "toolchains" -}}{{- $selected = index $profile "toolchains" -}}{{- end -}}
+{{- $identity := index $profile "identity" | default dict -}}
+{{- $personalName := index $identity "name" | default "Change Me" -}}
+{{- $personalEmail := index $identity "email" | default "change.me@example.com" -}}
+{{- $gpgSign := index $identity "gpg_sign" | default "" -}}
+{{- $gpgEncrypt := index $identity "gpg_encrypt" | default "" -}}
+{{- $secretsAge := not (not (stat (joinPath $profileDir "key.txt.age"))) -}}
+{{- /* A registered machine is one the owner sits at; anything else is headless
+       unless it can prompt. */ -}}
+{{- $interactive := or $registered (stdinIsATTY) -}}
 
 {{- /* -------------------- OS / Distro -------------------- */ -}}
 {{- $distro := dict "family" .chezmoi.os "id" (get .chezmoi.osRelease "id" | default .chezmoi.os) -}}
 {{- if or (eq $distro.id "arch") (eq $distro.id "archarm") -}}{{- $_ := set $distro "id" "archlinux" -}}{{- end -}}
-{{- /* A host entry may name a different distro; it resolves through the data
-       table into the OS script directory and the package layers, so a distro
-       layered on another one keeps the scripts of the distro it extends. */ -}}
-{{- $distroName := $distro.id -}}
-{{- if and $registered (hasKey $entry "distro") -}}{{- $distroName = index $entry "distro" -}}{{- end -}}
-{{- $distroSpec := index $distroTable $distroName | default dict -}}
-{{- $scriptsDir := index $distroSpec "scripts" | default $distroName -}}
-{{- $layers := index $distroSpec "layers" | default (list $distroName) -}}
-{{- $supported := list "darwin" "ubuntu" "archlinux" "fedora" -}}
-{{- $isSupported := false -}}
-{{- range $supported -}}{{- if eq . $scriptsDir -}}{{- $isSupported = true -}}{{- end -}}{{- end -}}
-{{- if not $isSupported -}}
-  {{- writeToStdout (printf "⚠️ Unsupported distribution: %s\n" $distroName) -}}
+{{- /* An Intel Mac has no Homebrew bottle for every CLI it needs, so it layers
+       MacPorts on the darwin distro; every other machine is its own distro. */ -}}
+{{- if and (eq $distro.id "darwin") (eq .chezmoi.arch "amd64") -}}{{- $_ := set $distro "id" "macports" -}}{{- end -}}
+{{- $distroSpec := index $distroTable $distro.id | default dict -}}
+{{- if not $distroSpec -}}
+  {{- writeToStdout (printf "⚠️ Unsupported distribution: %s\n" $distro.id) -}}
   {{- exit 1 -}}
 {{- end -}}
+{{- $_ := set $distro "family" (index $distroSpec "family" | default $distro.family) -}}
+{{- $scriptsDir := index $distroSpec "scripts" | default $distro.id -}}
+{{- $layers := index $distroSpec "layers" | default (list $distro.id) -}}
+{{- /* Apple Silicon serves the MLX artifact with oMLX; every other machine the
+       GGUF one with llama.cpp. */ -}}
+{{- $llmEngine := ternary "omlx" "llamacpp" (and (eq $distro.family "darwin") (eq .chezmoi.arch "arm64")) -}}
 
-{{- /* -------------------- Init Mode -------------------- */ -}}
-{{- $interactive := stdinIsATTY -}}
-{{- if $registered -}}
-  {{- $interactive = true -}}
-  {{- if hasKey $entry "interactive" -}}{{- $interactive = index $entry "interactive" -}}{{- end -}}
-  {{- $aiAccounts = index $entry "ai_accounts" | default list -}}
-  {{- if hasKey $entry "personal_apps" -}}{{- $personalApps = index $entry "personal_apps" -}}{{- end -}}
-  {{- if hasKey $entry "employer_settings" -}}{{- $employerSettings = index $entry "employer_settings" -}}{{- end -}}
-  {{- if hasKey $entry "corporate_ca" -}}{{- $corporateCA = index $entry "corporate_ca" -}}{{- end -}}
-  {{- if hasKey $entry "restricted" -}}{{- $restricted = index $entry "restricted" -}}{{- end -}}
-  {{- $llmModel = index $entry "llm_model" | default "" -}}
-  {{- $personalName = index $owner "name" | default $personalName -}}
-  {{- $personalEmail = index $owner "email" | default $personalEmail -}}
-  {{- $gpgSign = index $owner "gpg_sign" | default "" -}}
-  {{- $gpgEncrypt = index $owner "gpg_encrypt" | default "" -}}
-  {{- $secretsAge = true -}}
-  {{- /* An omitted list falls back to [defaults] toolchains; an explicit empty
-         list still means core only, so absence never silently unmanages. */ -}}
-  {{- if hasKey $entry "toolchains" -}}
-    {{- $selected = index $entry "toolchains" -}}
-  {{- else -}}
-    {{- $selected = $toolchainDefaults -}}
-  {{- end -}}
-{{- else if $interactive -}}
-  {{- $aiAccounts = promptMultichoiceOnce $data.host "ai_accounts" "AI accounts to enable" $accountOrder (list) -}}
-  {{- $personalApps = promptBoolOnce $data.host "personal_apps" "Install personal apps" false -}}
-  {{- $corporateCA = promptBoolOnce $data.host "corporate_ca" "Trust the corporate CA bundle" false -}}
+{{- /* A profile without an identity is a third party's: git identity is per
+       person, so it is prompted rather than shipped. */ -}}
+{{- if and (not $identity) $interactive -}}
   {{- $personalName = promptStringOnce $data.personal "name" "Git name" $personalName -}}
   {{- $personalEmail = promptStringOnce $data.personal "email" "Git email" $personalEmail -}}
-  {{- $selected = promptMultichoice "Toolchains to enable" $toolchainDefaults -}}
-{{- else -}}
-  {{- writeToStdout "🤖 Running in a non-interactive environment.\n" -}}
-  {{- if not (output "sh" "-c" `printf %s "${TOOLCHAINS+x}"`) -}}
-    {{- $selected = $toolchainDefaults -}}
-  {{- else -}}
-    {{- /* An empty value selects core only; otherwise the value is a comma- or
-           space-separated list of toolchain names. */ -}}
-    {{- range $name := splitList "," (regexReplaceAll "\\s+" (env "TOOLCHAINS") ",") -}}
-      {{- $name = trim $name -}}
-      {{- if $name -}}{{- $selected = append $selected $name -}}{{- end -}}
-    {{- end -}}
-  {{- end -}}
-  {{- /* The account overrides mirror TOOLCHAINS: unset means the neutral
-         value. `all` means every account, in the catalog's order. */ -}}
-  {{- if output "sh" "-c" `printf %s "${AI_ACCOUNTS+x}"` -}}
-    {{- if eq (lower (trim (env "AI_ACCOUNTS"))) "all" -}}
-      {{- $aiAccounts = $accountOrder -}}
-    {{- else -}}
-      {{- range $name := splitList "," (regexReplaceAll "\\s+" (trim (env "AI_ACCOUNTS")) ",") -}}
-        {{- $name = trim $name -}}
-        {{- if $name -}}{{- $aiAccounts = append $aiAccounts $name -}}{{- end -}}
-      {{- end -}}
-    {{- end -}}
-  {{- end -}}
-  {{- if output "sh" "-c" `printf %s "${PERSONAL_APPS+x}"` -}}
-    {{- $personalApps = eq (lower (trim (env "PERSONAL_APPS"))) "true" -}}
-  {{- end -}}
 {{- end -}}
 
 {{- /* A listed account the catalog does not know fails here, like an
@@ -237,7 +207,7 @@ encryption: age
 age:
   command: "rage"
   identity: "{{ $.chezmoi.homeDir }}/.config/age/chezmoi.txt"
-  recipient: "age16kxd4ljclq9ksnxvl2ee7a5xnj744kwyv04p04ka0n3rzxdpl5nsq52svl" # pragma: allowlist secret
+  recipient: "{{ index $profile "age_recipient" }}" # pragma: allowlist secret
 {{- end }}
 gitHub:
   refreshPeriod: "168h"
@@ -270,11 +240,18 @@ data:
     {{- end }}
     {{- if not $aiAccounts }} []{{- end }}
     personal_apps: {{ $personalApps }}
-    employer_settings: {{ $employerSettings }}
     interactive: {{ $interactive }}
     restricted: {{ $restricted }}
     corporate_ca: {{ $corporateCA }}
-    llm_model: "{{ $llmModel }}"
+    llm_engine: "{{ $llmEngine }}"
+  profile:
+    dir: {{ $profileDir | quote }}
+    name: "{{ $profileName }}"
+    env:
+    {{- range $name, $value := $profileEnv }}
+      {{ $name }}: {{ $value | quote }}
+    {{- end }}
+    {{- if not $profileEnv }} {}{{- end }}
   secrets:
     age: {{ $secretsAge }}
   toolchains:

@@ -5,28 +5,20 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 readonly ROOT_DIR
 
-render() {
-  chezmoi --source "${ROOT_DIR}" execute-template --init "$1"
-}
-
-key="$(render '{{ includeTemplate "base/helpers/host-id" (dict "root" .) }}')"
+key="$(chezmoi --source "${ROOT_DIR}" execute-template --init '{{ includeTemplate "base/helpers/host-id" (dict "root" .) }}')"
 if [ -z "${key}" ]; then
   echo "No machine id readable: this host runs free float. Set DOTFILES_MACHINE_ID to register it." >&2
   exit 1
 fi
 
-# shellcheck disable=SC2016 # chezmoi template: $id is the template's, not the shell's.
-distro="$(render '{{ $id := get .chezmoi.osRelease "id" | default .chezmoi.os }}{{ if or (eq $id "arch") (eq $id "archarm") }}archlinux{{ else if and (eq .chezmoi.os "darwin") (eq .chezmoi.arch "amd64") }}macports{{ else }}{{ $id }}{{ end }}')"
-toolchains="$(render '{{ (include ".chezmoidata/hosts.toml" | fromToml).defaults.toolchains | toJson }}')"
+# The pasted entry names a profile that resolves, so a name with no folder falls
+# back to the keyless shipped one.
+profile="${PROFILE:-minimal}"
+[ -f "${ROOT_DIR}/home/.profiles/${profile}/profile.toml" ] || profile="minimal"
 
 printf '%s\n\n' "${key}"
 cat <<EOF
 [hosts.${key}]
 label = "work-laptop"
-ai_accounts = ["github-copilot", "cursor"]
-personal_apps = false
-employer_settings = false
-distro = "${distro}"
-toolchains = ${toolchains}
-corporate_ca = false
+profile = "${profile}"
 EOF

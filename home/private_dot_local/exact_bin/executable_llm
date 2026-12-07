@@ -12,22 +12,19 @@ if ! command -v jq >/dev/null 2>&1; then
   exit 1
 fi
 
-# Apple Silicon serves the MLX artifact with omlx, every other machine the GGUF
-# one with llama.cpp; there is no override.
-case "$(uname -s)/$(uname -m)" in
-Darwin/arm64)
-  ENGINE=omlx
+# The engine is the one the rendered config names, so the script needs neither a
+# host probe nor a flag; a config that predates the key serves llama.cpp.
+ENGINE="$(jq -r '.engine // "llamacpp"' "$CONFIG_FILE")"
+if [ "$ENGINE" = "omlx" ]; then
   STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/omlx"
   MODEL_DIR="${OMLX_MODEL_DIR:-$STATE_DIR/models}"
   CACHE_DIR="${OMLX_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/omlx}"
-  ;;
-*)
+else
   ENGINE=llamacpp
   STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/llama.cpp"
   PRESET="${LLAMA_CPP_MODELS_PRESET:-${XDG_CONFIG_HOME:-$HOME/.config}/llama.cpp/models.ini}"
   SLOT_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/llama.cpp/slots"
-  ;;
-esac
+fi
 HOST=127.0.0.1
 PORT="$(jq -r '.port // 8321' "$CONFIG_FILE")"
 MODEL="$(jq -r '.default_model // ""' "$CONFIG_FILE")"

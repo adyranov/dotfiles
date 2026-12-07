@@ -1,0 +1,15 @@
+age_recipient = "age16kxd4ljclq9ksnxvl2ee7a5xnj744kwyv04p04ka0n3rzxdpl5nsq52svl" # pragma: allowlist secret
+ai_accounts = ["github-copilot", "cursor"]
+corporate_ca = true
+personal_apps = false
+restricted = false
+toolchains = ["ai", "cloud", "docker", "golang", "iac", "java", "kubernetes", "node", "python", "rust", "extra", "pi", "claude"]
+
+[env]
+GOPROXY = "direct"
+
+[identity]
+email = "1038141+adyranov@users.noreply.github.com"
+gpg_encrypt = "0xE770F55D35040481"
+gpg_sign = "0xAE12214C66692D96"
+name = "Artem Dyranov"

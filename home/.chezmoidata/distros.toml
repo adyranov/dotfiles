@@ -1,0 +1,42 @@
+# Supported distributions. `scripts` picks the OS script and template directory,
+# `layers` stacks package layers in order with a later layer owning a shared
+# field. `order` fixes the README tools table's column order; a distro
+# layered on another (macports) has no column of its own.
+
+[distros]
+order = ["darwin", "ubuntu", "fedora", "archlinux"]
+
+[distros.archlinux]
+display = "Arch"
+family = "linux"
+layers = ["archlinux"]
+native_manager = "pacman"
+scripts = "archlinux"
+
+[distros.darwin]
+display = "macOS"
+family = "darwin"
+layers = ["darwin"]
+native_manager = "brew"
+scripts = "darwin"
+
+[distros.fedora]
+display = "Fedora"
+family = "linux"
+layers = ["fedora"]
+native_manager = "dnf"
+scripts = "fedora"
+
+[distros.macports]
+display = "macOS"
+family = "darwin"
+layers = ["darwin", "macports"]
+native_manager = "macports"
+scripts = "darwin"
+
+[distros.ubuntu]
+display = "Ubuntu"
+family = "linux"
+layers = ["ubuntu"]
+native_manager = "apt"
+scripts = "ubuntu"
