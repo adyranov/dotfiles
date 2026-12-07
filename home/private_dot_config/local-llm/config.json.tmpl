@@ -1,7 +1,6 @@
 {{- $local := dig "ai" "local" dict . -}}
 {{- $models := get $local "models" | default list -}}
-{{- $default := get .host "llm_model" | default "" -}}
-{{- if not $default -}}{{- $default = (index $models 0).id -}}{{- end -}}
+{{- $default := (index $models 0).id -}}
 {{- $entries := list -}}
 {{- range $m := $models -}}
 {{-   $entry := dict "id" $m.id -}}
@@ -12,6 +11,7 @@
 {{- dict
   "port" (get $local "port" | default 8321 | int)
   "default_model" $default
+  "engine" (dig "host" "llm_engine" "llamacpp" .)
   "omlx_memory_guard_gb" (get $local "omlx_memory_guard_gb" | default 0 | int)
   "models" $entries
 | toPrettyJson }}

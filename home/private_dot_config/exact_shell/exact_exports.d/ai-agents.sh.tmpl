@@ -1,4 +1,4 @@
-{{- $engine := ternary "omlx" "llamacpp" (and (eq .host.distro.family "darwin") (eq .host.arch "arm64")) -}}
+{{- $engine := dig "host" "llm_engine" "llamacpp" . -}}
 # AI coding agents (passive XDG redirections; no-ops when the tool is absent).
 # PI_CODING_AGENT_DIR is intentionally NOT exported globally: `agent pi` exports
 # it explicitly, and `~/.pi -> .config/pi` handles bare `pi`.
@@ -10,7 +10,6 @@ export ENGRAM_PORT="${ENGRAM_PORT:-7437}"
 export ENGRAM_URL="http://127.0.0.1:${ENGRAM_PORT}"
 export CODEGRAPH_TELEMETRY="${CODEGRAPH_TELEMETRY:-0}"
 export RTK_TELEMETRY_DISABLED=1
-# Telemetry opt-outs
 export DO_NOT_TRACK=1
 export SKYPILOT_DISABLE_USAGE_COLLECTION=1
 export OTEL_SDK_DISABLED=true

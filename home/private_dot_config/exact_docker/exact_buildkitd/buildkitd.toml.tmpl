@@ -1,0 +1,7 @@
+{{- $variant := includeTemplate "profile/file" (dict "root" . "name" "buildkitd.toml.age") -}}
+{{- if $variant -}}
+{{ $variant }}
+{{- else -}}
+[registry."docker.io"]
+insecure = false
+{{- end -}}

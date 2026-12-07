@@ -1,0 +1,5 @@
+ai_accounts = ["home-ai", "github-copilot", "cursor", "opencode-go", "opencode-zen", "openrouter", "deepseek", "google", "openai", "openai-codex", "anthropic"]
+corporate_ca = false
+personal_apps = true
+restricted = false
+toolchains = ["ai", "cloud", "docker", "golang", "iac", "java", "kubernetes", "node", "python", "rust", "extra", "pi", "claude"]

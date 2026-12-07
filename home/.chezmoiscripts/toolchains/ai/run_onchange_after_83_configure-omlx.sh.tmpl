@@ -1,5 +1,4 @@
-{{- if and .toolchains.ai (eq .host.distro.family "darwin") (eq .host.arch "arm64") -}}
-{{- /* Install wiring: always sync mlx backends, independent of runtime engine. */ -}}
+{{- if and .toolchains.ai (eq (dig "host" "llm_engine" "llamacpp" .) "omlx") -}}
 {{- $localModels := dig "ai" "local" "models" list . -}}
 {{- $omlxModels := dict -}}
 {{- $hf_dirs := list -}}

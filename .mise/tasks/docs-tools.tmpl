@@ -5,10 +5,18 @@
   appears and which columns it fills. A toolchain without a heading below falls
   back to its title-cased id. */ -}}
 {{- $root := . -}}
-{{- $osNames := dict "darwin" "macOS" "ubuntu" "Ubuntu" "fedora" "Fedora" "archlinux" "Arch" -}}
+{{- $distros := dig "distros" dict . -}}
+{{- /* Columns are the table's ordered distros; a layered distro (macports) is
+  resolved per target through its layers instead. */ -}}
+{{- $osList := get $distros "order" | default list -}}
+{{- $osNames := dict -}}
+{{- $nativeManager := dict -}}
+{{- range $id := $osList -}}
+{{-   $spec := index $distros $id | default dict -}}
+{{-   $_ := set $osNames $id (index $spec "display" | default $id) -}}
+{{-   $_ := set $nativeManager $id (index $spec "native_manager" | default "system") -}}
+{{- end -}}
 {{- $intelArch := dict "arm64" "ARM" "amd64" "Intel" -}}
-{{- $osList := list "darwin" "ubuntu" "fedora" "archlinux" -}}
-{{- $nativeManager := dict "ubuntu" "apt" "fedora" "dnf" "archlinux" "pacman" -}}
 {{- $headings := dict
       "ai" "🤖 AI and Inference" "claude" "🟠 Claude Code" "cloud" "☁️ Cloud"
       "core" "🛠 Common CLI" "docker" "🐳 Containers" "extra" "✨ Extras"
@@ -16,7 +24,7 @@
       "kubernetes" "☸️ Kubernetes" "node" "🟢 Node.js" "pi" "🥧 Pi"
       "python" "🐍 Python" "rust" "🦀 Rust"
 -}}
-{{- /* family/id/arch/layers mirror [distros.*] in hosts.toml. */ -}}
+{{- /* family/id/arch/layers mirror what detection resolves through distros.toml. */ -}}
 {{- $targets := list
       (dict "family" "darwin" "id" "darwin" "arch" "arm64" "layers" (list "darwin"))
       (dict "family" "darwin" "id" "darwin" "arch" "amd64" "layers" (list "darwin" "macports"))
@@ -60,10 +68,11 @@
 {{- /* One record per target an id is selected on, in target order. */ -}}
 {{- $byId := dict -}}
 {{- range $target := $targets -}}
-{{-   $expected := index $nativeManager $target.id | default "" -}}
-{{-   if eq $target.family "darwin" -}}
-{{-     $expected = "brew" -}}
-{{-     if ne $target.arch "arm64" -}}{{- $expected = "macports" -}}{{- end -}}
+{{- /* The last layer owns the target's native manager, so an Intel Mac counts as
+  macports and every other cell as its own OS. */ -}}
+{{-   $expected := "" -}}
+{{-   range $layer := $target.layers -}}
+{{-     $expected = dig "distros" $layer "native_manager" $expected $root -}}
 {{-   end -}}
 {{-   $targetRoot := dict
         "brew" $root.brew "packages" $root.packages "toolchains" $root.toolchains

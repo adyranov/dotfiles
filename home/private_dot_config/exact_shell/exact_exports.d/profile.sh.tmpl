@@ -1,0 +1,5 @@
+{{- /* Values render verbatim, as the work export did; a value that needs shell
+       quoting carries it in the profile. */ -}}
+{{- range $name, $value := dig "profile" "env" dict . -}}
+export {{ $name }}={{ $value }}
+{{ end -}}

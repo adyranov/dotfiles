@@ -1,0 +1,14 @@
+{{- /*
+  profile/file — the selected profile's copy of a file, decrypted, or nothing
+  when the profile has none. chezmoi removes a target whose template renders
+  empty, which is how a profile switch cleans up after the old profile.
+
+  Inputs:
+    root  data root (required; supplies .profile.dir)
+    name  file name inside the profile folder (required)
+*/ -}}
+{{- $root := index . "root" -}}
+{{- $dir := dig "profile" "dir" "" $root -}}
+{{- $path := "" -}}
+{{- if $dir -}}{{- $path = joinPath $dir (index . "name") -}}{{- end -}}
+{{- if and $dir (dig "secrets" "age" false $root) (stat $path) -}}{{- include $path | decrypt -}}{{- end -}}
