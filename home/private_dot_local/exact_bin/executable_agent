@@ -1,6 +1,6 @@
 #!/usr/bin/env sh
 # Universal launcher for sandboxed AI coding agents: each agent runs under
-# `nono run --profile <agent>`. Usage: agent <pi|claude|cc> [flags...]
+# `nono run --profile <agent>`.
 # Where nono is not installed (ephemeral container hosts) the agent runs
 # directly: the container is the boundary.
 set -eu
@@ -26,8 +26,6 @@ die() {
   exit 1
 }
 
-# Agent identity is the first argument; AGENT_CONFIG_DIR is the one config root
-# print_env points the agent at.
 AGENT_ARG="${1:-}"
 case "$AGENT_ARG" in
 pi)
@@ -88,8 +86,6 @@ print_env() {
   printf 'export ENGRAM_URL="http://127.0.0.1:%s"\n' "$ENGRAM_PORT"
 }
 
-# One env source for both paths: the runtime evals exactly what --print-env
-# prints (unset loops, exports, ENGRAM trio).
 set_runtime_env() {
   eval "$(print_env)"
   note "Config: $AGENT_CONFIG_DIR"
@@ -135,7 +131,6 @@ while [ $# -gt 0 ]; do
   esac
 done
 
-# Don't launch agents from $HOME, /, or anywhere without a git worktree.
 pwd_guard() {
   case "$(pwd)" in
   "$HOME")
@@ -288,7 +283,7 @@ fi
 # containerenv files and cgroup markers; WSL cancels a match. Only an overlay
 # ROOT mount counts, because a false positive here runs the agent unsandboxed.
 isContainer() {
-  # AGENT_HOST_ROOT (empty default) prefixes the paths below: a test seam for fixture roots; real hosts leave it unset.
+  # AGENT_HOST_ROOT (empty on real hosts) prefixes the paths below.
   __root="${AGENT_HOST_ROOT:-}"
   __container=false
   __explicit=false

@@ -2,9 +2,7 @@
 # shellcheck shell=sh
 CA_BUNDLE_PATH="${XDG_CONFIG_HOME:-$HOME/.config}/certificates/ca-bundle.pem"
 
-# Only export if the CA bundle exists
 if [ -f "$CA_BUNDLE_PATH" ]; then
-  # Standard SSL/TLS environment variables
   # Used by: curl, wget, openssl, git, and many CLI tools
   export SSL_CERT_FILE="$CA_BUNDLE_PATH"
   export CURL_CA_BUNDLE="$CA_BUNDLE_PATH"

@@ -1,7 +1,6 @@
 {{- /*
-  any-agent-toolchain — true when any agent toolchain is enabled (the launcher
-  and its `_agent` completion share this gate). Agent set mirrors the $agents
-  list in home/.chezmoi.yaml.tmpl.
+  any-agent-toolchain — true when any agent toolchain is enabled; the agent set
+  must match the $agents list in .chezmoi.yaml.tmpl.
 
   Input (dict): root — chezmoi data root. Output: JSON bool.
 */ -}}

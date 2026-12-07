@@ -1,5 +1,3 @@
-# Built-in zsh abbreviation expansion widget (replaces zsh-abbr).
-
 typeset -gA _abbr_map=()
 
 _abbr_load() {

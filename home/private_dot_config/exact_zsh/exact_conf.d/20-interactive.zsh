@@ -1,4 +1,3 @@
-# Shared exports, aliases, functions, and cross-shell tool inits.
 [[ -r "${_xdg_config}/shell/interactive.sh" ]] && . "${_xdg_config}/shell/interactive.sh"
 
 # Completion styling and fzf-tab theme (after compinit and LS_COLORS).

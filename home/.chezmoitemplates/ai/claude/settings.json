@@ -1,6 +1,3 @@
-{{- /* Claude Code managed settings. Everything here is literal except the role
-  model, the toolchain-gated plugins, the ponytail marketplace repo, the subagent
-  budget, the plans path and the sandbox block, which come from the contracts. */ -}}
 {{- $home := trimSuffix "/" .chezmoi.homeDir -}}
 {{- $plans := .ai.agents.claude.plans_directory -}}
 {{- if hasPrefix "~/" $plans -}}{{- $plans = printf "%s/%s" $home (trimPrefix "~/" $plans) -}}{{- end -}}

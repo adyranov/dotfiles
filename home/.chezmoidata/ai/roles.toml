@@ -1,5 +1,3 @@
-# Shared role roster rendered into every agent's native subagent format.
-# Prompt bodies live in .chezmoitemplates/ai/roles/<role>.md.
 [ai]
 # Children one session may run at once, for both harnesses.
 subagent_limit = 8

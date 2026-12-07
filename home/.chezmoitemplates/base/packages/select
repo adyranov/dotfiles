@@ -1,6 +1,5 @@
 {{- /* base/packages/select — Shared host selector predicate for packages and casks.
 
-  Evaluates an entry's `include` and `exclude` axis maps against the host.
   Values within one axis are alternatives (OR); every specified inclusion axis
   must match (AND). An entry is denied when any specified exclusion axis
   matches; exclusion wins. An absent axis or an explicitly empty axis list
@@ -10,9 +9,7 @@
   (interactive|headless from host.interactive), privilege (rootless when
   host.restricted, root otherwise — configured policies, not sudo capability),
   type (host.type), toolchains (any enabled toolchain flag; core is always
-  enabled). Host-derived arch and type values are accepted verbatim; mode and
-  privilege values are validated against their enumerations. Malformed axes,
-  types, or enum values fail the render.
+  enabled).
 
   Args (dict):
     root    — template data root (required)

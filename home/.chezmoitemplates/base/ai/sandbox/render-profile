@@ -1,12 +1,4 @@
 {{- /* base/ai/sandbox/render-profile — nono profile JSON for one agent.
-
-  The profile extends the agent's upstream pack (ai.sandbox.agents.<agent>.pack)
-  and ai.sandbox.extends, and adds only the overlay from sandbox.toml:
-  filesystem allow/read paths, per-file grants, the agent-join socket directory,
-  the egress allowlist (the sandbox floor, the agent's own list and each listed
-  account's endpoint host), the agent's credential routes, and the env deny
-  globs.
-
   Args (dict): root — template data root; agent — agent name.
 */ -}}
 {{- $root := .root -}}
