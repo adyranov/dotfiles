@@ -84,6 +84,7 @@ section() {
   printf '%s\n' "$output" | awk -v want="last $1 days" '$0 == want { on = 1; next } /^last [0-9]+ days$/ { on = 0 } on'
 }
 
+# bats test_tags=slow
 @test "pi lean-usage reports per-model token and cost totals for the last 7 and 30 days" {
   require_cmd node
   local dir="$BATS_TEST_TMPDIR/sessions"
@@ -158,6 +159,7 @@ $output"
 $output"
 }
 
+# bats test_tags=slow
 @test "pi lean-footer shows the branch, the context in use and the preset a switch landed on" {
   require_cmd node
   local file first second

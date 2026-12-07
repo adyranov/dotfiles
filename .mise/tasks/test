@@ -1,22 +1,47 @@
 #!/usr/bin/env bash
-#MISE description="Run repo-only dotfiles Bats validation tests (120s timeout)"
-# Arguments pass through to bats (e.g. --filter, --filter-tags, tests/ai.bats).
+#MISE description="Run repo-only dotfiles Bats tests (fast tier, 20s cap; --all for the full suite)"
 set -euo pipefail
 
 tout="$(command -v gtimeout || command -v timeout || true)"
-args=("$@")
+args=()
+scoped=0
 has_path=0
-for a in ${args[@]+"${args[@]}"}; do
-  if [[ $a == *.bats ]] || [[ $a == tests ]] || [[ $a == tests/* ]]; then
+has_jobs=0
+for a in ${@+"$@"}; do
+  case $a in
+  --all)
+    scoped=1
+    continue
+    ;;
+  # mise strips the separator itself; a leftover is not a bats argument.
+  --) continue ;;
+  --filter | -f | --filter=* | --filter-tags | --filter-tags=*) scoped=1 ;;
+  *.bats | tests | tests/*)
+    scoped=1
     has_path=1
-    break
-  fi
+    ;;
+  -j* | --jobs | --jobs=*) has_jobs=1 ;;
+  esac
+  args+=("$a")
 done
-if [ "$has_path" -eq 0 ]; then
-  args+=("tests")
-fi
-if [ -n "$tout" ]; then
-  exec "$tout" -k 10 "${CHECK_DOTFILES_SUITE_TIMEOUT:-120}" bats --timing "${args[@]}"
+[ "$has_path" -eq 1 ] || args+=("tests")
+
+fast=()
+if [ "$scoped" -eq 0 ]; then
+  fast=(--filter-tags '!slow')
+  budget="${CHECK_DOTFILES_SUITE_TIMEOUT:-20}"
 else
-  exec bats --timing "${args[@]}"
+  budget="${CHECK_DOTFILES_SUITE_TIMEOUT:-120}"
 fi
+
+# bats --jobs needs GNU parallel; moreutils ships a different `parallel`.
+jobs=()
+if [ "$has_jobs" -eq 0 ] && parallel --version 2>/dev/null | grep -q 'GNU parallel'; then
+  jobs=(--jobs "$(getconf _NPROCESSORS_ONLN 2>/dev/null || printf '2')")
+fi
+
+cmd=(bats --timing ${fast[@]+"${fast[@]}"} ${jobs[@]+"${jobs[@]}"} "${args[@]}")
+if [ -n "$tout" ]; then
+  exec "$tout" -k 10 "$budget" "${cmd[@]}"
+fi
+exec "${cmd[@]}"

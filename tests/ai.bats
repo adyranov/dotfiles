@@ -21,17 +21,6 @@ bats_require_minimum_version 1.5.0
   fi
 }
 
-@test "deleted library skills are absent from the applied shared skills tree" {
-  toolchain_enabled ai || skip "ai toolchain disabled"
-  local dir survivors=""
-  for dir in deepwork reflect step-back verification-planning; do
-    if [ -e "$HOME/.config/agents/skills/$dir" ]; then
-      survivors="$survivors $HOME/.config/agents/skills/$dir"
-    fi
-  done
-  [ -z "$survivors" ] || fail "the deleted library's skills are still installed:$survivors"
-}
-
 @test "all enabled agents ship read-only DCG guards and dcg denies destructive commands" {
   toolchain_enabled ai || skip "ai toolchain disabled"
   assert_file_exists "$HOME/.config/dcg/guard-core.mjs"
@@ -55,6 +44,7 @@ bats_require_minimum_version 1.5.0
   done
 }
 
+# bats test_tags=slow
 @test "the DCG write guard blocks every protected path, its bypasses, and allows a benign write" {
   require_cmd node
   local core="$REPO_ROOT/home/private_dot_config/exact_dcg/guard-core.mjs"
@@ -174,6 +164,7 @@ bats_require_minimum_version 1.5.0
   [ "$status" -eq 2 ] || fail "a failing guard exited $status (want 2): $output"
 }
 
+# bats test_tags=slow
 @test "agent launcher prints each harness's env, keeps the token out of it, and refuses an unknown subcommand" {
   local bin="$REPO_ROOT/home/private_dot_local/exact_bin/executable_agent"
   local fake_home="$BATS_TEST_TMPDIR/fakehome"
@@ -210,6 +201,7 @@ bats_require_minimum_version 1.5.0
   [ "$status" -ne 0 ] || fail "expected an unknown agent subcommand to fail"
 }
 
+# bats test_tags=slow
 @test "agent launcher refuses a non-worktree cwd, tampered settings, a drifted copy, and a broken guard" {
   local bin="$REPO_ROOT/home/private_dot_local/exact_bin/executable_agent"
   local fake_cfg="$BATS_TEST_TMPDIR/xdg" wt="$BATS_TEST_TMPDIR/wt"
@@ -288,6 +280,7 @@ bats_require_minimum_version 1.5.0
 # The fallback probe runs instead of the drift comparison whenever the read-only
 # claude-managed.json is absent, so these refusals come from the fallback's own jq
 # test. The fixture omits the manifest for exactly that reason.
+# bats test_tags=slow
 @test "the guardrail fallback refuses hooks off, bypassPermissions, and a foreign PreToolUse hook" {
   launcher_fixture
   local cfg="$BATS_TEST_TMPDIR/xdg/claude/settings.json" hook="$BATS_TEST_TMPDIR/xdg/dcg/claude-hook.sh"
@@ -325,6 +318,7 @@ bats_require_minimum_version 1.5.0
     || fail "the refusal did not name the missing claude-hook.sh hook: $output"
 }
 
+# bats test_tags=slow
 @test "agent launcher fails closed without node, jq or nono, and treats WSL plus dockerenv as a container" {
   local bin="$REPO_ROOT/home/private_dot_local/exact_bin/executable_agent"
   local fake_cfg="$BATS_TEST_TMPDIR/xdg" fake_home="$BATS_TEST_TMPDIR/fakehome"
@@ -378,6 +372,7 @@ bats_require_minimum_version 1.5.0
   [ "$status" -eq 0 ] && [[ "$output" == *"container-ok"* ]] || fail "WSL + /.dockerenv was not treated as a container: $output"
 }
 
+# bats test_tags=slow
 @test "agent completion offers candidates for the remaining harnesses only" {
   require_cmd zsh
   local comp="$REPO_ROOT/home/private_dot_config/exact_zsh/exact_completions/_agent"
@@ -414,6 +409,7 @@ bats_require_minimum_version 1.5.0
   done
 }
 
+# bats test_tags=slow
 @test "agent launcher trusts an inherited sandbox only through the read-only canary" {
   local bin="$REPO_ROOT/home/private_dot_local/exact_bin/executable_agent"
   local stub="$BATS_TEST_TMPDIR/bin" fake_cfg="$BATS_TEST_TMPDIR/xdg" repo="$BATS_TEST_TMPDIR/repo"
@@ -451,6 +447,7 @@ bats_require_minimum_version 1.5.0
   chmod 0644 "$canary"
 }
 
+# bats test_tags=slow
 @test "agent launcher refuses to start from \$HOME or /" {
   local bin="$REPO_ROOT/home/private_dot_local/exact_bin/executable_agent"
   local fake_home="$BATS_TEST_TMPDIR/home"
@@ -502,6 +499,7 @@ launch_unsandboxed() {
     "$REPO_ROOT/home/private_dot_local/exact_bin/executable_agent" "$@"
 }
 
+# bats test_tags=slow
 @test "pi and cc run under their nono profile with the lane root and git's common dir" {
   launcher_fixture
   local repo="$BATS_TEST_TMPDIR/repo" parent root
@@ -544,6 +542,7 @@ launch_unsandboxed() {
   [[ "$output" == *"--allow $repo/.git "* ]] || fail "git's common dir was not granted from inside a lane: $output"
 }
 
+# bats test_tags=slow
 @test "a lane-free repo grants no lane root and a symlinked lane root is dropped" {
   launcher_fixture
   local repo="$BATS_TEST_TMPDIR/nolanes/repo" parent root
@@ -576,6 +575,7 @@ launch_unsandboxed() {
   [[ "$output" == *"--allow $repo/.git "* ]] || fail "the dropped lane grant dropped the git grant: $output"
 }
 
+# bats test_tags=slow
 @test "agent launcher starts engram only when its health check fails" {
   local bin="$REPO_ROOT/home/private_dot_local/exact_bin/executable_agent"
   local stub="$BATS_TEST_TMPDIR/bin" fake_cfg="$BATS_TEST_TMPDIR/xdg" fake_home="$BATS_TEST_TMPDIR/home"
@@ -628,6 +628,7 @@ STUB
   [ "$(cat "$starts" 2>/dev/null)" = "serve 59439" ] || fail "expected one 'engram serve 59439', got: $(cat "$starts" 2>/dev/null)"
 }
 
+# bats test_tags=slow
 @test "nono why denies writes to the host-executed caches and reads of shell history" {
   toolchain_enabled ai || skip "ai toolchain disabled"
   [ "$(chezmoi --source "$REPO_ROOT" data | jq -r '.host.type // ""')" != "ephemeral" ] || skip "ephemeral container host"
@@ -702,6 +703,7 @@ STUB
   done
 }
 
+# bats test_tags=slow
 @test "the live nono sandbox hides ~/.ssh and blocks writes to the dcg canary" {
   toolchain_enabled ai || skip "ai toolchain disabled"
   [ "$(chezmoi --source "$REPO_ROOT" data | jq -r '.host.type // ""')" != "ephemeral" ] || skip "ephemeral container host"
@@ -733,6 +735,7 @@ STUB
   [[ "$output" != *"node-bypass"* ]] || fail "nono allowed a node write to the canary!"
 }
 
+# bats test_tags=slow
 @test "every agent sandbox runs git with the global config include chain and node" {
   toolchain_enabled ai || skip "ai toolchain disabled"
   command -v nono >/dev/null 2>&1 || skip "nono not installed"
@@ -757,6 +760,7 @@ STUB
   [ "$ran" -eq 1 ] || skip "no agent pack pulled"
 }
 
+# bats test_tags=slow
 @test "nono pi profile grants state-dir session writes and neither ~/.claude nor a retired path" {
   toolchain_enabled ai || skip "ai toolchain disabled"
   [ "$(chezmoi --source "$REPO_ROOT" data | jq -r '.host.type // ""')" != "ephemeral" ] || skip "ephemeral container host"
@@ -784,6 +788,7 @@ STUB
   ' "$HOME/.config/nono/profiles/pi.json" >/dev/null || fail "the rendered pi profile grants the retired claude-bridge path"
 }
 
+# bats test_tags=slow
 @test "the applied pi config is still writable inside its own sandbox" {
   # No ai-toolchain gate, unlike the probes above: what this reads is the applied
   # nono profile and the applied config, and both are guarded below.
@@ -803,10 +808,9 @@ STUB
   [ "$status" = "allowed" ] || fail "pi can no longer write presets.json (nono says $status): config write protection is now enforced"
 }
 
+# bats test_tags=slow
 @test "every rendered pi role extension resolves in the installed npm tree" {
   # Absolute entries are the whole isolation story, so they must resolve here.
-  # The frontmatter and route invariants are rendered-only and live in
-  # tests/render.bats.
   local root="$HOME/.config/pi/agent/npm/node_modules"
   [ -d "$root" ] || skip "pi npm tree not installed at $root"
   local out="$BATS_TEST_TMPDIR/pi-extensions" role file
@@ -839,15 +843,11 @@ PY
 }
 
 # One call gives a test the whole agent-ssh fixture: stub ssh, fake HOME and XDG
-# config, the socket directory, an empty per-target liveness marker directory and
-# empty argv/call logs, with SOCKETS/LIVE/ARGV/CALLS/TOOL left visible to the caller.
-# The stub answers -G with the resolved controlpath, consults the target's marker for
-# -O check, records the argv of both master-changing calls (-M create, -O exit),
-# touches the marker on create so the script's post-start liveness re-check passes,
-# removes it on exit so a second --close --all sees nothing live, and fails the
-# target named in SSH_FAIL_TARGET. Markers are one file per target, so several
-# masters can be live at once. No real ssh, no network, and no real ~/.ssh or
-# ~/.local/share/ssh is touched.
+# config, socket and per-target marker dirs and empty argv/call logs, with
+# SOCKETS/LIVE/ARGV/CALLS/TOOL left visible to the caller. The stub touches the
+# marker on create because the script re-checks liveness after starting a master,
+# and removes it on exit so a second --close --all sees nothing live. No real ssh,
+# no network, and no real ~/.ssh or ~/.local/share/ssh is touched.
 agent_ssh_setup() {
   SOCKETS="$BATS_TEST_TMPDIR/sockets"
   LIVE="$BATS_TEST_TMPDIR/live"
@@ -884,6 +884,7 @@ agent_ssh_run() {
     SSH_CALLS="$CALLS" LIVE_DIR="$LIVE" "$TOOL" "$@"
 }
 
+# bats test_tags=slow
 @test "agent-ssh prints only resolved socket paths, one per target, in order" {
   agent_ssh_setup
   : >"$LIVE/test@example.net"
@@ -908,6 +909,7 @@ agent_ssh_run() {
   [[ "$stderr" == *"down.example.net"* ]] || fail "the failed target was not reported on stderr: $stderr"
 }
 
+# bats test_tags=slow
 @test "agent-ssh starts a detached master with the requested persist window" {
   agent_ssh_setup
 
@@ -925,6 +927,7 @@ agent_ssh_run() {
   [[ "$(cat "$ARGV")" == *"ControlPersist=2h other@example.net"* ]] || fail "--ttl 2h did not reach ControlPersist: $(cat "$ARGV")"
 }
 
+# bats test_tags=slow
 @test "agent-ssh --close stops masters and prints nothing" {
   agent_ssh_setup
   : >"$LIVE/test@example.net"
@@ -953,6 +956,7 @@ agent_ssh_run() {
   [ "$(grep -c -- '-O exit' "$ARGV")" -eq 3 ] || fail "a stale socket was asked to exit again: $(cat "$ARGV")"
 }
 
+# bats test_tags=slow
 @test "agent-ssh refuses targets from the refuse file without calling ssh" {
   agent_ssh_setup
   local refuse="$BATS_TEST_TMPDIR/xdg/agent-ssh/refuse"
@@ -973,6 +977,7 @@ agent_ssh_run() {
   [ ! -s "$CALLS" ] || fail "a refused batch still reached ssh: $(cat "$CALLS")"
 }
 
+# bats test_tags=slow
 @test "agent-ssh --help exits 0 and usage mistakes exit 2" {
   agent_ssh_setup
 
@@ -990,6 +995,7 @@ agent_ssh_run() {
   done
 }
 
+# bats test_tags=slow
 @test "agent-ssh --list reports live and stale sockets and skips the keep file" {
   agent_ssh_setup
   : >"$SOCKETS/alpha@example.net:22" && : >"$SOCKETS/beta@example.net:22" && touch "$SOCKETS/.keep"

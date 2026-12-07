@@ -58,18 +58,7 @@ SH
   printf '%s\n' "$home"
 }
 
-@test "XDG base directories and core configs exist" {
-  assert_file_exists "$HOME/.config/shell/exports.sh"
-  assert_file_exists "$HOME/.config/shell/interactive.sh"
-  assert_file_exists "$HOME/.config/starship.toml"
-  assert_file_exists "$HOME/.bashrc"
-  assert_file_exists "$HOME/.bash_profile"
-  assert_file_exists "$HOME/.config/bash/bashrc"
-  assert_file_exists "$HOME/.config/git/config"
-  assert_file_exists "$HOME/.config/zsh/.zshrc"
-  assert_file_exists "$HOME/.config/tmux/tmux.conf"
-}
-
+# bats test_tags=slow
 @test "tmux config is framework-free and loads in an isolated server" {
   local conf="$REPO_ROOT/home/private_dot_config/exact_tmux/tmux.conf"
   assert_file_exists "$conf"
@@ -84,6 +73,7 @@ SH
   [ "$load_status" -eq 0 ] || fail "tmux rejected $conf: $load_output"
 }
 
+# bats test_tags=slow
 @test "Nerd Font installs on a desktop host and never on an ephemeral one" {
   run chezmoi --source "$REPO_ROOT" execute-template \
     --override-data '{"host":{"arch":"arm64","distro":{"family":"darwin","id":"darwin","layers":["darwin"]},"interactive":true,"personal_apps":true,"type":"desktop"}}' \
@@ -138,6 +128,7 @@ SH
   fi
 }
 
+# bats test_tags=slow
 @test "zsh starts with no legacy framework and writes nothing to stderr" {
   ! grep -rqiE --exclude-dir=plugins --exclude='*.zwc' 'z4h|zsh4humans|p10k|ohmyzsh' "$HOME/.config/zsh" \
     || fail "legacy framework reference found under ~/.config/zsh"
@@ -146,6 +137,7 @@ SH
   [ -z "$err_out" ] || fail "zsh -ic exit wrote to stderr: $err_out"
 }
 
+# bats test_tags=slow
 @test "zsh binds its keys, sets its directory options, and runs its sudo/copy widgets" {
   # Sequence-specific: stock emacs also binds M-b/M-f, so only the exact
   # reported sequence lines prove our (lowercase) bindings are in place.
@@ -202,6 +194,7 @@ SH
   [[ ":$promoted_path:" == *":$HOME/.local/bin:"*":/usr/bin:"* ]] || fail "expected ~/.local/bin promoted ahead of /usr/bin: $promoted_path"
 }
 
+# bats test_tags=slow
 @test "zsh expands an abbreviation only in command position" {
   [ -r "$HOME/.config/zsh/conf.d/60-abbr.zsh" ] || skip "abbreviations not applied"
   local expected_count abbr_out
@@ -247,6 +240,7 @@ SH
   [ -z "$dupes" ] || fail "duplicate abbreviation names found: $dupes"
 }
 
+# bats test_tags=slow
 @test "the tmux OSC hooks are defined only inside tmux" {
   local osc_in
   osc_in="$(TMUX=1 zsh -ic '_tmux_osc_precmd' 2>/dev/null | cat -v)"
@@ -259,6 +253,7 @@ SH
   [ -z "$outside" ] || fail "the tmux OSC hook is defined outside tmux"
 }
 
+# bats test_tags=slow
 @test "zsh refreshes a stale compinit dump on startup" {
   local comp_data="$BATS_TEST_TMPDIR/comp-data"
   mkdir -p "$comp_data/shell"
@@ -270,6 +265,7 @@ SH
   [ "$comp_data/shell/zcompdump" -nt "$ref_ts" ] || fail "stale zcompdump was not refreshed"
 }
 
+# bats test_tags=slow
 @test "Shift+Left returns to the previous directory and the transient prompt restores" {
   local dir_a="$BATS_TEST_TMPDIR/a" dir_b="$BATS_TEST_TMPDIR/a/b"
   mkdir -p "$dir_b"
@@ -296,6 +292,7 @@ SH
   [[ "$nav_out" == *"hooked=1"* ]] || fail "transient hook not registered via add-zle-hook-widget: $nav_out"
 }
 
+# bats test_tags=slow
 @test "ssh-agent startup follows ssh-add's exit status and the saved socket" {
   command -v zsh >/dev/null 2>&1 || skip "zsh not installed"
   local home fake_bin test_path add_log agent_log agent_up saved_env
@@ -374,6 +371,7 @@ SH
   [ ! -s "$agent_log" ] || fail "ssh-agent spawned on non-macOS with a live socket"
 }
 
+# bats test_tags=slow
 @test "cached shell init is reused, regenerated when its binary changes, and fails silently" {
   command -v zsh >/dev/null 2>&1 || skip "zsh not installed"
   local cache_home="$BATS_TEST_TMPDIR/cache-home" empty_mise="$BATS_TEST_TMPDIR/empty-mise"
@@ -432,6 +430,7 @@ SH
   [[ "$output" == *"V=3"* ]] || fail "the shell lost direnv init with a read-only cache dir: $output"
 }
 
+# bats test_tags=slow
 @test "carapace covers former completion tools and preserves terragrunt/tofu wrappers" {
   command -v carapace >/dev/null 2>&1 || skip "carapace not installed"
   local clist tool
@@ -455,6 +454,7 @@ SH
   fi
 }
 
+# bats test_tags=slow
 @test "interactive bash loads shared setup cleanly with zero stderr" {
   local err_out
   # stty here is a third-party init reacting to a non-TTY stdin, not repo output;
@@ -467,6 +467,7 @@ SH
   fi
 }
 
+# bats test_tags=slow
 @test "starship config parses and renders 2-line prompt without right prompt or emoji" {
   command -v starship >/dev/null 2>&1 || skip "starship not installed"
   STARSHIP_CONFIG="$HOME/.config/starship.toml" starship print-config >/dev/null

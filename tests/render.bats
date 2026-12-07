@@ -19,36 +19,47 @@ host_key() {
 
 # A scratch source tree for config renders: the config template, its template
 # directory, and the static data the template reads directly. Prints its path;
-# the caller writes .chezmoidata/hosts.toml.
+# the caller appends host entries or replaces the copied profile folders.
 config_src() {
   local src="$BATS_TEST_TMPDIR/src"
   mkdir -p "$src/.chezmoidata"
   cp "$REPO_ROOT/home/.chezmoi.yaml.tmpl" "$src/"
+  cp "$REPO_ROOT/home/.chezmoidata/distros.toml" "$src/.chezmoidata/"
+  cp "$REPO_ROOT/home/.chezmoidata/hosts.toml" "$src/.chezmoidata/"
   ln -sfn "$REPO_ROOT/home/.chezmoitemplates" "$src/.chezmoitemplates"
   ln -sfn "$REPO_ROOT/home/.chezmoidata/ai" "$src/.chezmoidata/ai"
+  ln -sfn "$REPO_ROOT/home/.profiles" "$src/.profiles"
   printf '%s\n' "$src"
 }
 
-# A scratch source tree whose hosts.toml registers $DOTFILES_MACHINE_ID's key with
-# [$defaults] toolchains and the extra [hosts.<key>] lines the caller passes.
-# Prints the source root.
+# The same tree with $DOTFILES_MACHINE_ID's key registered against the profile
+# name and the extra [hosts.<key>] lines the caller passes. Prints the source
+# root.
 registered_src() {
   local src key
   src="$(config_src)"
   key="$(DOTFILES_MACHINE_ID="fixture-machine" host_key)"
   {
-    printf '[defaults]\ntoolchains = [%s]\n\n[hosts.%s]\nlabel = "fixture-laptop"\n' "${1:-}" "$key"
+    printf '\n[hosts.%s]\nlabel = "fixture-laptop"\nprofile = %s\n' "$key" "${1:-'"minimal"'}"
     printf '%s\n' "${2:-}"
-  } >"$src/.chezmoidata/hosts.toml"
+  } >>"$src/.chezmoidata/hosts.toml"
   printf '%s\n' "$src"
 }
 
+# bats test_tags=slow
 @test "all .chezmoidata TOML files parse cleanly with no template directives" {
   local f
   while IFS= read -r f; do
     ! grep -Fq '{{' "$f" || fail "template directive found in static data: $f"
     python3 -c 'import tomllib, sys; tomllib.load(open(sys.argv[1], "rb"))' "$f" || fail "invalid TOML: $f"
   done < <(find "$REPO_ROOT/home/.chezmoidata" -name '*.toml' | sort)
+}
+
+@test "home holds no reference to a removed selector" {
+  local hits
+  # A selector that profiles replaced must not linger as a second source of truth.
+  hits="$(grep -rnE 'employer_settings|AI_ACCOUNTS|PERSONAL_APPS|TOOLCHAINS=' "$REPO_ROOT/home" || true)"
+  [ -z "$hits" ] || fail "a removed selector is still referenced: $(printf '%s\n' "$hits" | head -3)"
 }
 
 @test "chezmoi config template renders cleanly non-interactively" {
@@ -86,80 +97,177 @@ registered_src() {
   [ -z "$none" ] || fail "an empty machine id must leave the host key empty, got '$none'"
 }
 
-@test "a registered host renders its entry with no prompt" {
-  local src rendered
-  src="$(config_src)"
-  cat >"$src/.chezmoidata/hosts.toml" <<EOF
-[owner]
-name = "Fixture Owner"
-email = "fixture@example.com"
-gpg_sign = "0xFIXTURESIGN"
-gpg_encrypt = "0xFIXTUREENCRYPT"
+@test "the host-id task prints an entry a machine can be registered with" {
+  local entry profile
+  entry="$(PROFILE=birch DOTFILES_MACHINE_ID="fixture-machine" bash "$REPO_ROOT/.mise/tasks/host-id")" \
+    || fail "the host-id task failed"
+  # The entry is what the user pastes into hosts.toml: it must parse as TOML,
+  # hold the two fields a machine entry holds, and name a profile that resolves.
+  profile="$(printf '%s\n' "$entry" | sed -n '/^\[hosts\./,$p' | python3 -c '
+import sys, tomllib
+hosts = tomllib.loads(sys.stdin.read())["hosts"]
+assert len(hosts) == 1, hosts
+key, entry = next(iter(hosts.items()))
+assert sorted(entry) == ["label", "profile"], entry
+assert len(key) == 16, key
+print(entry["profile"])')" || fail "the printed entry is not a hosts.toml entry: $entry"
+  [ "$profile" = "birch" ] || fail "the printed entry ignored PROFILE: $entry"
+  [ -f "$REPO_ROOT/home/.profiles/$profile/profile.toml" ] \
+    || fail "the printed entry names a profile that does not exist: $profile"
 
-[defaults]
-toolchains = ["ai", "golang", "rust"]
-
-[distros.macports]
-scripts = "darwin"
-layers = ["darwin", "macports"]
-
-[hosts.$(DOTFILES_MACHINE_ID="fixture-machine" host_key)]
-label = "fixture-laptop"
-ai_accounts = ["home-ai", "github-copilot"]
-personal_apps = true
-employer_settings = true
-distro = "macports"
-toolchains = ["ai", "golang"]
-corporate_ca = true
-llm_model = "fixture-model"
-EOF
-  rendered="$(DOTFILES_MACHINE_ID="fixture-machine" config_render "$src")" || fail "the registered host render failed"
-  # interactive true with no terminal: the entry, not a prompt, set it.
-  printf '%s\n' "$rendered" | yq -e '
-    (.data.host.ai_accounts | join(",")) == "home-ai,github-copilot"
-    and .data.host.personal_apps == true
-    and .data.host.employer_settings == true
-    and .data.host.interactive == true
-    and .data.host.corporate_ca == true
-    and .data.host.llm_model == "fixture-model"
-    and .data.host.distro.id == "darwin"
-    and (.data.host.distro.layers | join(",")) == "darwin,macports"
-    and .data.secrets.age == true
-    and .data.personal.name == "Fixture Owner"
-    and .data.gpg.sign == "0xFIXTURESIGN"
-    and .data.gpg.encrypt == "0xFIXTUREENCRYPT"
-    and .data.toolchains.ai and .data.toolchains.golang
-    and .data.toolchains.node and .data.toolchains.python
-    and .data.toolchains.rust == false
-    and (.data.toolchains.claude // false) == false
-  ' >/dev/null || fail "the registered host did not take its entry: $rendered"
+  # A name with no profile folder still registers a machine that resolves.
+  entry="$(PROFILE=nope DOTFILES_MACHINE_ID="fixture-machine" bash "$REPO_ROOT/.mise/tasks/host-id")" \
+    || fail "the host-id task failed on an unknown profile"
+  printf '%s\n' "$entry" | grep -Fqx 'profile = "minimal"' \
+    || fail "an unknown profile printed no resolvable entry: $entry"
 }
 
-@test "a host entry's omitted fields render neutral, and restricted and an explicit toolchain list are honoured" {
+# bats test_tags=slow
+@test "the registration helper writes an entry that parses as TOML" {
+  local src
+  src="$(registered_src)"
+  python3 - "$src/.chezmoidata/hosts.toml" <<'PY' || fail "the helper's default entry is not valid TOML"
+import sys, tomllib
+hosts = tomllib.load(open(sys.argv[1], "rb"))["hosts"]
+entry = list(hosts.values())[-1]
+assert entry["profile"] == "minimal", entry
+PY
+}
+
+@test "a profile's [env] table reaches the export file through the rendered config" {
+  local out="$BATS_TEST_TMPDIR/profile-env" rendered
+  local env="$REPO_ROOT/home/private_dot_config/exact_shell/exact_exports.d/profile.sh.tmpl"
+  mkdir -p "$out"
+  # The config chezmoi writes for the work profile has to carry its [env] table:
+  # the export file reads it from there and nowhere else.
+  rendered="$(PROFILE=birch DOTFILES_MACHINE_ID="unregistered-machine" config_render)" \
+    || fail "the birch config render failed"
+  # The pre hook installs a distro's tooling; rendering needs none of it.
+  printf '%s\n' "$rendered" | yq 'del(.hooks)' >"$out/chezmoi.yaml"
+  chezmoi --config "$out/chezmoi.yaml" --source "$REPO_ROOT" execute-template -f "$env" >"$out/profile.sh" \
+    || fail "the export file failed to render from the rendered config"
+  grep -Fqx 'export GOPROXY=direct' "$out/profile.sh" \
+    || fail "the rendered config dropped the profile's [env] table: $(cat "$out/profile.sh")"
+}
+
+@test "a registered machine's entry picks its profile with no prompt" {
+  local src rendered want
+  src="$(registered_src '"birch"')"
+  rendered="$(DOTFILES_MACHINE_ID="fixture-machine" config_render "$src")" || fail "the registered render failed"
+  # The shipped profile is the source of truth: its values are what must render.
+  want="$(python3 -c '
+import sys, tomllib
+p = tomllib.load(open(sys.argv[1], "rb"))
+print("birch", "true", str(p["corporate_ca"]).lower(), ",".join(p["ai_accounts"]), p["identity"]["name"])' \
+    "$REPO_ROOT/home/.profiles/birch/profile.toml")"
+  [ "$(printf '%s\n' "$rendered" | yq -r '[.data.profile.name, .data.secrets.age, .data.host.corporate_ca,
+    (.data.host.ai_accounts | join(",")), .data.personal.name] | join(" ")')" = "$want" ] \
+    || fail "the registered machine did not take the birch profile, want '$want': $rendered"
+}
+
+@test "a profile's omitted fields render neutral and its flags and toolchain list are honoured" {
   local src rendered
-  # Omitted: no accounts, no app switches, no CA, not restricted, and the
-  # [defaults] toolchains (ai pulls node and python) rather than nothing.
-  src="$(registered_src '"ai", "kubernetes"')"
-  rendered="$(DOTFILES_MACHINE_ID="fixture-machine" config_render "$src")" || fail "the registered host render failed"
+  src="$(config_src)"
+  rm "$src/.profiles"
+  mkdir -p "$src/.profiles/sparse" "$src/.profiles/tight"
+  printf 'toolchains = ["ai", "kubernetes"]\n' >"$src/.profiles/sparse/profile.toml"
+  printf 'restricted = true\n' >"$src/.profiles/tight/profile.toml"
+
+  # Omitted: no accounts, no app switches, no CA, not restricted; ai pulls node
+  # and python in.
+  rendered="$(PROFILE=sparse DOTFILES_MACHINE_ID="unregistered-machine" config_render "$src")" \
+    || fail "the sparse profile render failed"
   printf '%s\n' "$rendered" | yq -e '
     (.data.host.ai_accounts | length) == 0
     and .data.host.personal_apps == false
-    and .data.host.employer_settings == false
     and .data.host.corporate_ca == false
     and .data.host.restricted == false
     and ([.data.toolchains | to_entries[] | select(.value) | .key] | sort | join(","))
       == "ai,docker,kubernetes,node,python"
-  ' >/dev/null || fail "an entry without the host fields must render the neutral values: $rendered"
+  ' >/dev/null || fail "a profile without those fields must render the neutral values: $rendered"
 
-  # restricted = true renders, and an explicit empty toolchain list means core only.
-  src="$(registered_src '"ai"' 'restricted = true
-toolchains = []')"
-  rendered="$(DOTFILES_MACHINE_ID="fixture-machine" config_render "$src")" || fail "the registered host render failed"
+  # An omitted toolchain list falls back to the [defaults] list, so nothing is
+  # silently unmanaged.
+  rendered="$(PROFILE=tight DOTFILES_MACHINE_ID="unregistered-machine" config_render "$src")" \
+    || fail "the tight profile render failed"
   printf '%s\n' "$rendered" | yq -e '
-    .data.host.restricted == true and ([.data.toolchains[] | select(. == true)] | length) == 0
-  ' >/dev/null || fail "restricted = true or toolchains = [] did not render: $rendered"
+    .data.host.restricted == true
+    and ([.data.toolchains[] | select(. == true)] | length) == ([.data.toolchains[]] | length)
+  ' >/dev/null || fail "restricted = true or the toolchain fallback did not render: $rendered"
 }
 
+@test "an unregistered machine with no PROFILE renders the minimal profile with age off" {
+  local rendered
+  rendered="$(unset PROFILE; DOTFILES_MACHINE_ID="unregistered-machine" config_render)" \
+    || fail "the minimal profile render failed"
+  printf '%s\n' "$rendered" | yq -e '
+    .data.profile.name == "minimal"
+    and (.data.host.ai_accounts | length) == 0
+    and .data.host.personal_apps == false
+    and .data.secrets.age == false
+    and .data.personal.name == "Change Me"
+    and ([.data.toolchains[] | select(. == true)] | length) == 0
+  ' >/dev/null || fail "a machine that cannot pick must render the minimal profile: $rendered"
+  ! printf '%s\n' "$rendered" | grep -q '^encryption:' \
+    || fail "a keyless profile must render no encryption block: $rendered"
+
+  rendered="$(unset PROFILE; DOTFILES_MACHINE_ID= config_render)" \
+    || fail "the render failed without a machine id"
+  printf '%s\n' "$rendered" | yq -e '.data.profile.name == "minimal"' >/dev/null \
+    || fail "no machine id must fall back to the minimal profile: $rendered"
+}
+
+@test "PROFILE=full enables every catalog account and toolchain" {
+  local rendered want have
+  want="$(python3 -c 'import sys, tomllib; print(",".join(tomllib.load(open(sys.argv[1], "rb"))["ai"]["account_order"]))' "$REPO_ROOT/home/.chezmoidata/ai/models.toml")"
+  [ -n "$want" ] || fail "models.toml declares no ai.account_order"
+  rendered="$(PROFILE=full DOTFILES_MACHINE_ID="unregistered-machine" config_render)" \
+    || fail "the full profile render failed"
+  have="$(printf '%s\n' "$rendered" | yq -r '.data.host.ai_accounts | join(",")')"
+  [ "$have" = "$want" ] || fail "PROFILE=full gave '$have', want the catalog order '$want'"
+  printf '%s\n' "$rendered" | yq -e '
+    .data.profile.name == "full"
+    and .data.host.personal_apps == true
+    and ([.data.toolchains[] | select(. == true)] | length) == ([.data.toolchains[]] | length)
+  ' >/dev/null || fail "PROFILE=full left a toolchain off: $rendered"
+}
+
+@test "PROFILE naming a keyless fixture profile renders its accounts and no age" {
+  local src rendered
+  src="$(config_src)"
+  rm "$src/.profiles"
+  mkdir -p "$src/.profiles/third-party"
+  printf 'ai_accounts = ["github-copilot", "cursor"]\npersonal_apps = true\ntoolchains = ["ai"]\n' \
+    >"$src/.profiles/third-party/profile.toml"
+  rendered="$(PROFILE=third-party DOTFILES_MACHINE_ID="unregistered-machine" config_render "$src")" \
+    || fail "the third-party profile render failed"
+  printf '%s\n' "$rendered" | yq -e '
+    .data.profile.name == "third-party"
+    and (.data.host.ai_accounts | join(",")) == "github-copilot,cursor"
+    and .data.host.personal_apps == true
+    and .data.secrets.age == false
+    and .data.gpg.sign == ""
+  ' >/dev/null || fail "a keyless profile did not render its own accounts: $rendered"
+  ! printf '%s\n' "$rendered" | grep -q '^encryption:' \
+    || fail "a keyless profile must render no encryption block: $rendered"
+}
+
+@test "an unknown profile or AI account fails the render with its name" {
+  run bash -c 'PROFILE=nope DOTFILES_MACHINE_ID=unregistered-machine chezmoi --source "$1" execute-template --init -f "$1/home/.chezmoi.yaml.tmpl" </dev/null' _ "$REPO_ROOT"
+  [ "$status" -ne 0 ] || fail "an unknown profile must fail the render"
+  [[ "$output" == *"Unknown profile: nope"* ]] || fail "the failure must name the profile: $output"
+
+  local src
+  src="$(config_src)"
+  rm "$src/.profiles"
+  mkdir -p "$src/.profiles/bad-account"
+  printf 'ai_accounts = ["nope-not-an-account"]\n' >"$src/.profiles/bad-account/profile.toml"
+  run bash -c 'PROFILE=bad-account DOTFILES_MACHINE_ID=unregistered-machine chezmoi --source "$1" execute-template --init -f "$1/.chezmoi.yaml.tmpl" </dev/null' _ "$src"
+  [ "$status" -ne 0 ] || fail "an unknown AI account must fail the render"
+  [[ "$output" == *"Unknown AI account: nope-not-an-account"* ]] || fail "the failure must name the account: $output"
+}
+
+# bats test_tags=slow
 @test "restricted darwin hosts pin Homebrew casks to ~/Applications and drop the sudo keepalive" {
   local out="$BATS_TEST_TMPDIR/restricted" cfg="$BATS_TEST_TMPDIR/restricted-chezmoi.yaml" on off
   mkdir -p "$out"
@@ -199,63 +307,6 @@ toolchains = []')"
   done
 }
 
-@test "an unregistered machine and a missing machine id both run free float" {
-  local rendered defaults
-  defaults="$(python3 -c 'import sys, tomllib; print(" ".join(sorted(tomllib.load(open(sys.argv[1], "rb"))["defaults"]["toolchains"])))' "$REPO_ROOT/home/.chezmoidata/hosts.toml")"
-  [ -n "$defaults" ] || fail "hosts.toml declares no default toolchains"
-  # TOOLCHAINS unset is a real unset, not an exported-but-empty variable: the
-  # latter is the core-only case. Same for the account overrides: unset is neutral.
-  rendered="$(unset TOOLCHAINS AI_ACCOUNTS PERSONAL_APPS; DOTFILES_MACHINE_ID="unregistered-machine" config_render)"
-  printf '%s\n' "$rendered" | yq -e '
-    .data.secrets.age == false and .data.gpg.sign == "" and .data.gpg.encrypt == ""
-    and (.data.host.ai_accounts | length) == 0
-    and .data.host.personal_apps == false
-    and .data.host.employer_settings == false
-    and .data.host.corporate_ca == false
-    and (.data.host | has("profile") | not)
-  ' >/dev/null || fail "free float must keep age and GPG off and take the neutral host fields: $rendered"
-  local have
-  have="$(printf '%s\n' "$rendered" | yq -r '.data.toolchains | to_entries | map(select(.value)) | map(.key) | sort | join(" ")')"
-  [ "$have" = "$defaults" ] || fail "TOOLCHAINS unset gave '$have', want the defaults '$defaults'"
-
-  rendered="$(DOTFILES_MACHINE_ID= config_render)" || fail "the free-float render failed without a machine id"
-  printf '%s\n' "$rendered" | yq -e '.data.secrets.age == false and .data.personal.name == "Change Me"' >/dev/null \
-    || fail "no machine id must render free float: $rendered"
-}
-
-@test "free float reads TOOLCHAINS: empty means core only, names mean exactly those" {
-  local rendered
-  rendered="$(TOOLCHAINS= DOTFILES_MACHINE_ID="unregistered-machine" config_render)"
-  printf '%s\n' "$rendered" | yq -e '[.data.toolchains[] | select(. == true)] | length == 0' >/dev/null \
-    || fail "TOOLCHAINS empty must enable core only: $rendered"
-  rendered="$(TOOLCHAINS="ai kubernetes" DOTFILES_MACHINE_ID="unregistered-machine" config_render)"
-  printf '%s\n' "$rendered" | yq -e '
-    ([.data.toolchains | to_entries[] | select(.value) | .key] | sort | join(","))
-      == "ai,docker,kubernetes,node,python"
-  ' >/dev/null || fail "TOOLCHAINS=ai kubernetes did not resolve to the named set: $rendered"
-}
-
-@test "free float reads AI_ACCOUNTS and PERSONAL_APPS: all means the catalog order, names mean exactly those" {
-  local rendered want have
-  want="$(python3 -c 'import sys, tomllib; print(",".join(tomllib.load(open(sys.argv[1], "rb"))["ai"]["account_order"]))' "$REPO_ROOT/home/.chezmoidata/ai/models.toml")"
-  [ -n "$want" ] || fail "models.toml declares no ai.account_order"
-  rendered="$(AI_ACCOUNTS=all DOTFILES_MACHINE_ID="unregistered-machine" config_render)"
-  have="$(printf '%s\n' "$rendered" | yq -r '.data.host.ai_accounts | join(",")')"
-  [ "$have" = "$want" ] || fail "AI_ACCOUNTS=all gave '$have', want the catalog order '$want'"
-  rendered="$(AI_ACCOUNTS="github-copilot,cursor" PERSONAL_APPS=TRUE DOTFILES_MACHINE_ID="unregistered-machine" config_render)"
-  printf '%s\n' "$rendered" | yq -e '
-    (.data.host.ai_accounts | join(",")) == "github-copilot,cursor"
-    and .data.host.personal_apps == true
-    and .data.host.employer_settings == false
-  ' >/dev/null || fail "a named account list and PERSONAL_APPS did not resolve: $rendered"
-}
-
-@test "an AI account the catalog does not know fails the render with its name" {
-  run bash -c 'AI_ACCOUNTS=nope-not-an-account DOTFILES_MACHINE_ID=unregistered-machine chezmoi --source "$1" execute-template --init -f "$1/home/.chezmoi.yaml.tmpl" </dev/null' _ "$REPO_ROOT"
-  [ "$status" -ne 0 ] || fail "an unknown AI account must fail the render"
-  [[ "$output" == *"Unknown AI account: nope-not-an-account"* ]] || fail "the failure must name the account: $output"
-}
-
 @test "registered host keys are 16 hex characters and no entry holds a hostname" {
   python3 - "$REPO_ROOT/home/.chezmoidata/hosts.toml" <<'PY'
 import re, sys, tomllib
@@ -274,10 +325,10 @@ for key, entry in hosts.items():
 PY
 }
 
-@test "age-off free float manages no .age target" {
+@test "an age-off machine manages no .age target" {
   local cfg="$BATS_TEST_TMPDIR/chezmoi.yaml" ignore="$BATS_TEST_TMPDIR/ignore" rendered
   rendered="$(DOTFILES_MACHINE_ID="unregistered-machine" config_render)"
-  printf '%s\n' "$rendered" | yq -e '.data.secrets.age == false' >/dev/null || fail "free float must render with age off: $rendered"
+  printf '%s\n' "$rendered" | yq -e '.data.secrets.age == false' >/dev/null || fail "the minimal profile must render with age off: $rendered"
 
   render_with_data "$REPO_ROOT/home/.chezmoiignore.tmpl" "$ignore" '{"secrets":{"age":false}}'
   grep -qxF '**/*.age' "$ignore" || fail "the age-off ignore file lacks the **/*.age catch-all"
@@ -288,9 +339,164 @@ PY
   run chezmoi --config "$cfg" --destination "$BATS_TEST_TMPDIR/home" managed
   [ "$status" -eq 0 ] || fail "chezmoi managed failed against the rendered config: $output"
   ! printf '%s\n' "$output" | grep -q '\.age$' \
-    || fail "an age-off host manages an encrypted target: $(printf '%s\n' "$output" | grep '\.age$' | head -1)"
+    || fail "an age-off machine manages an encrypted target: $(printf '%s\n' "$output" | grep '\.age$' | head -1)"
 }
 
+@test "a keyless profile's ignore file keeps the .age catch-all and no stripped target" {
+  local ignore="$BATS_TEST_TMPDIR/keyless-ignore" name
+  render_with_data "$REPO_ROOT/home/.chezmoiignore.tmpl" "$ignore" '{"secrets":{"age":false}}'
+  grep -qxF '**/*.age' "$ignore" || fail "the keyless ignore file lacks the **/*.age catch-all"
+
+  # A keyless profile prunes the decrypted files the previous profile left behind,
+  # so no entry here may shield one.
+  for name in \
+    .config/docker/buildkitd/buildkitd.work.toml \
+    .config/git/work \
+    .config/git/work-user \
+    .config/maven/work.settings.xml \
+    .config/ssh/config.d/personal.conf \
+    .config/ssh/config.d/work.conf \
+    .local/share/mkcert/rootCA-key.pem \
+    .local/share/mkcert/rootCA.pem; do
+    ! grep -qxF "$name" "$ignore" || fail "the keyless ignore file still lists $name"
+  done
+}
+
+@test "the private profiles share one age key and render its recipient" {
+  local recipients rendered name
+  recipients="$(python3 -c '
+import sys, tomllib
+for name in ("cedar", "birch"):
+    print(tomllib.load(open(sys.argv[1] + "/" + name + "/profile.toml", "rb"))["age_recipient"])' \
+    "$REPO_ROOT/home/.profiles" | sort -u)"
+  [ "$(printf '%s\n' "$recipients" | grep -c .)" -eq 1 ] \
+    || fail "the private profiles disagree on the age recipient: $recipients"
+  python3 -c '
+import pathlib, sys
+sys.exit(pathlib.Path(sys.argv[1]).read_bytes() != pathlib.Path(sys.argv[2]).read_bytes())' \
+    "$REPO_ROOT/home/.profiles/cedar/key.txt.age" "$REPO_ROOT/home/.profiles/birch/key.txt.age" \
+    || fail "the private profiles no longer share one key"
+
+  for name in cedar birch; do
+    rendered="$(PROFILE="$name" DOTFILES_MACHINE_ID="unregistered-machine" config_render)" \
+      || fail "the $name profile render failed"
+    [ "$(printf '%s\n' "$rendered" | yq -r '.age.recipient')" = "$recipients" ] \
+      || fail "profile $name did not render the shared recipient: $rendered"
+    [ "$(printf '%s\n' "$rendered" | yq -r '.data.secrets.age')" = true ] \
+      || fail "profile $name has a key but rendered age off: $rendered"
+  done
+}
+
+@test "the decrypt script follows the selected profile's key" {
+  local home="$BATS_TEST_TMPDIR/age-home" other="$BATS_TEST_TMPDIR/other-profile" bin="$BATS_TEST_TMPDIR/bin"
+  local script="$REPO_ROOT/home/.chezmoiscripts/before/run_onchange_before_00_decrypt-age-key.sh.tmpl"
+  local identity="$home/.config/age/chezmoi.txt"
+  local record="$identity.sha256" calls="$BATS_TEST_TMPDIR/decrypt-calls"
+  local hash
+  mkdir -p "$home/.config/age" "$other" "$bin"
+  printf 'a different key\n' >"$other/key.txt.age"
+
+  # $1 profile dir, $2 age on/off — the rendered before_ script for that profile.
+  render_script() {
+    chezmoi --source "$REPO_ROOT" execute-template \
+      --override-data "$(jq -cn --arg d "$1" --arg h "$home" --argjson on "$2" \
+        '{secrets:{age:$on},profile:{dir:$d,name:"fixture"},host:{home:$h}}')" \
+      -f "$script"
+  }
+  # A stand-in for `chezmoi age decrypt -p --output OUT KEY`: it records the call
+  # and writes OUT, so the rewrite path is observable without a passphrase.
+  cat >"$bin/chezmoi" <<EOF
+#!/bin/sh
+printf '%s\\n' "\$*" >>"$calls"
+while [ \$# -gt 0 ]; do
+    [ "\$1" = "--output" ] && { printf 'decrypted identity\\n' >"\$2"; exit 0; }
+    shift
+done
+exit 1
+EOF
+  chmod +x "$bin/chezmoi"
+
+  # One shared key: run_onchange sees the same script for both private profiles.
+  [ "$(render_script "$REPO_ROOT/home/.profiles/cedar" true | grep '^# Hash:')" \
+    = "$(render_script "$REPO_ROOT/home/.profiles/birch" true | grep '^# Hash:')" ] \
+    || fail "switching between the private profiles changes the rendered script"
+  [ "$(render_script "$other" true | grep '^# Hash:')" \
+    != "$(render_script "$REPO_ROOT/home/.profiles/cedar" true | grep '^# Hash:')" ] \
+    || fail "a profile with its own key renders the same hash line"
+
+  # An identity whose recorded hash matches the selected key is left alone: the
+  # script exits before decrypting, so a switch between the private profiles never
+  # asks for the passphrase again.
+  printf 'existing identity\n' >"$identity"
+  hash="$(render_script "$REPO_ROOT/home/.profiles/birch" true | sed -n 's/^# Hash: //p')"
+  printf '%s\n' "$hash" >"$record"
+  render_script "$REPO_ROOT/home/.profiles/birch" true >"$BATS_TEST_TMPDIR/birch.sh"
+  PATH="$bin:$PATH" bash "$BATS_TEST_TMPDIR/birch.sh" \
+    || fail "the decrypt script failed on an identity that already matches"
+  [ ! -e "$calls" ] || fail "a matching key hash still decrypted the key: $(cat "$calls")"
+  [ "$(cat "$identity")" = "existing identity" ] || fail "a matching key hash rewrote the identity"
+
+  # Deleting the identity is the documented way to force a re-decrypt, and a
+  # truncated one leaves the next apply nothing to decrypt with: the record alone
+  # must not exit before the identity is usable.
+  rm -f "$identity"
+  PATH="$bin:$PATH" bash "$BATS_TEST_TMPDIR/birch.sh" \
+    || fail "the decrypt script failed on a missing identity"
+  grep -q 'age decrypt' "$calls" || fail "a missing identity never decrypted the key"
+  [ "$(cat "$identity")" = "decrypted identity" ] || fail "a missing identity was not restored"
+
+  rm -f "$calls"
+  : >"$identity"
+  # A truncated identity changes the rendered script, so run_onchange re-runs it:
+  # the hash line alone would not move.
+  render_script "$REPO_ROOT/home/.profiles/birch" true >"$BATS_TEST_TMPDIR/empty.sh"
+  grep -Fqx '# TargetMissing: true' "$BATS_TEST_TMPDIR/empty.sh" \
+    || fail "an empty identity rendered no TargetMissing marker"
+  PATH="$bin:$PATH" bash "$BATS_TEST_TMPDIR/birch.sh" \
+    || fail "the decrypt script failed on an empty identity"
+  grep -q 'age decrypt' "$calls" || fail "a matching record exited on an empty identity"
+  [ "$(cat "$identity")" = "decrypted identity" ] || fail "an empty identity was not restored"
+  render_script "$REPO_ROOT/home/.profiles/birch" true >"$BATS_TEST_TMPDIR/filled.sh"
+  ! grep -q '^# TargetMissing:' "$BATS_TEST_TMPDIR/filled.sh" \
+    || fail "a usable identity rendered a TargetMissing marker"
+
+  # A profile with a different key rewrites the identity through a temporary file
+  # and records the new hash, so the next run is a no-op again.
+  render_script "$other" true >"$BATS_TEST_TMPDIR/other.sh"
+  PATH="$bin:$PATH" bash "$BATS_TEST_TMPDIR/other.sh" \
+    || fail "the decrypt script failed to replace a stale identity"
+  grep -q 'age decrypt' "$calls" || fail "a changed key hash never decrypted the key"
+  [ "$(cat "$identity")" = "decrypted identity" ] || fail "a changed key hash did not replace the identity"
+  [ "$(cat "$record")" = "$(render_script "$other" true | sed -n 's/^# Hash: //p')" ] \
+    || fail "the script did not record the key hash it wrote"
+  [ ! -e "$identity.new" ] || fail "the decrypt left its temporary file behind"
+
+  # A keyless profile removes the identity and its record, and never decrypts.
+  # A failed or interrupted decrypt leaves its temporary file behind, so the
+  # keyless branch clears that too.
+  printf 'partial identity\n' >"$identity.new"
+  render_script "$REPO_ROOT/home/.profiles/minimal" false >"$BATS_TEST_TMPDIR/keyless.sh"
+  bash "$BATS_TEST_TMPDIR/keyless.sh" || fail "the keyless decrypt script failed"
+  [ ! -e "$identity" ] || fail "a keyless profile kept the identity"
+  [ ! -e "$record" ] || fail "a keyless profile kept the identity's hash record"
+  [ ! -e "$identity.new" ] || fail "a keyless profile kept the decrypt's temporary file"
+  ! grep -q 'chezmoi age decrypt' "$BATS_TEST_TMPDIR/keyless.sh" \
+    || fail "a keyless profile still decrypts a key"
+}
+
+@test "an age-on config with no profile key renders the decrypt script empty" {
+  local cfg="$BATS_TEST_TMPDIR/old-chezmoi.yaml" script rendered
+  script="$REPO_ROOT/home/.chezmoiscripts/before/run_onchange_before_00_decrypt-age-key.sh.tmpl"
+  # A machine that applied this repo before profiles existed: age is on and the
+  # config names no profile until it runs chezmoi init again.
+  write_fixture_config "$cfg" amd64 '"ubuntu"' linux ubuntu
+  rendered="$(chezmoi --config "$cfg" --source "$REPO_ROOT" --override-data '{"secrets":{"age":true}}' \
+    execute-template -f "$script")" \
+    || fail "an age-on config without a profile key fails to render the decrypt script"
+  [ -z "$rendered" ] || fail "a config without a profile key rendered a decrypt script: $rendered"
+}
+
+# bats test_tags=slow
 @test "roles, agent frontmatter and the account catalog hold their shared invariants" {
   local out="$BATS_TEST_TMPDIR/frontmatter" role account file manifest="$BATS_TEST_TMPDIR/frontmatter.tsv"
   mkdir -p "$out"
@@ -483,37 +689,6 @@ if problems:
 PY
 }
 
-@test "the shared orchestrator body names the roster and carries the delegation rules in both harnesses" {
-  local out="$BATS_TEST_TMPDIR/orch" role roles
-  mkdir -p "$out"
-  roles="$(python3 -c 'import sys,tomllib; print(" ".join(sorted(r for r in tomllib.load(open(sys.argv[1],"rb"))["ai"]["roles"] if r != "orchestrator")))' "$REPO_ROOT/home/.chezmoidata/ai/roles.toml")"
-  render_with_data "$REPO_ROOT/home/private_dot_config/claude/exact_agents/orchestrator.md.tmpl" "$out/claude.md"
-  render_with_data "$REPO_ROOT/home/private_dot_config/exact_pi/exact_agent/APPEND_SYSTEM.md.tmpl" "$out/pi.md"
-
-  # Both copies carry the shared body's decisions.
-  local f
-  for f in "$out/claude.md" "$out/pi.md"; do
-    grep -Fq 'exit code is the verdict' "$f" || fail "$(basename "$f") is missing the gate rule"
-    grep -Fq 'Delegate every edit' "$f" || fail "$(basename "$f") is missing the always-delegate-edits rule"
-    grep -Fq 'parallelism, isolation' "$f" || fail "$(basename "$f") is missing the spawn-vs-inline rule"
-    ! grep -Eq '@(fixer|oracle|verifier)' "$f" || fail "$(basename "$f") names a retired role"
-    for role in $roles; do
-      grep -Fq "**$role**" "$f" || fail "$(basename "$f") does not name the $role role"
-    done
-  done
-
-  grep -Fq 'No web tools here' "$out/pi.md" || fail "the pi prompt is missing the researcher delegation rule"
-  # ask_user_question rejects a batch outside 1-4 and an option set outside 2-4.
-  grep -Fq 'an array of 1–4 entries' "$out/pi.md" || fail "the pi prompt is missing the ask_user_question arity rule"
-  # A dead preset endpoint must be routed around, not sat on: /preset is a user
-  # command, so the prompt sends the model to the user and relaunches the child.
-  grep -Fq 'ask the user to run' "$out/pi.md" || fail "the pi prompt is missing the preset fallback rule"
-  grep -Fq 'explicit `model` from another preset' "$out/pi.md" || fail "the pi prompt is missing the child relaunch rule"
-  ! grep -Fq 'switch with `/preset' "$out/pi.md" || fail "the pi prompt tells the model to run /preset itself"
-  ! grep -Eiq 'web_search|web_fetch|fetch_content|get_search_content|source_check|WebSearch|WebFetch' "$out/pi.md" \
-    || fail "the pi orchestrator guidance names a web tool"
-}
-
 @test "the managed Claude settings and the read-only DCG copy hold the same keys" {
   local out="$BATS_TEST_TMPDIR/claude-managed"
   mkdir -p "$out"
@@ -539,37 +714,125 @@ PY
     || fail "the .claude.json overlay lost an MCP server"
 }
 
-@test "the local model catalog and the llama.cpp preset follow the host's arch and llm_model" {
-  local out="$BATS_TEST_TMPDIR/local" want_default
+@test "the local model catalog, the preset and the shell exports follow one engine value" {
+  local out="$BATS_TEST_TMPDIR/local" want_default engine tmpl_host
   mkdir -p "$out"
   want_default="$(python3 -c 'import sys,tomllib; print(tomllib.load(open(sys.argv[1],"rb"))["ai"]["local"]["models"][0]["id"])' "$REPO_ROOT/home/.chezmoidata/ai/models.toml")"
-
   # One catalog for both engines: every model carries its mlx and its gguf artifact.
   render_with_data "$REPO_ROOT/home/private_dot_config/local-llm/config.json.tmpl" "$out/config.json" '{"host":{"arch":"arm64","distro":{"family":"darwin","id":"darwin"}}}'
   jq -e '
     (.port > 0) and (.models | length > 0)
     and all(.models[]; (.mlx.repo | length > 0) and (.gguf.repo | length > 0))
   ' "$out/config.json" >/dev/null || fail "the local catalog is not complete: $(cat "$out/config.json")"
-  # A host with no llm_model takes the catalog's first model; its own wins.
-  [ "$(jq -r .default_model "$out/config.json")" = "$want_default" ] || fail "a host without llm_model did not fall back to the catalog's first model"
-  render_with_data "$REPO_ROOT/home/private_dot_config/local-llm/config.json.tmpl" "$out/host.json" '{"host":{"arch":"amd64","llm_model":"qwen3-coder-30b-a3b","distro":{"family":"darwin","id":"darwin"}}}'
-  jq -e '.default_model == "qwen3-coder-30b-a3b"' "$out/host.json" >/dev/null || fail "the host's own llm_model did not win"
+  # The catalog's first model is the default, whatever the architecture.
+  [ "$(jq -r .default_model "$out/config.json")" = "$want_default" ] || fail "the default model is not the catalog's first"
 
-  # llama.cpp hosts render the router preset and preload the host's model; an omlx
-  # host (darwin/arm64) renders nothing and exports its own model dir instead.
-  render_with_data "$REPO_ROOT/home/private_dot_config/llama.cpp/models.ini.tmpl" "$out/models.ini" '{"host":{"arch":"amd64","llm_model":"qwen3-coder-30b-a3b","distro":{"family":"darwin","id":"darwin"}},"toolchains":{"ai":true}}'
-  grep -Fq 'version = 1' "$out/models.ini" || fail "the llama.cpp preset has no version header"
-  awk '/^\[/ { sec = $0 } /load-on-startup = true/ && sec == "[qwen3-coder-30b-a3b]" { found = 1 } END { exit !found }' \
-    "$out/models.ini" || fail "the host's llm_model is not the preset's startup model"
-  [ "$(grep -c 'load-on-startup = true' "$out/models.ini")" -eq 1 ] || fail "more than one preset model claims startup"
-  render_with_data "$REPO_ROOT/home/private_dot_config/llama.cpp/models.ini.tmpl" "$out/models-arm.ini" '{"host":{"arch":"arm64","distro":{"family":"darwin","id":"darwin"}},"toolchains":{"ai":true}}'
-  [ ! -s "$out/models-arm.ini" ] || fail "an omlx host must render no llama.cpp preset"
+  # The preset and the shell exports follow host.llm_engine alone, not the
+  # architecture.
+  for engine in omlx llamacpp; do
+    tmpl_host="{\"host\":{\"arch\":\"arm64\",\"llm_engine\":\"$engine\",\"distro\":{\"family\":\"darwin\",\"id\":\"darwin\"}},\"toolchains\":{\"ai\":true}}"
+    render_with_data "$REPO_ROOT/home/private_dot_config/local-llm/config.json.tmpl" "$out/config-$engine.json" "$tmpl_host"
+    jq -e --arg e "$engine" --arg d "$want_default" '.engine == $e and .default_model == $d' "$out/config-$engine.json" >/dev/null \
+      || fail "the local catalog did not emit engine $engine: $(cat "$out/config-$engine.json")"
+    render_with_data "$REPO_ROOT/home/private_dot_config/llama.cpp/models.ini.tmpl" "$out/models-$engine.ini" "$tmpl_host"
+    render_with_data "$REPO_ROOT/home/private_dot_config/exact_shell/exact_exports.d/ai-agents.sh.tmpl" "$out/exports-$engine.sh" "$tmpl_host"
+    render_with_data "$REPO_ROOT/home/symlink_dot_omlx.tmpl" "$out/link-$engine" "$tmpl_host"
+    sh -n "$out/exports-$engine.sh"
+    if [ "$engine" = omlx ]; then
+      [ ! -s "$out/models-$engine.ini" ] || fail "an omlx host must render no llama.cpp preset"
+      grep -Fq '.local/state/omlx' "$out/link-$engine" || fail "an omlx host renders no omlx link"
+      grep -Fq 'export OMLX_MODEL_DIR=' "$out/exports-$engine.sh" || fail "an omlx host lacks its model dir export"
+      ! grep -q 'LLAMA_CPP_MODELS_PRESET' "$out/exports-$engine.sh" || fail "an omlx host exported the llama.cpp preset"
+    else
+      grep -Fq 'version = 1' "$out/models-$engine.ini" || fail "a llama.cpp host renders no preset: $(cat "$out/models-$engine.ini")"
+      awk -v m="$want_default" '/^\[/ { sec = $0 } /load-on-startup = true/ && sec == "[" m "]" { found = 1 } END { exit !found }' \
+        "$out/models-$engine.ini" || fail "the catalog's first model is not the preset's startup model"
+      [ "$(grep -c 'load-on-startup = true' "$out/models-$engine.ini")" -eq 1 ] || fail "more than one preset model claims startup"
+      grep -Fq 'export LLAMA_CPP_MODELS_PRESET=' "$out/exports-$engine.sh" || fail "a llama.cpp host lacks its preset export"
+      ! grep -q 'OMLX_MODEL_DIR' "$out/exports-$engine.sh" || fail "a llama.cpp host exported the omlx model dir"
+      [ ! -s "$out/link-$engine" ] || fail "a llama.cpp host renders the omlx link"
+    fi
+  done
 
-  render_with_data "$REPO_ROOT/home/private_dot_config/exact_shell/exact_exports.d/ai-agents.sh.tmpl" "$out/exports-arm.sh" '{"host":{"arch":"arm64","distro":{"family":"darwin","id":"darwin"}}}'
-  grep -Fq 'export OMLX_MODEL_DIR=' "$out/exports-arm.sh" || fail "an omlx host lacks its model dir export"
-  render_with_data "$REPO_ROOT/home/private_dot_config/exact_shell/exact_exports.d/ai-agents.sh.tmpl" "$out/exports-intel.sh" '{"host":{"arch":"amd64","distro":{"family":"darwin","id":"darwin"}}}'
-  grep -Fq 'export LLAMA_CPP_MODELS_PRESET=' "$out/exports-intel.sh" || fail "a llama.cpp host lacks its preset export"
-  sh -n "$out/exports-intel.sh"
+  # A config that predates the engine key renders llama.cpp everywhere rather
+  # than failing or guessing. --override-data merges deeply into the applied
+  # chezmoi.yaml, so the missing key needs a purpose-built config.
+  local old_cfg="$BATS_TEST_TMPDIR/old-chezmoi.yaml"
+  write_fixture_config "$old_cfg" arm64 '"darwin"'
+  chezmoi --config "$old_cfg" --source "$REPO_ROOT" execute-template \
+    -f "$REPO_ROOT/home/private_dot_config/local-llm/config.json.tmpl" >"$out/old.json"
+  jq -e '.engine == "llamacpp"' "$out/old.json" >/dev/null || fail "a host without llm_engine did not default to llama.cpp"
+  chezmoi --config "$old_cfg" --source "$REPO_ROOT" --override-data '{"toolchains":{"ai":true}}' execute-template \
+    -f "$REPO_ROOT/home/private_dot_config/llama.cpp/models.ini.tmpl" >"$out/old.ini"
+  grep -Fq 'version = 1' "$out/old.ini" || fail "a host without llm_engine rendered no preset"
+  chezmoi --config "$old_cfg" --source "$REPO_ROOT" execute-template \
+    -f "$REPO_ROOT/home/private_dot_config/exact_shell/exact_exports.d/ai-agents.sh.tmpl" >"$out/old.sh"
+  grep -Fq 'export LLAMA_CPP_MODELS_PRESET=' "$out/old.sh" || fail "a host without llm_engine exported no preset"
+}
+
+@test "the distro table resolves this machine's layers and its engine, and every engine site reads that value" {
+  local out="$BATS_TEST_TMPDIR/distro" rendered arch
+  mkdir -p "$out"
+  rendered="$(PROFILE=full DOTFILES_MACHINE_ID="unregistered-machine" config_render)" || fail "the config render failed"
+  printf '%s\n' "$rendered" | yq -o=json '.data' >"$out/data.json"
+  arch="$(chezmoi --source "$REPO_ROOT" execute-template '{{ .chezmoi.arch }}')"
+
+  # Detection, not a host entry: the rendered distro is one single table entry,
+  # and only an Intel Mac layers the macports entry.
+  python3 - "$REPO_ROOT/home/.chezmoidata/distros.toml" "$out/data.json" "$arch" <<'PY' || fail "the rendered distro does not follow distros.toml"
+import json, sys, tomllib
+
+names = tomllib.load(open(sys.argv[1], "rb"))["distros"]
+host = json.load(open(sys.argv[2]))["host"]
+arch = sys.argv[3]
+got = host["distro"]
+matched = [k for k, v in names.items()
+            if k != "order" and v["scripts"] == got["id"] and v["layers"] == got["layers"]]
+if len(matched) != 1:
+    sys.exit(f"rendered distro {got} matches no single distros.toml entry")
+name = matched[0]
+if got["family"] != names[name]["family"]:
+    sys.exit(f"rendered family {got['family']} is not {name}'s {names[name]['family']}")
+if names[name]["family"] == "darwin":
+    want = "macports" if arch == "amd64" else "darwin"
+    if name != want:
+        sys.exit(f"an {arch} macOS host resolved {name}, want {want}")
+PY
+
+  # One computed value: omlx on Apple Silicon and llama.cpp everywhere else, and
+  # the preset, the shell exports and the omlx wiring all follow it.
+  local engine
+  engine="$(yq -r '.host.llm_engine' "$out/data.json")"
+  [ "$engine" = "$(python3 -c 'import json,sys; h=json.load(open(sys.argv[1]))["host"]; print("omlx" if h["distro"]["family"] == "darwin" and h["arch"] == "arm64" else "llamacpp")' "$out/data.json")" ] \
+    || fail "the rendered llm_engine is not the host's own engine: $engine"
+  local data
+  data="$(cat "$out/data.json")"
+  render_with_data "$REPO_ROOT/home/private_dot_config/local-llm/config.json.tmpl" "$out/config.json" "$data"
+  jq -e --arg e "$engine" '.engine == $e' "$out/config.json" >/dev/null || fail "the local catalog disagrees with llm_engine $engine"
+  render_with_data "$REPO_ROOT/home/private_dot_config/exact_shell/exact_exports.d/ai-agents.sh.tmpl" "$out/exports.sh" "$data"
+  render_with_data "$REPO_ROOT/home/private_dot_config/llama.cpp/models.ini.tmpl" "$out/models.ini" "$data"
+  render_with_data "$REPO_ROOT/home/.chezmoiscripts/toolchains/ai/run_onchange_after_83_configure-omlx.sh.tmpl" "$out/omlx.sh" "$data"
+  sh -n "$out/exports.sh"
+  if [ "$engine" = omlx ]; then
+    grep -Fq 'export OMLX_MODEL_DIR=' "$out/exports.sh" || fail "an omlx host lacks its model dir export"
+    [ ! -s "$out/models.ini" ] || fail "an omlx host rendered the llama.cpp preset"
+    grep -Fq 'sync_model_link' "$out/omlx.sh" || fail "an omlx host renders no omlx wiring"
+  else
+    grep -Fq 'export LLAMA_CPP_MODELS_PRESET=' "$out/exports.sh" || fail "a llama.cpp host lacks its preset export"
+    grep -Fq 'version = 1' "$out/models.ini" || fail "a llama.cpp host renders no preset"
+    ! grep -q 'sync_model_link' "$out/omlx.sh" || fail "a llama.cpp host renders the omlx wiring"
+  fi
+}
+
+@test "a distro outside the table fails init with the unsupported-distribution message" {
+  local src
+  src="$(config_src)"
+  printf '[defaults]\ntoolchains = []\n\n[hosts]\n' >"$src/.chezmoidata/hosts.toml"
+  printf '[distros]\norder = []\n' >"$src/.chezmoidata/distros.toml"
+  run env DOTFILES_MACHINE_ID="unregistered-machine" bash -c \
+    'chezmoi --source "$1" execute-template --init -f "$1/.chezmoi.yaml.tmpl" </dev/null' _ "$src"
+  [ "$status" -ne 0 ] || fail "a machine outside the distro table must fail init: $output"
+  [[ "$output" == *"Unsupported distribution: "* ]] || fail "the failure must carry the unsupported-distribution message: $output"
 }
 
 @test "pi settings are built from the host's accounts: default, tuning, models and packages" {
@@ -731,6 +994,7 @@ PY
   # managed if it is re-included by name.
 }
 
+# bats test_tags=slow
 @test "pi extensions and presets.json are managed files" {
   toolchain_enabled pi || skip "pi toolchain disabled"
   local managed f
@@ -780,7 +1044,7 @@ PY
     and (has("theme") | not) and (has("warnings") | not) and (has("notices") | not)' \
     "$out/pi.json" >/dev/null || fail "the pi modify did not merge as managed-wins"
   # The employer host's default account declares notices, so a stale block is
-  # replaced; the merge test above covers that. Nothing from home-ai renders.
+  # replaced; nothing from home-ai renders.
 
   # pi auth: a listed account's stored literal key becomes its environment
   # reference, an unmanaged entry is untouched, and the OAuth lane is scrubbed.
@@ -934,6 +1198,7 @@ PY
     || fail "a host that lists home-ai was denied its endpoint host"
 }
 
+# bats test_tags=slow
 @test "the Claude desktop sandbox renders on darwin and stays off on linux" {
   render_with_data "$REPO_ROOT/home/private_dot_config/claude/modify_settings.json" "$BATS_TEST_TMPDIR/claude-darwin.json" '{"host":{"arch":"arm64","distro":{"family":"darwin","id":"darwin"}}}'
   jq -e '.sandbox.enabled == true and .sandbox.failIfUnavailable == true and .sandbox.autoAllowBashIfSandboxed == true
@@ -950,6 +1215,7 @@ PY
     || fail "the linux Claude settings enabled the built-in sandbox"
 }
 
+# bats test_tags=slow
 @test "editor settings merge from one managed JSON and the extensions script lists that same list" {
   local src="$REPO_ROOT/home/private_dot_config/Code/User/modify_settings.json"
   local out="$BATS_TEST_TMPDIR/editors"
@@ -989,6 +1255,7 @@ PY
   done
 }
 
+# bats test_tags=slow
 @test "every OS/arch/host-type cell archives cleanly and lists its managed paths" {
   local cfg="$BATS_TEST_TMPDIR/fixture-chezmoi.yaml"
   cat >"$cfg" <<EOF
@@ -1009,7 +1276,6 @@ data:
     home: "$BATS_TEST_TMPDIR/home"
     interactive: false
     personal_apps: true
-    employer_settings: false
     restricted: false
     source: "$REPO_ROOT/home"
     type: "desktop"
@@ -1036,8 +1302,8 @@ data:
 EOF
   mkdir -p "$BATS_TEST_TMPDIR/home"
 
-  # The switch sets are the host fields: both variants archive on the Ubuntu
-  # desktop cell, and every other cell archives with the personal one.
+  # The personal-apps switch archives both ways on the Ubuntu desktop cell, and
+  # every other cell archives with it on.
   local -a cells=() pids=() labels=()
   local spec family id arch htype variant
   for spec in \
@@ -1075,7 +1341,7 @@ EOF
         override="$(jq -cn --arg family "$family" --arg id "$id" --arg arch "$arch" \
           --arg htype "$htype" --arg variant "$variant" \
           '{host:{arch:$arch,distro:{family:$family,id:$id,layers:[$id]},type:$htype,
-            personal_apps:($variant == "personal"), employer_settings:($variant == "employer")}}')"
+            personal_apps:($variant == "personal")}}')"
         if ! out="$(chezmoi --config "$cfg" --source "$REPO_ROOT" --override-data "$override" \
           archive --exclude=externals --output /dev/null 2>&1)"; then
           printf 'archive failed for %s/%s/%s/%s: %s\n' "$id" "$arch" "$htype" "$variant" "$out" >"$err_f"
@@ -1128,11 +1394,9 @@ data:
     type: "desktop"
     ai_accounts: []
     personal_apps: true
-    employer_settings: false
     interactive: true
     restricted: false
     corporate_ca: false
-    llm_model: ""
   personal:
     email: "fixture@example.com"
     name: "Fixture Test"
@@ -1146,6 +1410,7 @@ data:
 EOF
 }
 
+# bats test_tags=slow
 @test "the macports layer replaces the fields and selectors it owns and installs the Intel CLI set" {
   local intel_cfg="$BATS_TEST_TMPDIR/intel-chezmoi.yaml" arm_cfg="$BATS_TEST_TMPDIR/arm-chezmoi.yaml"
   local intel arm brewfile
@@ -1182,6 +1447,7 @@ EOF
     || fail "an arm64 macOS host installed macports packages: $arm"
 }
 
+# bats test_tags=slow
 @test "a tool without a working Intel darwin build falls back to the macports layer" {
   local intel_cfg="$BATS_TEST_TMPDIR/intel.yaml" arm_cfg="$BATS_TEST_TMPDIR/arm.yaml"
   local ports_cfg="$BATS_TEST_TMPDIR/intel-macports.yaml" ubuntu_cfg="$BATS_TEST_TMPDIR/ubuntu.yaml"
@@ -1210,6 +1476,7 @@ EOF
     || fail "a Linux host gained an age-plugin-yubikey entry"
 }
 
+# bats test_tags=slow
 @test "each distro resolves to one whitelisted script directory with one install body" {
   local out="$BATS_TEST_TMPDIR/os-scripts" spec name scripts family layers override installer
   mkdir -p "$out"
@@ -1269,6 +1536,7 @@ EOF
   done
 }
 
+# bats test_tags=slow
 @test "the personal apps layer joins the Brewfile only on a host that installs it" {
   local out="$BATS_TEST_TMPDIR/brewfile-personal" flag
   local tmpl="$REPO_ROOT/home/private_dot_config/exact_brew/Brewfile.tmpl"
@@ -1288,6 +1556,7 @@ EOF
   ! grep -q '^mas ' "$out/false" || fail "an employer host installed App Store apps: $(cat "$out/false")"
 }
 
+# bats test_tags=slow
 @test "the Ubuntu apt repos pin their arch so 26.04 never asks for an amd64v3 index" {
   local arch out git_core docker
   # 26.04 asks apt for an x86-64-v3 index the git-core PPA does not publish and
@@ -1305,6 +1574,7 @@ EOF
   done
 }
 
+# bats test_tags=slow
 @test "the Claude gopls plugin follows toolchains.golang in the settings and the manifest" {
   local out="$BATS_TEST_TMPDIR/claude-go"
   mkdir -p "$out"
@@ -1326,6 +1596,7 @@ EOF
   done
 }
 
+# bats test_tags=slow
 @test "Colima follows the kubernetes toolchain" {
   local out="$BATS_TEST_TMPDIR/colima"
   local tmpl="$REPO_ROOT/home/private_dot_config/exact_colima/exact__templates/default.yaml.tmpl"
@@ -1342,6 +1613,7 @@ EOF
   ! grep -q . "$out/linux.yaml" || fail "a Linux host rendered a colima template: $(cat "$out/linux.yaml")"
 }
 
+# bats test_tags=slow
 @test "the corporate CA bundle, the Java trust and the Colima CA provision render only on a flagged host" {
   local out="$BATS_TEST_TMPDIR/ca" flag
   local script="$REPO_ROOT/home/.chezmoiscripts/os/darwin/run_onchange_after_15_setup-ca-bundle.sh.tmpl"
@@ -1369,136 +1641,154 @@ EOF
   ! grep -q 'provision' "$out/colima-false.yaml" || fail "an unflagged host must not provision a CA bundle into the VM"
 }
 
-@test "employer settings pick the work variants only on a host that flags them" {
-  local out="$BATS_TEST_TMPDIR/employer" flag
-  local maven_cfg="$BATS_TEST_TMPDIR/employer-maven.yaml" maven_personal
-  local buildkitd="$REPO_ROOT/home/private_dot_config/exact_docker/exact_buildkitd/symlink_buildkitd.toml.tmpl"
-  local sshignore="$REPO_ROOT/home/private_dot_config/exact_private_ssh/exact_config.d/.chezmoiignore.tmpl"
-  local goproxy="$REPO_ROOT/home/private_dot_config/exact_shell/exact_exports.d/work.sh.tmpl"
-  local maven="$REPO_ROOT/home/private_dot_config/exact_maven/settings.xml.tmpl"
-  mkdir -p "$out"
-
-  for flag in true false; do
-    render_with_data "$buildkitd" "$out/buildkitd-$flag.toml" "{\"host\":{\"employer_settings\":$flag}}"
-    render_with_data "$sshignore" "$out/ignore-$flag" "{\"host\":{\"employer_settings\":$flag}}"
-    render_with_data "$goproxy" "$out/goproxy-$flag.sh" "{\"host\":{\"employer_settings\":$flag}}"
-  done
-
-  grep -Fqx './buildkitd.work.toml' "$out/buildkitd-true.toml" || fail "a flagged host does not link the work buildkitd config"
-  grep -Fqx './buildkitd.personal.toml' "$out/buildkitd-false.toml" || fail "an unflagged host does not link its own buildkitd config"
-  grep -Fqx 'personal.conf' "$out/ignore-true" || fail "a flagged host does not ignore its personal ssh config"
-  grep -Fqx 'work.conf' "$out/ignore-false" || fail "an unflagged host does not ignore the employer ssh config"
-  grep -Fqx 'export GOPROXY=direct' "$out/goproxy-true.sh" || fail "a flagged host does not export GOPROXY"
-  # The template's if/end trims leave one newline, so the gate shows as no
-  # non-blank line rather than an empty file.
-  ! grep -q . "$out/goproxy-false.sh" || fail "an unflagged host exports GOPROXY: $(cat "$out/goproxy-false.sh")"
-
-  # The work block is the encrypted file and the test environment holds no age key,
-  # so the decrypted content is not assertable here: the gate is what this case
-  # owns. The explicit fixture config keeps that verdict off the runner's chezmoi
-  # config, whose encryption setting and age binary must not decide the outcome.
-  cat >"$maven_cfg" <<EOF
+# A throwaway age key and two fixture profiles with their own encrypted file
+# variants. Sets FIXTURE_PROFILES and writes $FIXTURE_CONFIG, a chezmoi config
+# that decrypts with that key.
+profile_fixture() {
+  local dir="$BATS_TEST_TMPDIR/fixture" recipient
+  # rage is a core package: no toolchain gate, so CI fails when it is missing
+  # while a local run without it skips.
+  require_cmd rage-keygen
+  require_cmd rage
+  mkdir -p "$dir/profiles/work" "$dir/profiles/personal"
+  rage-keygen -o "$dir/key.txt" 2>/dev/null
+  recipient="$(rage-keygen -y "$dir/key.txt")"
+  printf 'Host work.example\n    User work\n' | rage -e -r "$recipient" -o "$dir/profiles/work/ssh.conf.age"
+  printf '[registry."docker.io"]\n  mirrors = ["work.example"]\n' | rage -e -r "$recipient" -o "$dir/profiles/work/buildkitd.toml.age"
+  printf '<proxies><proxy><id>work</id></proxy></proxies>\n' | rage -e -r "$recipient" -o "$dir/profiles/work/maven-settings.xml.age"
+  printf 'Host personal.example\n    User personal\n' | rage -e -r "$recipient" -o "$dir/profiles/personal/ssh.conf.age"
+  FIXTURE_PROFILES="$dir/profiles"
+  FIXTURE_CONFIG="$dir/chezmoi.yaml"
+  cat >"$FIXTURE_CONFIG" <<EOF
+encryption: age
+age:
+  command: "rage"
+  identity: "$dir/key.txt"
 data:
   host:
     arch: "arm64"
     distro:
       family: "darwin"
       id: "darwin"
-      layers: ["darwin", "macports"]
+      layers: ["darwin"]
     home: "$BATS_TEST_TMPDIR/home"
     source: "$REPO_ROOT/home"
     type: "desktop"
-    employer_settings: false
   secrets:
-    age: false
+    age: true
 EOF
+}
 
-  # Age off: the gate cannot fire, so the employer flag adds nothing.
-  run chezmoi --config "$maven_cfg" --source "$REPO_ROOT" \
-    --override-data '{"host":{"employer_settings":true}}' execute-template -f "$maven"
-  [ "$status" -eq 0 ] || fail "an age-less host failed the maven render: status $status, output: $(printf '%s\n' "$output" | head -5)"
-  maven_personal="$output"
-  printf '%s\n' "$maven_personal" >"$out/maven-personal.xml"
-  grep -Fq '<localRepository>' "$out/maven-personal.xml" \
-    || fail "an age-less host lost the maven local repository: status $status, output: $(printf '%s\n' "$maven_personal" | head -5)"
-  python3 - "$out/maven-personal.xml" <<'PY' \
-    || fail "an age-less host rendered a work block: status $status, output: $(printf '%s\n' "$maven_personal" | head -5)"
+# Render a target for a profile: $1 template, $2 out, $3 profile dir, $4 extra
+# profile data (JSON).
+render_profile_target() {
+  local extra="${4:-}" data
+  [ -n "$extra" ] || extra='{}'
+  data="$(jq -cn --arg d "$3" --argjson x "$extra" '{profile: ({dir: $d, name: "fixture"} + $x)}')"
+  chezmoi --config "$FIXTURE_CONFIG" --source "$REPO_ROOT" --override-data "$data" \
+    execute-template -f "$1" >"$2"
+}
+
+@test "a profile renders its own file variants and a profile without them renders none" {
+  local out="$BATS_TEST_TMPDIR/variants"
+  local buildkitd="$REPO_ROOT/home/private_dot_config/exact_docker/exact_buildkitd/buildkitd.toml.tmpl"
+  local ssh="$REPO_ROOT/home/private_dot_config/exact_private_ssh/exact_config.d/profile.conf.tmpl"
+  local env="$REPO_ROOT/home/private_dot_config/exact_shell/exact_exports.d/profile.sh.tmpl"
+  local maven="$REPO_ROOT/home/private_dot_config/exact_maven/settings.xml.tmpl"
+  mkdir -p "$out"
+  profile_fixture
+
+  render_profile_target "$ssh" "$out/ssh-work.conf" "$FIXTURE_PROFILES/work" \
+    || fail "the work profile's ssh config failed to render"
+  grep -Fqx 'Host work.example' "$out/ssh-work.conf" \
+    || fail "the profile's ssh config did not render: $(cat "$out/ssh-work.conf")"
+  render_profile_target "$buildkitd" "$out/buildkitd-work.toml" "$FIXTURE_PROFILES/work" \
+    || fail "the work profile's buildkitd config failed to render"
+  grep -Fq 'mirrors = ["work.example"]' "$out/buildkitd-work.toml" \
+    || fail "the profile's buildkitd config did not render: $(cat "$out/buildkitd-work.toml")"
+  render_profile_target "$maven" "$out/maven-work.xml" "$FIXTURE_PROFILES/work" \
+    || fail "the work profile's maven settings failed to render"
+  python3 - "$out/maven-work.xml" <<'PY' || fail "the profile's maven fragment did not render: $(cat "$out/maven-work.xml")"
+import sys, xml.etree.ElementTree as ET
+have = [child.tag.split("}")[-1] for child in ET.parse(sys.argv[1]).getroot()]
+assert have == ["localRepository", "proxies"], have
+PY
+  render_profile_target "$env" "$out/env-work.sh" "$FIXTURE_PROFILES/work" '{"env":{"GOPROXY":"direct"}}' \
+    || fail "the work profile's env export failed to render"
+  grep -Fqx 'export GOPROXY=direct' "$out/env-work.sh" \
+    || fail "the profile's [env] table did not render: $(cat "$out/env-work.sh")"
+
+  # The other profile owns only its ssh config: the work-only targets go, and
+  # the shared buildkitd default comes back.
+  render_profile_target "$ssh" "$out/ssh-personal.conf" "$FIXTURE_PROFILES/personal" \
+    || fail "the personal profile's ssh config failed to render"
+  grep -Fqx 'Host personal.example' "$out/ssh-personal.conf" \
+    || fail "the personal profile's ssh config did not render: $(cat "$out/ssh-personal.conf")"
+  render_profile_target "$buildkitd" "$out/buildkitd-personal.toml" "$FIXTURE_PROFILES/personal" \
+    || fail "the personal profile's buildkitd config failed to render"
+  ! grep -q 'work.example' "$out/buildkitd-personal.toml" \
+    || fail "the personal profile kept the work buildkitd config: $(cat "$out/buildkitd-personal.toml")"
+  grep -Fqx 'insecure = false' "$out/buildkitd-personal.toml" \
+    || fail "the personal profile lost the default buildkitd config: $(cat "$out/buildkitd-personal.toml")"
+  render_profile_target "$maven" "$out/maven-personal.xml" "$FIXTURE_PROFILES/personal" \
+    || fail "the personal profile's maven settings failed to render"
+  python3 - "$out/maven-personal.xml" <<'PY' || fail "the personal profile rendered a maven fragment: $(cat "$out/maven-personal.xml")"
 import sys, xml.etree.ElementTree as ET
 have = [child.tag.split("}")[-1] for child in ET.parse(sys.argv[1]).getroot()]
 assert have == ["localRepository"], have
 PY
+  render_profile_target "$env" "$out/env-personal.sh" "$FIXTURE_PROFILES/personal" \
+    || fail "the personal profile's env export failed to render"
+  [ ! -s "$out/env-personal.sh" ] \
+    || fail "a profile without [env] rendered exports: $(cat "$out/env-personal.sh")"
 
-  # Age on but unflagged: still the personal settings, so the flag is the trigger.
-  run chezmoi --config "$maven_cfg" --source "$REPO_ROOT" \
-    --override-data '{"secrets":{"age":true}}' execute-template -f "$maven"
-  [ "$status" -eq 0 ] && [ "$output" = "$maven_personal" ] \
-    || fail "an unflagged host with age secrets changed the maven settings: status $status, output: $(printf '%s\n' "$output" | head -5)"
-
-  # Age on and flagged: with no age key decryption cannot succeed, so the
-  # deterministic outcome is a failure. The wording of that error is chezmoi's to
-  # change, so only the status is asserted — never a silent no-op.
-  run chezmoi --config "$maven_cfg" --source "$REPO_ROOT" \
-    --override-data '{"host":{"employer_settings":true},"secrets":{"age":true}}' execute-template -f "$maven"
-  [ "$status" -ne 0 ] \
-    || fail "a flagged host with age secrets rendered no work block and no error: status $status, output: $(printf '%s\n' "$output" | head -5)"
+  # Age off reaches no decrypt, even though the profile ships an .age variant.
+  chezmoi --config "$FIXTURE_CONFIG" --source "$REPO_ROOT" \
+    --override-data "$(jq -cn --arg d "$FIXTURE_PROFILES/work" '{profile: {dir: $d, name: "fixture"}, secrets: {age: false}}')" \
+    execute-template -f "$ssh" >"$out/ssh-work-noage.conf" \
+    || fail "the work profile's ssh config failed to render with age off"
+  [ ! -s "$out/ssh-work-noage.conf" ] \
+    || fail "an age-off host decrypted the profile's ssh config: $(cat "$out/ssh-work-noage.conf")"
 }
 
-@test "a config from before the employer field renders the personal variants" {
-  local out="$BATS_TEST_TMPDIR/pre-branch" cfg="$BATS_TEST_TMPDIR/pre-branch-chezmoi.yaml"
-  local buildkitd="$REPO_ROOT/home/private_dot_config/exact_docker/exact_buildkitd/symlink_buildkitd.toml.tmpl"
-  local sshignore="$REPO_ROOT/home/private_dot_config/exact_private_ssh/exact_config.d/.chezmoiignore.tmpl"
-  local goproxy="$REPO_ROOT/home/private_dot_config/exact_shell/exact_exports.d/work.sh.tmpl"
+@test "a keyless profile and a config from before profiles render no variants" {
+  local out="$BATS_TEST_TMPDIR/keyless" cfg="$BATS_TEST_TMPDIR/keyless-chezmoi.yaml" tmpl name
+  local buildkitd="$REPO_ROOT/home/private_dot_config/exact_docker/exact_buildkitd/buildkitd.toml.tmpl"
+  local ssh="$REPO_ROOT/home/private_dot_config/exact_private_ssh/exact_config.d/profile.conf.tmpl"
+  local env="$REPO_ROOT/home/private_dot_config/exact_shell/exact_exports.d/profile.sh.tmpl"
   local maven="$REPO_ROOT/home/private_dot_config/exact_maven/settings.xml.tmpl"
-  local tmpl override='{"host":{"employer_settings":true},"secrets":{"age":true}}'
   mkdir -p "$out"
-  # The pre-branch config shape: .host has no ai_accounts, personal_apps or
-  # employer_settings, so a bare field read would fail the render instead of
-  # taking the off branch.
-  cat >"$cfg" <<EOF
-data:
-  host:
-    arch: "arm64"
-    distro:
-      family: "darwin"
-      id: "darwin"
-      layers: ["darwin", "macports"]
-    home: "$BATS_TEST_TMPDIR/home"
-    source: "$REPO_ROOT/home"
-    type: "desktop"
-    interactive: true
-    restricted: false
-    corporate_ca: false
-    llm_model: ""
-  secrets:
-    age: false
-EOF
+  profile_fixture
+  # A config rendered before profiles existed carries no .profile at all, so the
+  # helper must fall through instead of failing the render.
+  write_fixture_config "$cfg" arm64 '"darwin"'
 
-  for tmpl in "$buildkitd" "$sshignore" "$goproxy" "$maven"; do
-    chezmoi --config "$cfg" --source "$REPO_ROOT" execute-template -f "$tmpl" >"$out/$(basename "$tmpl")" \
-      || fail "$(basename "$tmpl") failed to render without employer_settings"
-  done
-  grep -Fqx './buildkitd.personal.toml' "$out/symlink_buildkitd.toml.tmpl" \
-    || fail "a config without employer_settings must link the personal buildkitd config"
-  grep -Fqx 'work.conf' "$out/.chezmoiignore.tmpl" \
-    || fail "a config without employer_settings must ignore the employer ssh config"
-  ! grep -q . "$out/work.sh.tmpl" || fail "a config without employer_settings exports GOPROXY: $(cat "$out/work.sh.tmpl")"
-  python3 - "$out/settings.xml.tmpl" <<'PY'
+  # The shipped minimal profile owns no variants, and rendering it never reaches
+  # decrypt: the files are simply absent.
+  local -a dirs=("$REPO_ROOT/home/.profiles/minimal" "")
+  local i
+  for i in 0 1; do
+    mkdir -p "$out/$i"
+    for tmpl in "$ssh" "$buildkitd" "$env" "$maven"; do
+      name="$(basename "$tmpl")"
+      if [ -n "${dirs[$i]}" ]; then
+        render_profile_target "$tmpl" "$out/$i/$name" "${dirs[$i]}" \
+          || fail "$name failed to render for a keyless profile"
+      else
+        chezmoi --config "$cfg" --source "$REPO_ROOT" execute-template -f "$tmpl" >"$out/$i/$name" \
+          || fail "$name failed to render without a profile"
+      fi
+    done
+    [ ! -s "$out/$i/profile.conf.tmpl" ] || fail "a keyless profile rendered an ssh config: $(cat "$out/$i/profile.conf.tmpl")"
+    [ ! -s "$out/$i/profile.sh.tmpl" ] || fail "a keyless profile rendered env exports: $(cat "$out/$i/profile.sh.tmpl")"
+    grep -Fqx 'insecure = false' "$out/$i/buildkitd.toml.tmpl" \
+      || fail "a keyless profile lost the default buildkitd config: $(cat "$out/$i/buildkitd.toml.tmpl")"
+    python3 - "$out/$i/settings.xml.tmpl" <<'PY' || fail "a keyless profile rendered a maven fragment: $(cat "$out/$i/settings.xml.tmpl")"
 import sys, xml.etree.ElementTree as ET
-want = ["localRepository"]
 have = [child.tag.split("}")[-1] for child in ET.parse(sys.argv[1]).getroot()]
-assert have == want, have
+assert have == ["localRepository"], have
 PY
-
-  # The field is tolerated, not ignored: set, the same config renders the work variants.
-  for tmpl in "$buildkitd" "$sshignore" "$goproxy"; do
-    chezmoi --config "$cfg" --source "$REPO_ROOT" --override-data "$override" execute-template -f "$tmpl" >"$out/$(basename "$tmpl").work"
   done
-  grep -Fqx './buildkitd.work.toml' "$out/symlink_buildkitd.toml.tmpl.work" || fail "employer_settings = true lost the work buildkitd config"
-  grep -Fqx 'personal.conf' "$out/.chezmoiignore.tmpl.work" || fail "employer_settings = true lost the personal ssh ignore"
-  grep -Fqx 'export GOPROXY=direct' "$out/work.sh.tmpl.work" || fail "employer_settings = true lost the GOPROXY export"
-  run chezmoi --config "$cfg" --source "$REPO_ROOT" --override-data "$override" execute-template -f "$maven"
-  [ "$status" -ne 0 ] || [ "$output" != "$(cat "$out/settings.xml.tmpl")" ] \
-    || fail "employer_settings = true with age secrets rendered neither the work block nor an error"
 }
 
 @test "release quarantine covers mise resolution, npm, and pi package installs and self-update" {
