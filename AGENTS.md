@@ -28,19 +28,24 @@ Topic rules live in `docs/agents/`. Read the matching file before touching these
 
 Use **mise tasks** (`mise run ...`).
 
-- `mise run apply --dry-run` — preview a global apply; do not use it as a substitute for targeted review.
-- `mise run apply` — perform a global apply; requires explicit user approval.
-- `mise run lint` (uses `prek`)
-- `mise run test` — run all Bats validation suites (filters in `docs/agents/testing.md`)
-- `mise run update` — upgrade packages, `mise` tools, and `nono` packs (decoupled from `chezmoi apply`)
+- `mise run apply --dry-run` — preview a global apply (not a substitute for targeted review).
+- `mise run apply` — global apply; requires explicit user approval.
+- `mise run lint` — run `prek` hooks.
+- `mise run test` — fast Bats tier (`!slow`, 20 s cap).
+- `mise run test --all` — full suite (120 s cap); see `docs/agents/testing.md` for filters and tags.
+- `mise run ci [cells…]` — dispatch full regression (all cells or named subset: `host-<runner>`, `docker-<distro>`, `wsl`).
+- `mise run update` — upgrade packages, `mise` tools, and `nono` packs (decoupled from `chezmoi apply`).
 - `chezmoi doctor`, `chezmoi apply --dry-run`
 
 ## Coding Style
 
-- Use `.editorconfig` for formatting. Respect `.gitattributes` line endings. `prek` enforces `toml-sort`, `check-toml`, `yamlfmt`, `yamllint`, `markdownlint-cli2`, `editorconfig-checker`, `typos`.
-- **Shell**: POSIX `#!/usr/bin/env sh` with `set -eu`; if Bash is needed, `#!/usr/bin/env bash` with `set -euo pipefail`. Constants in `UPPER_SNAKE_CASE`, locals in `lower_snake_case`, functions in `lowerCamelCase`. Prefer standard utilities (`awk`, `sed`, `grep`, `curl`).
-- **CI**: GitHub Actions live under `.github/workflows/`. `ci.yaml` is the only entry point: pull requests run one Linux job (lint plus a core-only apply and `mise run test`, whose `tests/render.bats` carries the render matrix), the weekly schedule and `workflow_dispatch` run the host, container and WSL matrix, and pushes to `main` publish the container images. Add a workflow file to its `paths` lists when the new file affects apply.
-- **Secrets**: store with `age` encryption (`.secrets.age`) or exclude with `.chezmoiignore`.
+- Follow `.editorconfig` and `.gitattributes`. `prek` enforces `toml-sort`, `check-toml`, `yamlfmt`, `yamllint`, `markdownlint-cli2`, `editorconfig-checker`, `typos`.
+- **Shell**: POSIX `#!/usr/bin/env sh` with `set -eu` (or `#!/usr/bin/env bash` with `set -euo pipefail` when Bash is needed). `UPPER_SNAKE_CASE` constants, `lower_snake_case` locals, `lowerCamelCase` functions; prefer standard utilities (`awk`, `sed`, `grep`, `curl`).
+- **Comments**: state only a reason the code cannot show; editing comments must not change rendered output.
+  - Keep: non-obvious invariants (e.g. `**/*.age` in `home/.chezmoiignore.tmpl`), `run_onchange` triggers (`# Hash:`, `# TargetMissing:`), and tool directives (`# pragma`, `# shellcheck`).
+  - Delete: restatements, history/intent logs, and cross-references to tests or other files.
+- **CI**: `.github/workflows/ci.yaml` is the single entry point. PRs run `mise run lint` + fast tier (`PROFILE=minimal`) on one Linux runner; `push` to `main`, weekly schedule, and `workflow_dispatch` run full regression (`mise run test --all`) across host, container, and WSL cells (`push` to `main` also publishes container images). Each cell keeps its name in its job and failure annotation.
+- **Secrets**: store `age`-encrypted (`.secrets.age`, `*.age`) or exclude in `.chezmoiignore`.
 
 ## Commits
 
