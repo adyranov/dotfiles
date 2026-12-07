@@ -1,8 +1,4 @@
-# Claude Code config source of truth (~/.config/claude): native Anthropic models,
-# one per role in ai/roles.toml. The managed settings live in
-# .chezmoitemplates/ai/claude/settings.json.
 [ai.agents.claude]
-# Selected from the shared MCP catalog (ai.mcp.servers).
 mcp_servers = ["codegraph", "engram"]
 # Tilde expanded where the managed settings render plansDirectory.
 plans_directory = "~/.local/state/claude/plans"

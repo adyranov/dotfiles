@@ -1,4 +1,3 @@
-# One MCP server catalog for every agent: {command, args}.
 [ai.mcp.servers.codegraph]
 args = ["serve", "--mcp"]
 command = "codegraph"

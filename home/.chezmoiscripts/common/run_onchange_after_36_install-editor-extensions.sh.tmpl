@@ -1,6 +1,5 @@
 {{- includeTemplate "base/headers/script" (dict "root" .) }}
-{{- /* The one extension list, VS Code / Cursor ids in one place: it feeds the
-      hash below, so changing it makes the next apply reinstall. */ -}}
+{{- /* The extension list feeds the hash below, so editing it makes the next apply reinstall. */ -}}
 {{- $extensions := list
       "anthropic.claude-code"
       "catppuccin.catppuccin-vsc"

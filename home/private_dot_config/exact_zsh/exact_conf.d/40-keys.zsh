@@ -2,7 +2,6 @@
 bindkey -e
 WORDCHARS='*?_[]~=&;!#$%^(){}<>'
 
-# Everyday navigation and editing keys.
 bindkey '^[[H' beginning-of-line
 bindkey '^[OH' beginning-of-line
 bindkey '^[[1~' beginning-of-line
@@ -14,7 +13,6 @@ bindkey '^[[8~' end-of-line
 bindkey '^[[3~' delete-char
 bindkey '^[[Z' reverse-menu-complete
 
-# Up/Down prefix-history search.
 autoload -Uz up-line-or-beginning-search down-line-or-beginning-search
 zle -N up-line-or-beginning-search
 zle -N down-line-or-beginning-search
@@ -23,7 +21,6 @@ bindkey '^[OA' up-line-or-beginning-search
 bindkey '^[[B' down-line-or-beginning-search
 bindkey '^[OB' down-line-or-beginning-search
 
-# Option/Alt word motion and deletion.
 bindkey '^[[1;3D' backward-word
 bindkey '^[b' backward-word
 bindkey '^[[1;3C' forward-word
@@ -31,7 +28,6 @@ bindkey '^[f' forward-word
 bindkey '^[^?' backward-kill-word
 bindkey '^[^H' backward-kill-word
 
-# Shift+arrow directory navigation widgets.
 typeset -ga _dir_hist_back=()
 typeset -ga _dir_hist_fwd=()
 

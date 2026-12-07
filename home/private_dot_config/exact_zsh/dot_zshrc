@@ -13,13 +13,11 @@ export SAVEHIST=50000
 [[ -d "${HISTFILE:h}" ]] || mkdir -p "${HISTFILE:h}"
 setopt append_history extended_history hist_expire_dups_first hist_ignore_dups hist_ignore_space share_history
 
-# Shell options and paths.
 # no_bg_nice: sandboxes deny renice, which would print "nice(5) failed" for background jobs.
 setopt glob_dots no_auto_menu complete_aliases no_bg_nice auto_cd auto_pushd pushd_ignore_dups pushdminus
 typeset -U PATH path fpath
 fpath=("$ZDOTDIR/completions" $fpath)
 
-# Directory stack shortcuts (matches OMZ lib/directories.zsh).
 alias -g ...='../..'
 alias -g ....='../../..'
 alias -g .....='../../../..'
@@ -42,7 +40,6 @@ d() {
   fi
 }
 
-# WSL Windows-home named directory (~w).
 if [[ -n "${WSL_DISTRO_NAME-}" ]]; then
   _win_home=""
   if [[ -n "${USERPROFILE-}" ]] && (( $+commands[wslpath] )); then

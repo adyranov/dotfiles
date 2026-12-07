@@ -3,7 +3,6 @@
 alias reload="exec ${SHELL} -l"
 command -v kubecolor >/dev/null 2>&1 && alias kubectl='kubecolor'
 
-# eza
 if command -v eza >/dev/null 2>&1; then
   alias ls='eza --icons --group-directories-first'
   alias ll='eza -lh --icons --group-directories-first --git'
@@ -21,12 +20,10 @@ if command -v bat >/dev/null 2>&1; then
   export MANPAGER="sh -c 'col -bx | bat -l man -p'"
 fi
 
-# vim => neovim
 if command -v nvim >/dev/null 2>&1; then
   alias vim='nvim'
 fi
 
-# npm packages
 alias ncu="npx --yes -p npm-check-updates@latest ncu"
 
 alias md='mkdir -p'

@@ -1,21 +1,11 @@
 #!/usr/bin/env sh
 # Shell environment orchestrator.
 #
-# Order owned by this file:
-#   1. XDG base dirs
-#   2. Locale
-#   3. Tool dirs consumed by PATH composition or mise activate
-#   4. Homebrew shell environment (defines HOMEBREW_PREFIX)
-#   5. Drop-in fragments from exports.d/ (order-independent)
-#   6. PATH composition (consumes HOMEBREW_PREFIX, MacPorts, and the dirs above)
-#   7. mise activate (must be last; prepends shims to PATH)
-#
 # Per-tool XDG redirections (passive: declared in exports.d/, read by external
 # tools, never consumed by the orchestrator itself). Drop-ins under exports.d/
 # MUST be order-independent
 # and MUST NOT mutate PATH.
 
-# https://wiki.archlinux.org/index.php/XDG_Base_Directory
 export XDG_CONFIG_HOME="$HOME/.config"
 export XDG_CACHE_HOME="$HOME/.cache"
 export XDG_DATA_HOME="$HOME/.local/share"
@@ -44,7 +34,6 @@ export XDG_TEMPLATES_DIR="$HOME/Templates"
 export XDG_PUBLICSHARE_DIR="$HOME/Public"
 {{- end }}
 
-# Language
 export LANG="en_US.UTF-8"
 export LC_ALL="en_US.UTF-8"
 
@@ -52,7 +41,6 @@ export LC_ALL="en_US.UTF-8"
 # cargo (and let mise reuse this CARGO_HOME for its rust backend)
 export CARGO_HOME="$XDG_DATA_HOME/cargo"
 export MISE_CARGO_HOME="$CARGO_HOME"
-# go
 export GOPATH="$XDG_DATA_HOME/go"
 export GOBIN="$GOPATH/bin"
 export GOPROXY="https://proxy.golang.org,direct"
@@ -79,7 +67,6 @@ export HOMEBREW_CASK_OPTS="--appdir=~/Applications"
 {{- end }}
 {{- end }}
 
-# Order-independent drop-ins.
 EXPORTS_D_DIR="$XDG_CONFIG_HOME/shell/exports.d"
 if [ -d "$EXPORTS_D_DIR" ]; then
   for EXPORTS_FILE in "$EXPORTS_D_DIR"/*; do

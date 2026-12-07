@@ -1,4 +1,3 @@
--- Baseline editor defaults
 vim.opt.number = true
 vim.opt.relativenumber = true
 vim.opt.clipboard = "unnamedplus"
@@ -8,7 +7,6 @@ vim.opt.undofile = true
 vim.opt.mouse = "a"
 vim.opt.termguicolors = true
 
--- Catppuccin Mocha colorscheme + Mocha-tinted devicons (cafetiere.nvim).
 local config = vim.fn.stdpath("config")
 
 local function prepend_rtp(name)

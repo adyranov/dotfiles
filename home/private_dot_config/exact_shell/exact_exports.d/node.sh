@@ -1,9 +1,7 @@
 # shellcheck shell=sh
 # Passive XDG redirections (node).
-# mise
 # Tell mise to enable Corepack when it manages Node.
 export MISE_NODE_COREPACK="true"
-# npm
 export NPM_CONFIG_USERCONFIG="$XDG_CONFIG_HOME/npm/npmrc"
 # Prefix via env (not npmrc): a `prefix=` line blocks mise's npm backend from
 # installing npm:-managed tools (pi) during `mise install`.

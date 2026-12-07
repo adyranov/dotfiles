@@ -1,7 +1,4 @@
-# The AI-account catalog: one entry per account a host may list, plus the local
-# serving catalog. An account is a pi provider with its models, an optional
-# preset, its tuning, packages, auth key reference and egress host; everything it
-# needs renders only on a host whose `ai_accounts` list names it (hosts.toml).
+# An account renders only on a host whose `ai_accounts` list names it.
 #
 # Per-account keys, each optional:
 # enabled_models — the pi model ids the account makes selectable; a
@@ -18,8 +15,8 @@
 # the `compaction` / `local_compaction` reserves in tokens.
 
 # ── AI accounts ───────────────────────────────────────────────────────────────
-# The accounts a host may list, in the order `AI_ACCOUNTS=all` and the guided
-# init offer them: [ai.providers] loads as a map that iterates alphabetically, so
+# The accounts a host may list: a profile's `ai_accounts` renders them in this
+# order, because [ai.providers] loads as a map that iterates alphabetically and
 # the intended order is stated once here.
 [ai]
 account_order = ["home-ai", "github-copilot", "cursor", "opencode-go", "opencode-zen", "openrouter", "deepseek", "google", "openai", "openai-codex", "anthropic"]
@@ -27,7 +24,7 @@ account_order = ["home-ai", "github-copilot", "cursor", "opencode-go", "opencode
 # ── Local serving catalog ─────────────────────────────────────────────────────
 # One entry per model, shared by both Macs: both engine artifacts and one
 # sampling set. Apple Silicon serves it with omlx (mlx), everything else with
-# llama.cpp (gguf). A registered host names the model it serves in hosts.toml.
+# llama.cpp (gguf). The catalog's first model is the one served.
 [ai.local]
 omlx_memory_guard_gb = 21
 port = 8321
@@ -54,7 +51,7 @@ sampling = { min_p = 0.0, repetition_penalty = 1.05, temperature = 0.7, top_k = 
 
 [ai.providers.anthropic]
 # claude_only: OAuth lane — pi must never replay it, so its models never reach pi's
-# enabled list and it carries no preset. The list is the Claude lane's catalog.
+# enabled list and it carries no preset.
 claude_only = true
 enabled_models = ["claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5"]
 
@@ -223,49 +220,9 @@ api_key_env = "OPENROUTER_API_KEY"
 auth_keys = ["openrouter"]
 enabled_models = ["anthropic/claude-opus-5.5", "openai/gpt-6.2-astra", "openai/gpt-6.2-sol", "z-ai/glm-5.3", "google/gemini-4-neon", "deepseek/deepseek-v4.1-flash", "openai/gpt-6-luna"]
 
-# ── Excluded and backlog accounts ────────────────────────────────────────────
+# ── Excluded accounts ────────────────────────────────────────────────────────
 # antigravity: absent on purpose — its terms forbid third-party access and account
 # suspensions for third-party clients are documented. Do not re-propose.
 #
-# Pareto backlog — frontier hosts with no credits today. Each becomes its own
-# `[ai.providers.<id>]` table with these keys, an enabled_models list and the id
-# in a host's ai_accounts:
-# zai = { api_key_env = "ZAI_API_KEY", auth_keys = ["zai"] }
-# moonshotai = { api_key_env = "MOONSHOT_API_KEY", auth_keys = ["moonshotai"] }
-# xai = { api_key_env = "XAI_API_KEY", auth_keys = ["xai"] }
-# groq = { api_key_env = "GROQ_API_KEY", auth_keys = ["groq"] }
-# cerebras = { api_key_env = "CEREBRAS_API_KEY", auth_keys = ["cerebras"] }
-# together = { api_key_env = "TOGETHER_API_KEY", auth_keys = ["together"] }
-# fireworks = { api_key_env = "FIREWORKS_API_KEY", auth_keys = ["fireworks"] }
 # amazon-bedrock: no api_key_env — pi authenticates it through the AWS credential
-# chain, so it needs its own provider wiring, not an env-ref entry like these.
-
-# Pareto backlog — DeepInfra as one more `[ai.providers.deepinfra]` entry with
-# base_url/kind and its models. Costs are DeepInfra's own catalogue
-# (api.deepinfra.com/v1/models, USD per 1M, promo discounts excluded); the artifact
-# lists higher vendor prices for two of three: DeepSeek $0.30/$1.20, GLM-5.3
-# $1.40/$4.40, Kimi K3.1 Pro $2/$10 (cached $0.20).
-# [ai.providers.deepinfra]
-# base_url = "https://api.deepinfra.com/v1/openai"
-# kind = "openai-compatible"
-#
-# [[ai.providers.deepinfra.models]]
-# context_window = 1048576
-# cost = { cacheRead = 0.006, input = 0.2, output = 0.6 }
-# id = "deepseek-ai/DeepSeek-V4.1-Flash-1017"
-# inputs = ["text", "image"]
-# reasoning = true
-#
-# [[ai.providers.deepinfra.models]]
-# context_window = 1048576
-# cost = { cacheRead = 0.2, input = 0.9, output = 4.0 }
-# id = "zai-org/GLM-5.3"
-# inputs = ["text"]
-# reasoning = true
-#
-# [[ai.providers.deepinfra.models]]
-# context_window = 1048576
-# cost = { cacheRead = 0.2, input = 2.0, output = 10.0 }
-# id = "moonshotai/Kimi-K3.1-Pro"
-# inputs = ["text", "image"]
-# reasoning = true
+# chain, so it needs its own provider wiring, not an env-ref entry.

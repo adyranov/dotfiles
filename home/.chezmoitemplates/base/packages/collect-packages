@@ -1,9 +1,4 @@
 {{- /* base/packages/collect-packages — Render packages for a single manager.
-
-  Walks layered packages via `base/packages/walk` (which merges the layers per
-  host), normalizes field defaults (`package`, `bin`, `version`, `test`), keeps
-  only entries matching `manager`, and renders the requested format.
-
   Args (dict):
     root    — template data root (required)
     manager — "system" (default) | "brew" | "macports" | "mise" | "helm"

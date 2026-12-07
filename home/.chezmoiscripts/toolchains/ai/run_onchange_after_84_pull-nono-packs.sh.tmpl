@@ -1,8 +1,6 @@
-{{- /* Pull the upstream nono pack each enabled agent profile extends: nono does
-  not fetch packs named in `extends`. Upgrade packs via `mise run update`.
-  Containers run agents without nono (the container is the boundary), so
-  ephemeral hosts skip it. A failed pull warns instead of aborting apply;
-  the launcher names the fix. */ -}}
+{{- /* nono does not fetch packs named in `extends`, so pull them here; upgrade via
+  `mise run update`. Ephemeral hosts skip it (no nono in a container) and a
+  failed pull warns instead of aborting apply: the launcher names the fix. */ -}}
 {{- if and .toolchains.ai (ne .host.type "ephemeral") -}}
 {{- $s := .ai.sandbox -}}
 {{- $packs := list -}}

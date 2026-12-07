@@ -1,20 +1,12 @@
 {{- /* base/packages/walk — Layered, filtered package iterator.
 
-  Walks every enabled toolchain (core + any flags in `.toolchains` that are
-  true) and per package id merges one logical entry from the layers in order:
-  `packages.base`, `packages.os.<host.distro.family>`, `packages.os.<layer>`
-  for every entry of `host.distro.layers` not already applied. Every layer is
-  optional, and a later layer replaces only the fields it sets: an absent key
-  inherits, and an `include` or `exclude` replaces the earlier selector
-  wholesale.
+  Layers per package id, in order: `packages.base`,
+  `packages.os.<host.distro.family>`, then `packages.os.<layer>` for every entry
+  of `host.distro.layers` not already applied. A later layer replaces only the
+  fields it sets: an absent key inherits, and an `include` or `exclude` replaces
+  the earlier selector wholesale.
 
-  The merged entry's selection runs through `base/packages/select`, `manager`
-  is emitted exactly as declared (default "system") and must be supported, and
-  a `toolchain` field overrides the tag of the toolchain that carries the
-  entry. The result is emitted as JSON so callers can `mustFromJson` it,
-  sorted by toolchain then id.
-
-  Output shape:
+  Output shape, sorted by toolchain then id:
     [
       { "id": "btop", "pkg": { ...merged TOML fields... }, "manager": "system", "toolchain": "core" },
       ...

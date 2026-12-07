@@ -1,8 +1,7 @@
 [ai.agents.pi]
 # Single config root (~/.config/pi/agent): pi reads skills from the one shared
 # directory, resolved relative to the agent dir by the managed settings.
-# Selected from the shared MCP catalog (ai.mcp.servers). No engram
-# server here: engram arrives through the gentle-engram pi package.
+# No engram server here: engram arrives through the gentle-engram pi package.
 mcp_servers = ["codegraph"]
 
 # Role sessions load only these extension entry files, relative to the agent npm
@@ -12,8 +11,8 @@ mcp_servers = ["codegraph"]
 # list disables pi's ambient extension discovery, and an empty one renders
 # `extensions: []`, which is how a role says "load nothing". Every worker role has a
 # key, so a new role fails loudly instead of silently loading everything.
-# Orchestrator is absent on purpose: it is the main session and takes extensions
-# from the packages the managed settings load (.chezmoitemplates/ai/pi/settings.json).
+# Orchestrator is absent on purpose: it is the main session, so it takes the
+# packages the managed settings load.
 [ai.agents.pi.role_extensions]
 explorer = []
 # The role that writes: it gets the lint/format feedback loop and the memory used

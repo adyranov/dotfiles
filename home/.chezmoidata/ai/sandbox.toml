@@ -1,7 +1,7 @@
 # Agent sandbox data (nono). Each agent profile extends its upstream signed
 # pack (`nono pull <pack>`) plus the built-in profiles in `extends`; this file
 # holds only the overlay: egress allowlist, credential routes, env deny
-# globs, and the per-agent paths this repo relocates. Plain TOML only.
+# globs, and the per-agent paths this repo relocates.
 #
 # Egress rules — the floor is here, and an AI account adds its own host:
 #
@@ -13,8 +13,6 @@
 # The provider groups exist for git and mise transport, so they stay in the floor
 # rather than becoming one agent's grant.
 # - A host is added after a denial, never guessed from what a tool mentions.
-# - Name the host exactly. `*.apex` is for an operator that controls every subdomain
-# of it; a vendor MCP endpoint is named (mcp.supabase.com), never wildcarded.
 # - wikipedia.org stays out: the researcher cites primary sources, not an encyclopaedia.
 
 [ai.sandbox]
@@ -127,15 +125,10 @@ allow = [
 # Config write-protection is UNMET on both OSes, and no per-file entry
 # here can change that: the pack grants $HOME/.pi read+write, nono follows it
 # through the ~/.pi -> .config/pi symlink, and grants are a union, so nothing
-# narrower under ~/.config/pi can take the write back. Checked without the
-# lexical flag, which cannot match an inherited pack grant:
-# `nono why --profile pi --path ~/.config/pi/agent/presets.json --op write`
-# = ALLOWED, source "profile". The per-FILE entries that used to sit here
-# (role files, APPEND_SYSTEM.md, presets/mcp/models.json, both lean-*
-# extensions, subagent/config.json) blocked nothing and are gone; do not re-add
-# them. The only route that would actually work: hash the managed pi files into
-# read-only ~/.config/dcg/ from an after-apply script and have the launcher
-# verify them before launch, the way the guard-tamper check already does.
+# narrower under ~/.config/pi can take the write back. The only route that would
+# actually work: hash the managed pi files into read-only ~/.config/dcg/ from an
+# after-apply script and have the launcher verify them before launch, the way the
+# guard-tamper check already does.
 deny = ["~/.claude", "~/.claude.json", "~/.config/claude", "~/.config/claude/.claude.json"]
 pack = "nolabs-ai/pi"
 read = ["~/.config/agents", "~/.config/dcg", "~/.config/ponytail", "~/Library/Application Support/dcg"]
@@ -417,8 +410,8 @@ inject_header = "authorization"
 upstream = "https://api.github.com"
 
 [ai.sandbox.credentials.github_git]
-# nono basic_auth injects one fixed user:password (nolabs-ai/nono#2090) but GitHub
-# git wants x-access-token:<token>, so the launcher derives GITHUB_GIT_CREDENTIAL.
+# nono basic_auth injects one fixed user:password, but GitHub git wants
+# x-access-token:<token>, so the launcher derives GITHUB_GIT_CREDENTIAL.
 # In the sandbox git gets the phantom GH_TOKEN via the `!gh auth git-credential`
 # helper. Branch protection comes from GitHub rulesets, not this proxy.
 agents = ["claude", "pi"]
