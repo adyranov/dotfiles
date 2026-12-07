@@ -1371,6 +1371,7 @@ EOF
 
 @test "employer settings pick the work variants only on a host that flags them" {
   local out="$BATS_TEST_TMPDIR/employer" flag
+  local maven_cfg="$BATS_TEST_TMPDIR/employer-maven.yaml" maven_personal
   local buildkitd="$REPO_ROOT/home/private_dot_config/exact_docker/exact_buildkitd/symlink_buildkitd.toml.tmpl"
   local sshignore="$REPO_ROOT/home/private_dot_config/exact_private_ssh/exact_config.d/.chezmoiignore.tmpl"
   local goproxy="$REPO_ROOT/home/private_dot_config/exact_shell/exact_exports.d/work.sh.tmpl"
@@ -1392,15 +1393,54 @@ EOF
   # non-blank line rather than an empty file.
   ! grep -q . "$out/goproxy-false.sh" || fail "an unflagged host exports GOPROXY: $(cat "$out/goproxy-false.sh")"
 
-  # The work block is the encrypted file, and no age key is available here, so the
-  # gate alone has to decide: off must render cleanly, on must not be a silent
-  # no-op — it either fails or appends the block.
-  render_with_data "$maven" "$out/maven-personal.xml" '{"host":{"employer_settings":false},"secrets":{"age":true}}'
-  grep -Fq '<localRepository>' "$out/maven-personal.xml" || fail "an unflagged host must still render a maven settings file"
-  run chezmoi --source "$REPO_ROOT" execute-template \
-    --override-data '{"host":{"employer_settings":true},"secrets":{"age":true}}' -f "$maven"
-  [ "$status" -ne 0 ] || [ "$output" != "$(cat "$out/maven-personal.xml")" ] \
-    || fail "a flagged host with age secrets rendered neither the work block nor an error"
+  # The work block is the encrypted file and the test environment holds no age key,
+  # so the decrypted content is not assertable here: the gate is what this case
+  # owns. The explicit fixture config keeps that verdict off the runner's chezmoi
+  # config, whose encryption setting and age binary must not decide the outcome.
+  cat >"$maven_cfg" <<EOF
+data:
+  host:
+    arch: "arm64"
+    distro:
+      family: "darwin"
+      id: "darwin"
+      layers: ["darwin", "macports"]
+    home: "$BATS_TEST_TMPDIR/home"
+    source: "$REPO_ROOT/home"
+    type: "desktop"
+    employer_settings: false
+  secrets:
+    age: false
+EOF
+
+  # Age off: the gate cannot fire, so the employer flag adds nothing.
+  run chezmoi --config "$maven_cfg" --source "$REPO_ROOT" \
+    --override-data '{"host":{"employer_settings":true}}' execute-template -f "$maven"
+  [ "$status" -eq 0 ] || fail "an age-less host failed the maven render: status $status, output: $(printf '%s\n' "$output" | head -5)"
+  maven_personal="$output"
+  printf '%s\n' "$maven_personal" >"$out/maven-personal.xml"
+  grep -Fq '<localRepository>' "$out/maven-personal.xml" \
+    || fail "an age-less host lost the maven local repository: status $status, output: $(printf '%s\n' "$maven_personal" | head -5)"
+  python3 - "$out/maven-personal.xml" <<'PY' \
+    || fail "an age-less host rendered a work block: status $status, output: $(printf '%s\n' "$maven_personal" | head -5)"
+import sys, xml.etree.ElementTree as ET
+have = [child.tag.split("}")[-1] for child in ET.parse(sys.argv[1]).getroot()]
+assert have == ["localRepository"], have
+PY
+
+  # Age on but unflagged: still the personal settings, so the flag is the trigger.
+  run chezmoi --config "$maven_cfg" --source "$REPO_ROOT" \
+    --override-data '{"secrets":{"age":true}}' execute-template -f "$maven"
+  [ "$status" -eq 0 ] && [ "$output" = "$maven_personal" ] \
+    || fail "an unflagged host with age secrets changed the maven settings: status $status, output: $(printf '%s\n' "$output" | head -5)"
+
+  # Age on and flagged: with no age key decryption cannot succeed, so the
+  # deterministic outcome is a failure. The wording of that error is chezmoi's to
+  # change, so only the status is asserted — never a silent no-op.
+  run chezmoi --config "$maven_cfg" --source "$REPO_ROOT" \
+    --override-data '{"host":{"employer_settings":true},"secrets":{"age":true}}' execute-template -f "$maven"
+  [ "$status" -ne 0 ] \
+    || fail "a flagged host with age secrets rendered no work block and no error: status $status, output: $(printf '%s\n' "$output" | head -5)"
 }
 
 @test "a config from before the employer field renders the personal variants" {
