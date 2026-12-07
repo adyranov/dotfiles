@@ -26,9 +26,10 @@ on:
           - full
 concurrency:
   group: ${{ github.workflow }}-ci-host-${{ inputs.mode || 'full' }}-${{ github.head_ref || github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   host-build:
+    name: host-${{ matrix.os }}
     runs-on: ${{ matrix.os }}
     permissions:
       contents: read
@@ -78,8 +79,8 @@ jobs:
         run: |
           set -o pipefail
           {
-            TOOLCHAINS='' ./install.sh --data=false
-            zsh -lic 'mise trust && mise run test'
+            PROFILE=minimal ./install.sh --data=false
+            CHECK_DOTFILES_SUITE_TIMEOUT=240 zsh -lic 'mise trust && mise run test'
           } 2>&1 | tee "$RUNNER_TEMP/suite.log"
       - name: Full install and test
         if: inputs.mode == 'full'
@@ -93,12 +94,10 @@ jobs:
         run: |
           set -o pipefail
           {
-            # Install core packages only
-            TOOLCHAINS='' ./install.sh --data=false
+            PROFILE=minimal ./install.sh --data=false
             zsh -lic 'mise trust && mise run test -- tests/config.bats'
-            # Re-apply with all toolchains, every AI account, and personal apps
-            AI_ACCOUNTS=all PERSONAL_APPS=true ./install.sh
-            zsh -lic 'CHECK_DOTFILES_SUITE_TIMEOUT=420 mise run test'
+            PROFILE=full ./install.sh
+            zsh -lic 'CHECK_DOTFILES_SUITE_TIMEOUT=420 mise run test --all'
           } 2>&1 | tee "$RUNNER_TEMP/suite.log"
       - name: Save Homebrew Cache
         if: success() && github.event_name != 'pull_request' && runner.os == 'macOS' && steps.restore-homebrew.outputs.cache-hit != 'true'
@@ -125,6 +124,8 @@ jobs:
       - name: Annotate suite failures
         if: failure()
         shell: bash
+        env:
+          CELL: host-${{ matrix.os }}
         run: |
           [ -f "$RUNNER_TEMP/suite.log" ] || exit 0
           sh .github/scripts/annotate-suite-failures.sh < "$RUNNER_TEMP/suite.log"

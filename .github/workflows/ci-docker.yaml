@@ -23,9 +23,10 @@ on:
         type: boolean
 concurrency:
   group: ${{ github.workflow }}-ci-docker-${{ github.head_ref || github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   docker-test:
+    name: docker-${{ matrix.os }}
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     strategy:
@@ -46,6 +47,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -o pipefail
+          # No PROFILE build arg: each Dockerfile's test stage defaults to the minimal profile.
           docker buildx build \
             --target test \
             --cache-from type=gha,scope=${{ matrix.os }} \
@@ -72,10 +74,13 @@ jobs:
       - name: Annotate suite failures
         if: failure()
         shell: bash
+        env:
+          CELL: docker-${{ matrix.os }}
         run: |
           [ -f "$RUNNER_TEMP/suite.log" ] || exit 0
           sh .github/scripts/annotate-suite-failures.sh < "$RUNNER_TEMP/suite.log"
   docker-build:
+    name: docker-${{ matrix.os }} build
     needs: [docker-test]
     strategy:
       matrix:
