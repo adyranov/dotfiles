@@ -3,6 +3,7 @@
 
 load 'helper'
 
+# bats test_tags=slow
 @test "mise doctor reports a healthy installation" {
   command -v mise >/dev/null 2>&1 || skip "mise not installed"
   [ -f "$HOME/.config/mise/mise.toml" ] || skip "mise.toml not applied"
@@ -10,6 +11,7 @@ load 'helper'
   [ "$status" -eq 0 ] || fail "mise doctor failed: $output"
 }
 
+# bats test_tags=slow
 @test "aggregate install smoke: enabled system, mise, and helm packages are runnable" {
   local offenders="" key cmd list_file="$BATS_TEST_TMPDIR/packages.tsv"
   chezmoi --source "$REPO_ROOT" execute-template >"$list_file" <<'TMPL'
@@ -85,11 +87,9 @@ data:
     type: "$hosttype"
     ai_accounts: []
     personal_apps: true
-    employer_settings: false
     interactive: true
     restricted: false
     corporate_ca: false
-    llm_model: ""
   personal:
     email: "fixture@example.com"
     name: "Fixture Test"
@@ -103,6 +103,7 @@ data:
 EOF
 }
 
+# bats test_tags=slow
 @test "darwin package routing separates Intel MacPorts from ARM Homebrew" {
   local intel arm intel_cfg arm_cfg
   intel="$BATS_TEST_TMPDIR/intel.brew"
@@ -131,7 +132,7 @@ EOF
   local tmpl want
   # A distro entry may stack a layer on the OS script directory, so a selector
   # scoped to either one has to match.
-  tmpl='{{- $root := dict "host" (dict "distro" (dict "id" "darwin" "family" "darwin" "layers" (list "darwin" "macports")) "arch" "amd64" "interactive" true "restricted" false "type" "desktop" "ai_accounts" (list) "personal_apps" true "employer_settings" false) "toolchains" (dict) -}}
+  tmpl='{{- $root := dict "host" (dict "distro" (dict "id" "darwin" "family" "darwin" "layers" (list "darwin" "macports")) "arch" "amd64" "interactive" true "restricted" false "type" "desktop" "ai_accounts" (list) "personal_apps" true) "toolchains" (dict) -}}
 {{- includeTemplate "base/packages/select" (dict "root" $root "include" (dict "distro" (list "WANT"))) -}}'
   for want in macports:true darwin:true fedora:false; do
     run chezmoi --source "$REPO_ROOT" execute-template <<<"${tmpl/WANT/${want%%:*}}"
@@ -141,7 +142,7 @@ EOF
 
   # Host data rendered before layers existed carries only the id.
   run chezmoi --source "$REPO_ROOT" execute-template <<'TMPL'
-{{- $root := dict "host" (dict "distro" (dict "id" "darwin" "family" "darwin") "arch" "amd64" "interactive" true "restricted" false "type" "desktop" "ai_accounts" (list) "personal_apps" true "employer_settings" false) "toolchains" (dict) -}}
+{{- $root := dict "host" (dict "distro" (dict "id" "darwin" "family" "darwin") "arch" "amd64" "interactive" true "restricted" false "type" "desktop" "ai_accounts" (list) "personal_apps" true) "toolchains" (dict) -}}
 {{- includeTemplate "base/packages/select" (dict "root" $root "include" (dict "distro" (list "darwin"))) -}}
 TMPL
   [ "$status" -eq 0 ] || fail "selector render failed without a layers key: $output"

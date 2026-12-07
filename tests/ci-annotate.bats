@@ -49,6 +49,25 @@ EOF
   [ "${lines[1]}" = "::error file=tests/packages.bats,line=7,title=installs jq::missing jq" ]
 }
 
+@test "a cell name labels the annotation title" {
+  local log="$BATS_TEST_TMPDIR/cell.log" tail_log="$BATS_TEST_TMPDIR/cell-tail.log"
+  cat >"$log" <<'EOF'
+not ok 1 renders ubuntu matrix
+# (in test file tests/render.bats, line 41)
+#   `diff -u want got' failed
+EOF
+  run env CELL=host-macos-26 sh "$SCRIPT" "$log"
+  [ "$status" -eq 0 ]
+  [ "${lines[0]}" = "::error file=tests/render.bats,line=41,title=host-macos-26: renders ubuntu matrix::\`diff -u want got' failed" ]
+
+  # The non-bats fallback carries the cell too, so a docker build failure names it.
+  printf 'ERROR: failed to solve: exit code: 2\n' >"$tail_log"
+  run env CELL=docker-archlinux sh "$SCRIPT" "$tail_log"
+  [ "$status" -eq 0 ]
+  [ "${lines[0]}" = "::error title=docker-archlinux: CI failure::ERROR: failed to solve: exit code: 2" ]
+}
+
+# bats test_tags=slow
 @test "an empty log stays silent" {
   local log="$BATS_TEST_TMPDIR/clean.log"
   : >"$log"
