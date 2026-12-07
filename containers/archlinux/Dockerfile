@@ -52,9 +52,7 @@ FROM setup AS test
 ARG CACHE_BUST
 ARG USER
 ARG UID
-ARG TOOLCHAINS=
-ARG AI_ACCOUNTS=
-ARG PERSONAL_APPS=
+ARG PROFILE=minimal
 
 RUN --mount=type=secret,id=GIT_AUTH_TOKEN,dst=/run/secrets/github_token,uid=$UID,required=false \
     --mount=type=cache,id=pacman-pkg,target=/var/cache/pacman/pkg,sharing=locked \
@@ -67,8 +65,8 @@ RUN --mount=type=secret,id=GIT_AUTH_TOKEN,dst=/run/secrets/github_token,uid=$UID
     GITHUB_TOKEN="$( [ -f /run/secrets/github_token ] && cat /run/secrets/github_token || true )" \
     && CI=true \
     && export CI GITHUB_TOKEN \
-    && TOOLCHAINS="$TOOLCHAINS" AI_ACCOUNTS="$AI_ACCOUNTS" PERSONAL_APPS="$PERSONAL_APPS" .local/share/chezmoi/install.sh --data=false \
-    && zsh -lic 'mise trust ~/.local/share/chezmoi && mise -C ~/.local/share/chezmoi run test' \
+    && PROFILE="$PROFILE" .local/share/chezmoi/install.sh --data=false \
+    && zsh -lic 'mise trust ~/.local/share/chezmoi && mise -C ~/.local/share/chezmoi run test --all' \
     && echo "Cache bust: $CACHE_BUST"
 
 FROM setup
@@ -81,6 +79,6 @@ RUN --mount=type=secret,id=GIT_AUTH_TOKEN,dst=/run/secrets/github_token,uid=$UID
     --mount=type=tmpfs,target=/var/log \
     --mount=type=tmpfs,target=/tmp \
     GITHUB_TOKEN=$([ -f /run/secrets/github_token ] && cat /run/secrets/github_token || true) \
-    TOOLCHAINS='' \
+    PROFILE=minimal \
     .local/share/chezmoi/install.sh --data=false \
     && echo "Cache bust: $CACHE_BUST"

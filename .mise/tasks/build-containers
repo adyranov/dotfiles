@@ -5,7 +5,7 @@ set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 
 # Keep in sync with the docker-test job in .github/workflows/ci-docker.yaml:
-# the `test` stage runs install.sh (TOOLCHAINS="") and the Bats suite.
+# the `test` stage runs install.sh with a PROFILE and the Bats suite.
 for distro in archlinux fedora ubuntu; do
   secrets=()
   if [ -n "${GITHUB_TOKEN:-}" ]; then
