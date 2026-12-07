@@ -3,7 +3,7 @@
           xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
           xsi:schemaLocation="http://maven.apache.org/SETTINGS/1.1.0 http://maven.apache.org/xsd/settings-1.1.0.xsd">
     <localRepository>{{ joinPath .host.home ".local" "share" "maven" "repository" }}</localRepository>
-{{ if and .host.employer_settings .secrets.age -}}
+{{ if and (dig "host" "employer_settings" false .) .secrets.age -}}
 {{ include "private_dot_config/exact_maven/encrypted_work.settings.xml.age" | decrypt }}
 {{- end }}
 </settings>

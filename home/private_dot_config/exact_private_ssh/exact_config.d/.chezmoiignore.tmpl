@@ -1,4 +1,4 @@
-{{ if .host.employer_settings -}}
+{{ if dig "host" "employer_settings" false . -}}
 personal.conf
 {{- else -}}
 work.conf

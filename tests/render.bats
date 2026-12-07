@@ -1403,6 +1403,64 @@ EOF
     || fail "a flagged host with age secrets rendered neither the work block nor an error"
 }
 
+@test "a config from before the employer field renders the personal variants" {
+  local out="$BATS_TEST_TMPDIR/pre-branch" cfg="$BATS_TEST_TMPDIR/pre-branch-chezmoi.yaml"
+  local buildkitd="$REPO_ROOT/home/private_dot_config/exact_docker/exact_buildkitd/symlink_buildkitd.toml.tmpl"
+  local sshignore="$REPO_ROOT/home/private_dot_config/exact_private_ssh/exact_config.d/.chezmoiignore.tmpl"
+  local goproxy="$REPO_ROOT/home/private_dot_config/exact_shell/exact_exports.d/work.sh.tmpl"
+  local maven="$REPO_ROOT/home/private_dot_config/exact_maven/settings.xml.tmpl"
+  local tmpl override='{"host":{"employer_settings":true},"secrets":{"age":true}}'
+  mkdir -p "$out"
+  # The pre-branch config shape: .host has no ai_accounts, personal_apps or
+  # employer_settings, so a bare field read would fail the render instead of
+  # taking the off branch.
+  cat >"$cfg" <<EOF
+data:
+  host:
+    arch: "arm64"
+    distro:
+      family: "darwin"
+      id: "darwin"
+      layers: ["darwin", "macports"]
+    home: "$BATS_TEST_TMPDIR/home"
+    source: "$REPO_ROOT/home"
+    type: "desktop"
+    interactive: true
+    restricted: false
+    corporate_ca: false
+    llm_model: ""
+  secrets:
+    age: false
+EOF
+
+  for tmpl in "$buildkitd" "$sshignore" "$goproxy" "$maven"; do
+    chezmoi --config "$cfg" --source "$REPO_ROOT" execute-template -f "$tmpl" >"$out/$(basename "$tmpl")" \
+      || fail "$(basename "$tmpl") failed to render without employer_settings"
+  done
+  grep -Fqx './buildkitd.personal.toml' "$out/symlink_buildkitd.toml.tmpl" \
+    || fail "a config without employer_settings must link the personal buildkitd config"
+  grep -Fqx 'work.conf' "$out/.chezmoiignore.tmpl" \
+    || fail "a config without employer_settings must ignore the employer ssh config"
+  ! grep -q . "$out/work.sh.tmpl" || fail "a config without employer_settings exports GOPROXY: $(cat "$out/work.sh.tmpl")"
+  python3 - "$out/settings.xml.tmpl" <<'PY'
+import sys, xml.etree.ElementTree as ET
+want = ["localRepository"]
+have = [child.tag.split("}")[-1] for child in ET.parse(sys.argv[1]).getroot()]
+assert have == want, have
+PY
+
+  # The field is tolerated, not ignored: set, the same config renders the work variants.
+  for tmpl in "$buildkitd" "$sshignore" "$goproxy"; do
+    chezmoi --config "$cfg" --source "$REPO_ROOT" --override-data "$override" execute-template -f "$tmpl" >"$out/$(basename "$tmpl").work"
+  done
+  grep -Fqx './buildkitd.work.toml' "$out/symlink_buildkitd.toml.tmpl.work" || fail "employer_settings = true lost the work buildkitd config"
+  grep -Fqx 'personal.conf' "$out/.chezmoiignore.tmpl.work" || fail "employer_settings = true lost the personal ssh ignore"
+  grep -Fqx 'export GOPROXY=direct' "$out/work.sh.tmpl.work" || fail "employer_settings = true lost the GOPROXY export"
+  run chezmoi --config "$cfg" --source "$REPO_ROOT" --override-data "$override" execute-template -f "$maven"
+  [ "$status" -ne 0 ] || [ "$output" != "$(cat "$out/settings.xml.tmpl")" ] \
+    || fail "employer_settings = true with age secrets rendered neither the work block nor an error"
+}
+
 @test "release quarantine covers mise resolution, npm, and pi package installs and self-update" {
   local out="$BATS_TEST_TMPDIR/quarantine" cooldown
   mkdir -p "$out"
