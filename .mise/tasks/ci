@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+#MISE description="Dispatch CI for every cell, or for the cells named as arguments (host-<runner>, docker-<distro>, wsl)"
+set -euo pipefail
+
+if ! command -v gh >/dev/null 2>&1; then
+  echo "❌ gh is required to dispatch CI: install the GitHub CLI and run 'gh auth login'." >&2
+  exit 1
+fi
+
+branch="$(git branch --show-current)"
+[ -n "$branch" ] || branch="$(git rev-parse --abbrev-ref HEAD)"
+cells="${*// /,}"
+
+echo "🚀 Dispatching CI on $branch for ${cells:-every cell}"
+if [ -n "$cells" ]; then
+  gh workflow run ci.yaml --ref "$branch" -f "cells=$cells"
+else
+  gh workflow run ci.yaml --ref "$branch"
+fi

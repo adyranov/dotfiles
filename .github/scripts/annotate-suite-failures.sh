@@ -4,7 +4,8 @@
 # Runs only from an `if: failure()` step. Annotations are served by
 # api.github.com, so they stay readable where the raw log blob store is not.
 # Reads the log on stdin, or from an optional first argument, and writes
-# ::error workflow commands to stdout.
+# ::error workflow commands to stdout. A CELL name in the environment labels
+# every annotation with the CI cell that produced it.
 # GitHub keeps at most 10 annotations per step.
 set -eu
 
@@ -23,6 +24,11 @@ function prop(s) {
   s = esc(s)
   gsub(/,/, "%2C", s)
   return s
+}
+
+# The cell name leads the title, which is all a check-run summary shows.
+function title(s) {
+  return prop(ENVIRON["CELL"] == "" ? s : ENVIRON["CELL"] ": " s)
 }
 
 # A `docker buildx` log fronts every line with a coloured `#15 44.73 ` step prefix,
@@ -118,10 +124,10 @@ END {
       props = ""
       if (files[i] != "") props = "file=" esc(files[i]) ","
       if (lines[i] != "") props = props "line=" lines[i] ","
-      print "::error " props "title=" prop(names[i]) "::" esc(msgs[i])
+      print "::error " props "title=" title(names[i]) "::" esc(msgs[i])
     }
     if (count > 10) {
-      print "::error title=" prop(count " test failures") "::" \
+      print "::error title=" title(count " test failures") "::" \
         esc("… and " (count - 9) " more failing tests, see the job log")
     }
     exit 0
@@ -131,7 +137,7 @@ END {
   if (en > 0) {
     tailstr = errs[0]
     for (i = 1; i < en; i++) tailstr = tailstr " | " errs[i]
-    print "::error title=CI failure::" esc(substr(tailstr, 1, 800))
+    print "::error title=" title("CI failure") "::" esc(substr(tailstr, 1, 800))
     exit 0
   }
   n = tn < 6 ? tn : 6
@@ -140,6 +146,6 @@ END {
     tailstr = tailstr == "" ? tail[i % 6] : tailstr "\n" tail[i % 6]
   }
   if (tailstr == "") exit 0
-  print "::error title=CI failure::" esc(substr(tailstr, 1, 800))
+  print "::error title=" title("CI failure") "::" esc(substr(tailstr, 1, 800))
 }
 ' "${1:--}"
