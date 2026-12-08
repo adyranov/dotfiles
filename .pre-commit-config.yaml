@@ -145,7 +145,7 @@ repos:
         # --source: CI has no chezmoi config, and a worktree must validate itself.
         entry: sh -c 'chezmoi --source . execute-template --init --file home/.chezmoi.yaml.tmpl </dev/null >/dev/null'
         language: system
-        files: ^home/(\.chezmoi\.yaml\.tmpl|\.chezmoitemplates/base/helpers/)
+        files: ^home/(\.chezmoi\.yaml\.tmpl$|\.chezmoitemplates/base/helpers/|\.chezmoidata/(hosts|distros)\.toml$|\.chezmoidata/ai/models\.toml$|\.profiles/[^/]+/profile\.toml$)
         pass_filenames: false
         stages: [pre-commit]
       - id: docs-tools

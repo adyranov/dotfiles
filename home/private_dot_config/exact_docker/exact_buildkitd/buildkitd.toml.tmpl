@@ -4,4 +4,5 @@
 {{- else -}}
 [registry."docker.io"]
 insecure = false
+{{- "\n" }}{{/* a variant keeps its own bytes; the template trims eat a literal final newline */}}
 {{- end -}}

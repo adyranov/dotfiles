@@ -39,6 +39,6 @@ Changes touching install/OS scripts, package tables, sandbox/launcher, shell sta
 2. Re-run only failed cells on the fixing commit (`mise run ci docker-archlinux`).
 3. Finish with one green `mise run ci` across all cells on that commit.
 
-CI (`.github/workflows/ci.yaml`) runs `mise run lint` + fast tier (`PROFILE=minimal`) on PRs, and full regression (`PROFILE=full`, `mise run test --all`) across host, container, and WSL cells on `push` to `main`, weekly, and dispatch. Failed steps emit check-run annotations via `.github/scripts/annotate-suite-failures.sh` over `$RUNNER_TEMP/suite.log`.
+CI (`.github/workflows/ci.yaml`) runs `mise run lint` + fast tier (`PROFILE=minimal`) on PRs, and full regression (`mise run test --all`) across host, container, and WSL cells on `push` to `main`, weekly, and dispatch. Only the host cell installs `PROFILE=full`; the container and WSL cells install `PROFILE=minimal`. Failed steps emit check-run annotations via `.github/scripts/annotate-suite-failures.sh` over `$RUNNER_TEMP/suite.log`.
 
 Validate locally in the user's terminal: `chezmoi doctor`, `chezmoi diff` / `chezmoi apply --dry-run`, `chezmoi verify`; source-only render: `chezmoi --source . execute-template -f <source>`.

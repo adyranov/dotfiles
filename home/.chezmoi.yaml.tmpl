@@ -61,6 +61,12 @@
 {{- $gpgSign := index $identity "gpg_sign" | default "" -}}
 {{- $gpgEncrypt := index $identity "gpg_encrypt" | default "" -}}
 {{- $secretsAge := not (not (stat (joinPath $profileDir "key.txt.age"))) -}}
+{{- /* A key with no recipient fails the first decrypt opaquely, so it fails here
+       like an unknown profile. */ -}}
+{{- if and $secretsAge (not (index $profile "age_recipient")) -}}
+  {{- writeToStdout (printf "⚠️ Profile %s ships key.txt.age but no age_recipient\n" $profileName) -}}
+  {{- exit 1 -}}
+{{- end -}}
 {{- /* A registered machine is one the owner sits at; anything else is headless
        unless it can prompt. */ -}}
 {{- $interactive := or $registered (stdinIsATTY) -}}
