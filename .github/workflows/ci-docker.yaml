@@ -48,8 +48,10 @@ jobs:
         run: |
           set -o pipefail
           # No PROFILE build arg: each Dockerfile's test stage defaults to the minimal profile.
+          # A scheduled run must not be served from the cache, so its run id busts it.
           docker buildx build \
             --target test \
+            --build-arg CACHE_BUST=${{ github.event_name == 'schedule' && github.run_id || '' }} \
             --cache-from type=gha,scope=${{ matrix.os }} \
             --cache-to type=gha,mode=max,scope=${{ matrix.os }} \
             --secret id=GIT_AUTH_TOKEN,env=GITHUB_TOKEN \

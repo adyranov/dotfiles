@@ -66,7 +66,7 @@ RUN --mount=type=secret,id=GIT_AUTH_TOKEN,dst=/run/secrets/github_token,uid=$UID
     && CI=true \
     && export CI GITHUB_TOKEN \
     && PROFILE="$PROFILE" .local/share/chezmoi/install.sh --data=false \
-    && zsh -lic 'mise trust ~/.local/share/chezmoi && mise -C ~/.local/share/chezmoi run test --all' \
+    && zsh -lic 'mise trust ~/.local/share/chezmoi && CHECK_DOTFILES_SUITE_TIMEOUT=420 mise -C ~/.local/share/chezmoi run test --all' \
     && echo "Cache bust: $CACHE_BUST"
 
 FROM setup

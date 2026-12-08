@@ -11,6 +11,13 @@ branch="$(git branch --show-current)"
 [ -n "$branch" ] || branch="$(git rev-parse --abbrev-ref HEAD)"
 cells="${*// /,}"
 
+local_head="$(git rev-parse HEAD)"
+pushed_head="$(git rev-parse --verify --quiet "refs/remotes/origin/$branch" || true)"
+echo "📌 local HEAD      $local_head"
+echo "☁️  origin/$branch  ${pushed_head:-(not pushed)}"
+[ "$local_head" = "$pushed_head" ] ||
+  echo "⚠️  origin/$branch is not this commit: CI runs the pushed commit, not your working tree." >&2
+
 echo "🚀 Dispatching CI on $branch for ${cells:-every cell}"
 if [ -n "$cells" ]; then
   gh workflow run ci.yaml --ref "$branch" -f "cells=$cells"

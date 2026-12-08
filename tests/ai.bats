@@ -709,7 +709,10 @@ STUB
   [ "$(chezmoi --source "$REPO_ROOT" data | jq -r '.host.type // ""')" != "ephemeral" ] || skip "ephemeral container host"
   require_cmd nono ai
   [ -z "${AGENT_SANDBOX:-}" ] || skip "nested sandbox: the live nono probe is host-authoritative"
-  [ -d "$HOME/.config/nono/packages/nolabs-ai/pi" ] || skip "pi pack not pulled"
+  if [ ! -d "$HOME/.config/nono/packages/nolabs-ai/pi" ]; then
+    [ -z "${CI:-}" ] || fail "pi pack missing in CI: nono pull failed or was skipped"
+    skip "pi pack not pulled"
+  fi
   local tout
   tout="$(command -v gtimeout || command -v timeout || true)"
   [ -n "$tout" ] || skip "no timeout binary"
@@ -757,7 +760,10 @@ STUB
       _ "$repo" "$tout" "$runtime_dir" "$agent"
     [[ "$output" == *"smoke-ok"* ]] || fail "$agent sandbox: the git/node smoke failed: $output"
   done
-  [ "$ran" -eq 1 ] || skip "no agent pack pulled"
+  if [ "$ran" -ne 1 ]; then
+    [ -z "${CI:-}" ] || fail "no agent pack pulled in CI: nono pull failed or was skipped"
+    skip "no agent pack pulled"
+  fi
 }
 
 # bats test_tags=slow
@@ -766,7 +772,10 @@ STUB
   [ "$(chezmoi --source "$REPO_ROOT" data | jq -r '.host.type // ""')" != "ephemeral" ] || skip "ephemeral container host"
   require_cmd nono ai
   [ -z "${AGENT_SANDBOX:-}" ] || skip "nested sandbox: the live nono probe is host-authoritative"
-  [ -d "$HOME/.config/nono/packages/nolabs-ai/pi" ] || skip "pi pack not pulled"
+  if [ ! -d "$HOME/.config/nono/packages/nolabs-ai/pi" ]; then
+    [ -z "${CI:-}" ] || fail "pi pack missing in CI: nono pull failed or was skipped"
+    skip "pi pack not pulled"
+  fi
 
   # --lexical-profile-path because the session dir does not exist until pi first
   # runs, and nono canonicalizes a real path: a plain probe refuses before it

@@ -24,6 +24,9 @@ fi
 if [ "$recorded" = "$hash" ] && [ -s "$identity" ]; then
     exit 0
 fi
+# The decrypt creates the temporary identity before the chmod, and an existing
+# ~/.config/age skips the 700 mkdir, so narrow the mode here instead.
+umask 077
 mkdir -p -m 700 "{{ .host.home }}/.config/age"
 if chezmoi age decrypt -p --output "$tmp" "$key"; then
     chmod 600 "$tmp"

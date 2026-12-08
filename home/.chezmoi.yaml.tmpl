@@ -25,18 +25,22 @@
   {{- $_ := set $data $k (default (dict) (get $data $k)) -}}
 {{- end -}}
 
-{{- /* Selection order: the machine's entry, PROFILE, the init prompt, then the
-       minimal profile. */ -}}
+{{- /* Selection order: the machine's entry, PROFILE, then the profile the
+       current config already names (so a re-init is not a silent downgrade),
+       the init prompt, then minimal. */ -}}
 {{- $profileNames := list -}}
 {{- range $path := glob (joinPath .chezmoi.sourceDir ".profiles" "*/profile.toml") -}}
   {{- $profileNames = append $profileNames (base (dir $path)) -}}
 {{- end -}}
+{{- $currentProfile := dig "profile" "name" "" $data -}}
+{{- if not (has $currentProfile $profileNames) -}}{{- $currentProfile = "" -}}{{- end -}}
+{{- $fallbackProfile := $currentProfile | default "minimal" -}}
 {{- $profileName := index $entry "profile" | default "" -}}
 {{- if not $profileName -}}{{- $profileName = trim (env "PROFILE") -}}{{- end -}}
 {{- if and (not $profileName) (stdinIsATTY) $profileNames -}}
-  {{- $profileName = promptChoice "Profile" $profileNames "minimal" -}}
+  {{- $profileName = promptChoice "Profile" $profileNames $fallbackProfile -}}
 {{- end -}}
-{{- if not $profileName -}}{{- $profileName = "minimal" -}}{{- end -}}
+{{- if not $profileName -}}{{- $profileName = $fallbackProfile -}}{{- end -}}
 {{- $profileDir := joinPath .chezmoi.sourceDir ".profiles" $profileName -}}
 {{- /* An unknown name fails here, like an unsupported distro, rather than
        rendering a machine with no profile settings. */ -}}
