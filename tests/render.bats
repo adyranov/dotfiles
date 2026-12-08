@@ -5,9 +5,13 @@ load 'helper'
 
 # Render the config template non-interactively and drop the tip banners, so the
 # output is the YAML chezmoi would write. $1 is the source root (default: repo's).
+# The empty profile override makes it the fresh-machine path on any host, since an
+# applied config wins over --config, XDG_CONFIG_HOME and $HOME.
 config_render() {
-  local src="${1:-$REPO_ROOT/home}"
-  chezmoi --source "$src" execute-template --init -f "$src/.chezmoi.yaml.tmpl" </dev/null \
+  local src="${1:-$REPO_ROOT/home}" xdg="$BATS_TEST_TMPDIR/xdg"
+  mkdir -p "$xdg/chezmoi"
+  XDG_CONFIG_HOME="$xdg" chezmoi --source "$src" execute-template --init \
+    --override-data '{"profile":{"name":""}}' -f "$src/.chezmoi.yaml.tmpl" </dev/null \
     | sed -n '/^cacheDir:/,$p'
 }
 
@@ -219,27 +223,24 @@ print("birch", "true", str(p["corporate_ca"]).lower(), ",".join(p["ai_accounts"]
 
 # Re-running init on a machine whose config already names a profile must keep it:
 # a silent downgrade to minimal deletes the age identity and the profile's files.
-@test "re-init keeps the profile the current config names" {
+@test "re-init keeps a configured profile and falls back to minimal" {
   local src config rendered
   src="$(config_src)"
-  config="$BATS_TEST_TMPDIR/config"
+  unset PROFILE
+  config="$BATS_TEST_TMPDIR/config-full"
   mkdir -p "$config/chezmoi"
   printf 'data:\n  profile:\n    name: "full"\n' >"$config/chezmoi/chezmoi.yaml"
-  unset PROFILE
   XDG_CONFIG_HOME="$config" DOTFILES_MACHINE_ID="unregistered-machine" \
     chezmoi init --source "$src" </dev/null || fail "re-init with a current profile failed"
   rendered="$(cat "$config/chezmoi/chezmoi.yaml")"
-  printf '%s\n' "$rendered" | yq -e '.data.profile.name == "full"' >/dev/null \
-    || fail "re-init downgraded a machine whose config names full: $rendered"
-}
+  printf '%s\n' "$rendered" | yq -e '
+    .data.profile.name == "full"
+    and (.data.host.ai_accounts | length) > 0
+  ' >/dev/null || fail "re-init downgraded a machine whose config names full: $rendered"
 
-@test "re-init with no current profile still renders minimal" {
-  local src config rendered
-  src="$(config_src)"
-  config="$BATS_TEST_TMPDIR/config"
+  config="$BATS_TEST_TMPDIR/config-minimal"
   mkdir -p "$config/chezmoi"
   printf 'data:\n  personal:\n    name: "Fixture"\n' >"$config/chezmoi/chezmoi.yaml"
-  unset PROFILE
   XDG_CONFIG_HOME="$config" DOTFILES_MACHINE_ID="unregistered-machine" \
     chezmoi init --source "$src" </dev/null || fail "re-init without a current profile failed"
   rendered="$(cat "$config/chezmoi/chezmoi.yaml")"
@@ -1842,6 +1843,7 @@ PY
   done
 }
 
+# bats test_tags=slow
 @test "release quarantine covers mise resolution, npm, and pi package installs and self-update" {
   local out="$BATS_TEST_TMPDIR/quarantine" cooldown
   mkdir -p "$out"
@@ -1864,6 +1866,7 @@ PY
   ' "$out/pi.json" >/dev/null || fail "the pi release-quarantine settings are wrong"
 }
 
+# bats test_tags=slow
 @test "zsh plugin externals render tracking default branches with exact=true and a weekly refreshPeriod" {
   local out="$BATS_TEST_TMPDIR/zsh-externals.toml"
   render_with_data "$REPO_ROOT/home/.chezmoiexternals/zsh.toml.tmpl" "$out"
@@ -1888,6 +1891,7 @@ for target, entry in data.items():
 PY
 }
 
+# bats test_tags=slow
 @test "skill externals render one exact archive target per skill in libraries.toml" {
   local out="$BATS_TEST_TMPDIR/ai-externals.toml"
   render_with_data "$REPO_ROOT/home/.chezmoiexternals/ai.toml.tmpl" "$out" '{"toolchains":{"ai":true}}'

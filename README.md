@@ -32,7 +32,7 @@ Prebuilt multi-arch images are published to GHCR and Docker Hub:
 
 ## Configuration & Toolchains
 
-`chezmoi init` auto-detects the host OS, arch, and type: detection distinguishes containers (`ephemeral`) and WSL (`wsl`), and every other host is `desktop`. A machine registered in `home/.chezmoidata/hosts.toml` applies its entry with no prompts, and its entry names its profile; the OS, arch, and distro come from detection through `home/.chezmoidata/distros.toml`. Every other machine runs free float and picks a profile: the `PROFILE` env var, else an interactive prompt, else `minimal`. A profile sets the AI accounts, the personal apps, the corporate CA, `restricted`, and the toolchains:
+`chezmoi init` auto-detects the host OS, arch, and type: detection distinguishes containers (`ephemeral`) and WSL (`wsl`), and every other host is `desktop`. A machine registered in `home/.chezmoidata/hosts.toml` applies its entry with no prompts, and its entry names its profile; the OS, arch, and distro come from detection through `home/.chezmoidata/distros.toml`. Every other machine runs free float and picks a profile: the `PROFILE` env var, else the profile its config already names (a re-init keeps it), else an interactive prompt, else `minimal`. A profile sets the AI accounts, the personal apps, the corporate CA, `restricted`, and the toolchains:
 
 | Toolchain | Scope |
 | --- | --- |
@@ -46,7 +46,7 @@ Setup notes:
 
 - Requires chezmoi 2.73.0 or newer (`.chezmoiversion`).
 - Register a machine with `mise run host-id`: it prints the host key and a ready-to-paste `[hosts.<key>]` entry for `home/.chezmoidata/hosts.toml`. Identity and GPG ids come from the profile's `[identity]` table (name and email are prompted at init when it has none), and age decryption is on exactly when that profile ships `key.txt.age` — neither `minimal` nor `full` does.
-- Profiles ship in `home/.profiles/` and set the AI accounts, personal apps, corporate CA, `restricted`, and toolchains as a unit: `minimal` is core toolchains only with no accounts or personal apps, `full` has every account, app and toolchain. Both are keyless (no `key.txt.age`). Install non-interactively with `PROFILE=<name> ./install.sh`; without a terminal and without `PROFILE`, the install uses `minimal`.
+- Profiles ship in `home/.profiles/` and set the AI accounts, personal apps, corporate CA, `restricted`, and toolchains as a unit: `minimal` is core toolchains only with no accounts or personal apps, `full` has every account, app and toolchain. Both are keyless (no `key.txt.age`). Install non-interactively with `PROFILE=<name> ./install.sh`; without a terminal and without `PROFILE`, a machine that already has a profile keeps it, and a machine with no profile uses `minimal`.
 - Add a profile in your fork: a folder under `home/.profiles/` holding `profile.toml`, then name it from a `[hosts.<key>]` entry (`profile = "<name>"`) or with `PROFILE=<name>`.
 - Some toolchains pull in others: `kubernetes` enables `docker`, `ai` enables `node` and `python`, and any agent enables `ai`.
 - Intel macOS takes its package layer from MacPorts by detection; install MacPorts first on non-interactive or restricted hosts.
