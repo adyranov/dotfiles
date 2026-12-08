@@ -67,7 +67,6 @@ EOF
   [ "${lines[0]}" = "::error title=docker-archlinux: CI failure::ERROR: failed to solve: exit code: 2" ]
 }
 
-# bats test_tags=slow
 @test "an empty log stays silent" {
   local log="$BATS_TEST_TMPDIR/clean.log"
   : >"$log"

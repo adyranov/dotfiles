@@ -108,7 +108,7 @@ zsh (plain, no framework) with a starship prompt; bash shares the same exports, 
 | `home/.chezmoiignore.tmpl` | Per-host path gating |
 | `home/private_dot_config/` | XDG configs (`shell`, `zsh`, `bash`, `nvim`, `git`, `tmux`, `claude`, `pi`, `dcg`, `nono`, `local-llm`, ...) |
 | `home/private_dot_local/exact_bin/` | User CLIs: `agent`, `agent-ssh`, `llm` |
-| `.mise.toml`, `.mise/tasks/` | Repo tasks (`apply`, `check`, `deploy`, `lint`, `test`, `update`, `purge`, `build-containers`, `docs-tools`) |
+| `.mise.toml`, `.mise/tasks/` | Repo tasks: `setup` and `check` in `.mise.toml`; task files `apply`, `build-containers`, `ci`, `deploy`, `docs-tools`, `host-id`, `lint`, `purge`, `test`, `update` |
 | `tests/` | Repo-only Bats suites |
 | `containers/` | Multi-arch Dockerfiles; `main` builds, tests and publishes them to GHCR and Docker Hub (`ci-docker.yaml`) |
 
@@ -124,7 +124,7 @@ home/* (files, modify_*, externals)  -> rendered configs, symlinks, externals
 .chezmoiscripts/toolchains/          -> nono packs, omlx links
 ```
 
-Test suites (`mise run test` runs the fast tier; `mise run test --all` the full regression):
+Test suites (`mise run test` runs the fast tier; `mise run test --all` the full regression, dispatched across cells with `mise run ci [cells…]`):
 
 | Suite | Scope |
 | --- | --- |

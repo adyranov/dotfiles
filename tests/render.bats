@@ -232,6 +232,18 @@ print("birch", "true", str(p["corporate_ca"]).lower(), ",".join(p["ai_accounts"]
   ' >/dev/null || fail "PROFILE=full left a toolchain off: $rendered"
 }
 
+@test "a profile with a key but no age recipient fails the render with its name" {
+  local src
+  src="$(config_src)"
+  rm "$src/.profiles"
+  mkdir -p "$src/.profiles/no-recipient"
+  printf 'toolchains = ["core"]\n' >"$src/.profiles/no-recipient/profile.toml"
+  printf 'not a real key\n' >"$src/.profiles/no-recipient/key.txt.age"
+  run bash -c 'PROFILE=no-recipient DOTFILES_MACHINE_ID=unregistered-machine chezmoi --source "$1" execute-template --init -f "$1/.chezmoi.yaml.tmpl" </dev/null' _ "$src"
+  [ "$status" -ne 0 ] || fail "a key with no age_recipient must fail the render: $output"
+  [[ "$output" == *"no-recipient"*"age_recipient"* ]] || fail "the failure must name the profile: $output"
+}
+
 @test "PROFILE naming a keyless fixture profile renders its accounts and no age" {
   local src rendered
   src="$(config_src)"
@@ -1730,6 +1742,15 @@ PY
     || fail "the personal profile kept the work buildkitd config: $(cat "$out/buildkitd-personal.toml")"
   grep -Fqx 'insecure = false' "$out/buildkitd-personal.toml" \
     || fail "the personal profile lost the default buildkitd config: $(cat "$out/buildkitd-personal.toml")"
+  # The default branch ends with one newline; the work profile's variant keeps
+  # exactly the bytes of its own file.
+  python3 - "$out/buildkitd-personal.toml" "$out/buildkitd-work.toml" <<'PY' \
+    || fail "the buildkitd default or variant line ending is wrong"
+import sys
+default, variant = (open(path, "rb").read() for path in sys.argv[1:3])
+assert default == b'[registry."docker.io"]\ninsecure = false\n', default
+assert variant == b'[registry."docker.io"]\n  mirrors = ["work.example"]\n', variant
+PY
   render_profile_target "$maven" "$out/maven-personal.xml" "$FIXTURE_PROFILES/personal" \
     || fail "the personal profile's maven settings failed to render"
   python3 - "$out/maven-personal.xml" <<'PY' || fail "the personal profile rendered a maven fragment: $(cat "$out/maven-personal.xml")"
