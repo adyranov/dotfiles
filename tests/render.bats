@@ -217,6 +217,36 @@ print("birch", "true", str(p["corporate_ca"]).lower(), ",".join(p["ai_accounts"]
     || fail "no machine id must fall back to the minimal profile: $rendered"
 }
 
+# Re-running init on a machine whose config already names a profile must keep it:
+# a silent downgrade to minimal deletes the age identity and the profile's files.
+@test "re-init keeps the profile the current config names" {
+  local src config rendered
+  src="$(config_src)"
+  config="$BATS_TEST_TMPDIR/config"
+  mkdir -p "$config/chezmoi"
+  printf 'data:\n  profile:\n    name: "full"\n' >"$config/chezmoi/chezmoi.yaml"
+  unset PROFILE
+  XDG_CONFIG_HOME="$config" DOTFILES_MACHINE_ID="unregistered-machine" \
+    chezmoi init --source "$src" </dev/null || fail "re-init with a current profile failed"
+  rendered="$(cat "$config/chezmoi/chezmoi.yaml")"
+  printf '%s\n' "$rendered" | yq -e '.data.profile.name == "full"' >/dev/null \
+    || fail "re-init downgraded a machine whose config names full: $rendered"
+}
+
+@test "re-init with no current profile still renders minimal" {
+  local src config rendered
+  src="$(config_src)"
+  config="$BATS_TEST_TMPDIR/config"
+  mkdir -p "$config/chezmoi"
+  printf 'data:\n  personal:\n    name: "Fixture"\n' >"$config/chezmoi/chezmoi.yaml"
+  unset PROFILE
+  XDG_CONFIG_HOME="$config" DOTFILES_MACHINE_ID="unregistered-machine" \
+    chezmoi init --source "$src" </dev/null || fail "re-init without a current profile failed"
+  rendered="$(cat "$config/chezmoi/chezmoi.yaml")"
+  printf '%s\n' "$rendered" | yq -e '.data.profile.name == "minimal"' >/dev/null \
+    || fail "a machine with no current profile did not fall back to minimal: $rendered"
+}
+
 @test "PROFILE=full enables every catalog account and toolchain" {
   local rendered want have
   want="$(python3 -c 'import sys, tomllib; print(",".join(tomllib.load(open(sys.argv[1], "rb"))["ai"]["account_order"]))' "$REPO_ROOT/home/.chezmoidata/ai/models.toml")"
