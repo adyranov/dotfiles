@@ -49,6 +49,11 @@
   {{- exit 1 -}}
 {{- end -}}
 {{- $profile := include (joinPath $profileDir "profile.toml") | fromToml -}}
+{{- /* A misspelled key would otherwise fall back to its default silently. */ -}}
+{{- $known := list "age_recipient" "ai_accounts" "corporate_ca" "env" "identity" "personal_apps" "restricted" "toolchains" -}}
+{{- range $key := keys $profile -}}
+  {{- if not (has $key $known) -}}{{- writeToStdout (printf "⚠️ profile.toml (%s): unknown key %q\n" $profileName $key) -}}{{- exit 1 -}}{{- end -}}
+{{- end -}}
 
 {{- $aiAccounts := index $profile "ai_accounts" | default list -}}
 {{- $personalApps := index $profile "personal_apps" | default false -}}
@@ -117,7 +122,7 @@
 {{- range $t := $selected -}}
   {{- $_ := set $enabled $t true -}}
 {{- end -}}
-{{- range $agent := list "pi" "claude" -}}
+{{- range $agent := list "pi" "claude" "agy" -}}
   {{- if get $enabled $agent -}}{{- $_ := set $enabled "ai" true -}}{{- end -}}
 {{- end -}}
 {{- if get $enabled "kubernetes" -}}{{- $_ := set $enabled "docker" true -}}{{- end -}}
@@ -125,6 +130,8 @@
   {{- $_ := set $enabled "node" true -}}
   {{- $_ := set $enabled "python" true -}}
 {{- end -}}
+{{- /* Paseo and bb are npm packages through mise, so they need node too. */ -}}
+{{- if or (get $enabled "paseo") (get $enabled "bb") -}}{{- $_ := set $enabled "node" true -}}{{- end -}}
 
 {{- /* -------------------- Ephemeral Environment -------------------- */ -}}
 {{- /* Raw host facts first, then the rules. They mirror the launcher's

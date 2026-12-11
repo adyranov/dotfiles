@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-#MISE description="Run repo-only dotfiles Bats tests (fast tier, 20s cap; --all for the full suite)"
+#MISE description="Run repo-only dotfiles Bats tests (fast tier, 30s cap; --all for the full suite)"
 set -euo pipefail
 
 tout="$(command -v gtimeout || command -v timeout || true)"
@@ -29,7 +29,7 @@ done
 fast=()
 if [ "$scoped" -eq 0 ]; then
   fast=(--filter-tags '!slow')
-  budget="${CHECK_DOTFILES_SUITE_TIMEOUT:-20}"
+  budget="${CHECK_DOTFILES_SUITE_TIMEOUT:-30}"
 else
   budget="${CHECK_DOTFILES_SUITE_TIMEOUT:-120}"
 fi

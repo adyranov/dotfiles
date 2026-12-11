@@ -2,12 +2,12 @@
 {{- $plans := .ai.agents.claude.plans_directory -}}
 {{- if hasPrefix "~/" $plans -}}{{- $plans = printf "%s/%s" $home (trimPrefix "~/" $plans) -}}{{- end -}}
 {{- $plugins := dict "engram@engram" true "ponytail@ponytail" true "pyright-lsp@claude-plugins-official" true "rust-analyzer-lsp@claude-plugins-official" true "typescript-lsp@claude-plugins-official" true -}}
-{{- if .toolchains.golang -}}{{- $_ := set $plugins "gopls-lsp@claude-plugins-official" true -}}{{- end -}}
+{{- if dig "toolchains" "golang" false . -}}{{- $_ := set $plugins "gopls-lsp@claude-plugins-official" true -}}{{- end -}}
 {{- /* The ponytail marketplace is the library's own repo entry, so its owner is
   stated once; the plugin and the marketplace are named after the library. */ -}}
 {{- $ponytailRepo := lower (index .ai.libraries.repositories "ponytail" "repo") -}}
 {{- $sandbox := dict "enabled" false -}}
-{{- if eq .host.distro.family "darwin" -}}
+{{- if eq (dig "host" "distro" "family" "" .) "darwin" -}}
 {{-   $denyRead := list -}}
 {{-   range $p := dig "claude_builtin" "deny_read" list .ai.sandbox -}}
 {{-     $denyRead = append $denyRead (ternary (printf "%s/%s" $home (trimPrefix "~/" $p)) $p (hasPrefix "~/" $p)) -}}
@@ -26,7 +26,7 @@
 {{-   $sandbox = dict "allowUnsandboxedCommands" true "autoAllowBashIfSandboxed" true "enabled" true "failIfUnavailable" true "filesystem" (dict "denyRead" ($denyRead | uniq | sortAlpha)) "network" (dict "allowedDomains" $domains) -}}
 {{- end -}}
 {{- $autoMode := dict "allow" (list "$defaults") "environment" (list "$defaults") -}}
-{{- if eq .host.distro.family "darwin" -}}
+{{- if eq (dig "host" "distro" "family" "" .) "darwin" -}}
 {{-   $autoMode = dict "allow" (list "$defaults") "environment" (list "$defaults" "Host containment: shell commands run under Claude Code's built-in sandbox on macOS") -}}
 {{- end -}}
 {
@@ -84,7 +84,13 @@
     ]
   },
   "isolatePeerMachines": true,
-  "model": {{ .ai.roles.orchestrator.claude.model | toJson }},
+{{- /* This file is Claude's, so the main session takes the orchestrator's claude
+  model; a host whose claude table names none gets no key, and Claude's default
+  stands. */}}
+{{- $m := includeTemplate "ai/role-model" (dict "root" . "harness" "claude" "role" "orchestrator") | mustFromJson }}
+{{- if $m.model }}
+  "model": {{ $m.model | toJson }},
+{{- end }}
   "permissions": {
     "defaultMode": "auto",
     "deny": [

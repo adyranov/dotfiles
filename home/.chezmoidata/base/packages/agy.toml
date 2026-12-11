@@ -1,0 +1,2 @@
+[packages.base.agy]
+agy = { description = "Google's Antigravity agent CLI", exclude = { type = ["ephemeral"] }, manager = "mise", name = "Antigravity CLI", package = "aqua:google-antigravity/antigravity-cli", url = "https://antigravity.google" }

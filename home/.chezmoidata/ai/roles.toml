@@ -1,39 +1,49 @@
 [ai]
-# Children one session may run at once, for both harnesses.
+# Children one session may run at once, for every harness.
 subagent_limit = 8
 
+# A role is harness-neutral: what it does, what it may touch, and where ship runs
+# it. `runs_on` is in priority order and ship uses the first harness installed on
+# the host; each harness maps every role to its own model in agents/<harness>.toml.
+[ai.roles.checker]
+description = "Checks a diff against the spec and tickets, plus a quick correctness pass; read-only, runs nothing; returns block naming the first unmet criterion or defect, or pass. Use when a change needs its scope and its basic correctness verified before review."
+mcps = ["engram"]
+permission = "askless"
+runs_on = ["pi", "claude", "agy"]
+skills = ["code-review"]
+
 [ai.roles.explorer]
-claude = { effort = "low", model = "claude-haiku-5-5" }
 description = "Answers questions about local code by reading it; read-only, no shell; cites file:line, names what it could not determine. Use when locating code, mapping an area before a change, or tracing a flow."
 mcps = ["codegraph"]
 permission = "research"
+runs_on = ["pi", "claude", "agy"]
 skills = []
 
 [ai.roles.orchestrator]
-claude = { effort = "medium", model = "claude-opus-5-5" }
-description = "Coordinates the session; delegates research, implementation, design, and review to the roster and reconciles results."
+description = "Coordinates the session; makes small edits itself, runs multi-ticket work through the ship skill, and reconciles what comes back."
 permission = "interactive"
+runs_on = ["claude", "pi", "agy"]
 skills = ["*"]
 
 [ai.roles.researcher]
-claude = { effort = "low", model = "claude-haiku-5-5" }
 description = "Researches external primary sources (docs, changelogs, issues, registries); no local files or shell; cites a URL per claim, marked CONFIRMED or UNVERIFIED. Use when the answer lies outside this repo."
 mcps = []
 permission = "research"
+runs_on = ["pi", "claude", "agy"]
 skills = []
 
 [ai.roles.reviewer]
-claude = { effort = "high", model = "claude-opus-5-5" }
 description = "Judges plans, diffs, and claimed results for defects and design risk; read-only, runs nothing; at most five ranked findings with file:line evidence. Use when work needs a verdict before you act."
 mcps = ["engram"]
 permission = "askless"
-skills = ["ce-pov", "ce-code-review", "ce-noslop"]
+runs_on = ["agy", "claude", "pi"]
+skills = ["code-review"]
 
 [ai.roles.worker]
-claude = { effort = "medium", model = "claude-sonnet-5-5" }
 description = "Implements a change inside an explicitly assigned file set; reports status, files changed, and the verification result. Use when any file must be created, edited, or deleted, including review fixes."
 # The role that hits build and test gotchas, so it records them; every harness
 # maps this to its own memory tools.
 mcps = ["engram"]
 permission = "askless"
-skills = ["ce-work", "ce-debug", "ce-simplify-code"]
+runs_on = ["pi", "claude", "agy"]
+skills = ["implement", "tdd"]

@@ -1,43 +1,38 @@
 # `pi_package` is the pi package spec (npm:<name>): it cannot be derived from the
 # repo slug, because the npm scope is not the GitHub owner.
 [ai.libraries.repositories]
-compound-engineering = { ref = "main", repo = "EveryInc/compound-engineering-plugin" }
 engram = { ref = "main", repo = "Gentleman-Programming/engram" }
 karpathy = { ref = "main", repo = "multica-ai/andrej-karpathy-skills" }
+mattpocock = { ref = "main", repo = "mattpocock/skills" }
 ponytail = { pi_package = "npm:@dietrichgebert/ponytail", ref = "main", repo = "DietrichGebert/ponytail" }
-
-[ai.libraries.skills.compound-engineering]
-include = [
-  "ce-babysit-pr",
-  "ce-bakeoff",
-  "ce-brainstorm",
-  "ce-code-review",
-  "ce-commit",
-  "ce-commit-push-pr",
-  "ce-compound",
-  "ce-debug",
-  "ce-doc-review",
-  "ce-explain",
-  "ce-handoff",
-  "ce-ideate",
-  "ce-noslop",
-  "ce-plan",
-  "ce-polish",
-  "ce-pov",
-  "ce-prototype",
-  "ce-resolve-pr-feedback",
-  "ce-retro",
-  "ce-simplify-code",
-  "ce-test-browser",
-  "ce-work",
-  "ce-worktree",
-  "lfg"
-]
-repository = "compound-engineering"
 
 [ai.libraries.skills.karpathy]
 include = ["karpathy-guidelines"]
 repository = "karpathy"
+
+# This repository nests its skills at skills/<category>/<name>, so `path` is the
+# category directory the externals strip one level deeper for.
+[ai.libraries.skills.mattpocock-engineering]
+include = [
+  "code-review",
+  "codebase-design",
+  "domain-modeling",
+  "grill-with-docs",
+  "implement",
+  "pr",
+  "retro",
+  "setup-matt-pocock-skills",
+  "tdd",
+  "to-spec",
+  "to-tickets"
+]
+path = "engineering"
+repository = "mattpocock"
+
+[ai.libraries.skills.mattpocock-productivity]
+include = ["grill-me", "grilling", "writing-for-agents"]
+path = "productivity"
+repository = "mattpocock"
 
 [ai.libraries.skills.ponytail]
 include = ["ponytail"]

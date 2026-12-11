@@ -1,0 +1,4 @@
+{{- /* Tamper-check manifest: the whole managed .dcg block, taken from the same
+  partial modify_hooks.json writes, so the launcher can compare it against
+  ~/.config/gemini/config/hooks.json and refuse drift. */ -}}
+{{ includeTemplate "ai/dcg/agy-hook.json" . -}}

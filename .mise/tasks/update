@@ -22,7 +22,22 @@ else
   fi
 fi
 if command -v nono >/dev/null 2>&1; then
-  for pack in nolabs-ai/claude nolabs-ai/pi; do
+  # The pack list is sandbox.toml's, which a plain script cannot render, so read the
+  # rendered data instead; an agent counts when its toolchain is on, the same gate
+  # the apply-time pull script applies.
+  packs="$(chezmoi data --format json | python3 -c '
+import json, sys
+
+data = json.load(sys.stdin)
+agents = ((data.get("ai") or {}).get("sandbox") or {}).get("agents") or {}
+enabled = data.get("toolchains") or {}
+for agent in sorted(agents):
+    pack = agents[agent].get("pack")
+    if pack and enabled.get(agent):
+        version = agents[agent].get("pack_version")
+        print(f"{pack}@{version}" if version else pack)
+')" || echo "warning: could not read the nono pack list from chezmoi data" >&2
+  for pack in $packs; do
     nono pull --silent "$pack" || echo "warning: nono pull $pack failed" >&2
   done
 fi

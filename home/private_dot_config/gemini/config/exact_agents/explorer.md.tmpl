@@ -1,0 +1,19 @@
+{{- /* agy explorer agent: the shared role body under agy's frontmatter. The tool
+  names and the tier are unverified — narrow both once `agy models` and the real
+  tool list are readable on a host that has agy. */ -}}
+{{- $rd := .ai.roles.explorer -}}
+{{- $m := includeTemplate "ai/role-model" (dict "root" . "harness" "agy" "role" "explorer") | mustFromJson -}}
+---
+name: explorer
+description: {{ $rd.description | toYaml | trim }}
+{{- if $m.model }}
+model: {{ $m.model }}
+{{- end }}
+tools:
+  - read_file
+  - run_command
+subagent: true
+mainAgent: false
+---
+
+{{ includeTemplate "ai/roles/explorer.md" . | trim }}

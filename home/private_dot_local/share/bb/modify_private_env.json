@@ -1,0 +1,22 @@
+{{- /* chezmoi:modify-template */ -}}
+{{- /* bb's ~/.local/share/bb/env.json: only the five managed keys are written, so the provider
+    credentials bb stores here survive. */ -}}
+{{- $current := dict -}}
+{{- if and (hasKey .chezmoi "stdin") (not (empty (trim .chezmoi.stdin))) -}}
+{{-   $current = fromJson .chezmoi.stdin | default dict -}}
+{{- end -}}
+{{- $home := trimSuffix "/" .chezmoi.homeDir -}}
+{{- $merged := deepCopy $current -}}
+{{- /* set, not mergeOverwrite: a stored 0.0.0.0 listener has to lose to the managed
+    loopback bind, not the other way round. */ -}}
+{{- $_ := set $merged "BB_SERVER_BIND_HOST" "127.0.0.1" -}}
+{{- $_ := set $merged "BB_SERVER_PORT" (printf "%v" (index .ai.apps "bb").port) -}}
+{{- /* bb calls this with claude's own argv, so it points at the shim that supplies
+    the launcher's required harness word; the launcher is what puts nono in front. */ -}}
+{{- $_ := set $merged "BB_CLAUDE_CODE_EXECUTABLE" (printf "%s/.local/bin/agent-claude" $home) -}}
+{{- /* bb's Pi bridge spawns `agent pi --mode rpc …` before its own flags, so nono
+    fronts every bb pi thread; both keys are in the provider's env passthrough
+    list, not in bb's public docs. */ -}}
+{{- $_ := set $merged "BB_PI_BRIDGE_COMMAND" (printf "%s/.local/bin/agent" $home) -}}
+{{- $_ := set $merged "BB_PI_BRIDGE_ARGS" "[\"pi\"]" -}}
+{{- $merged | toPrettyJson -}}

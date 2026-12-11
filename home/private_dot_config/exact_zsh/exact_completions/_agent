@@ -4,7 +4,7 @@
 # or flag is forwarded to the agent binary and is not completed here.
 
 if (( CURRENT == 2 )); then
-  _values 'agent' 'pi' 'claude' 'cc'
+  _values 'agent' 'pi' 'claude' 'cc' 'agy'
   return
 fi
 

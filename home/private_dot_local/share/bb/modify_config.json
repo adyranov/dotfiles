@@ -1,0 +1,15 @@
+{{- /* chezmoi:modify-template */ -}}
+{{- /* bb's ~/.local/share/bb/config.json: only sharedSkillRoots is managed. bb's own settings,
+    customModels and anything else it stores survive, because dotfiles own
+    declarative settings and bb owns its app state. */ -}}
+{{- $current := dict -}}
+{{- if and (hasKey .chezmoi "stdin") (not (empty (trim .chezmoi.stdin))) -}}
+{{-   $current = fromJson .chezmoi.stdin | default dict -}}
+{{- end -}}
+{{- $merged := deepCopy $current -}}
+{{- /* set, not mergeOverwrite: a nested merge would keep a root the operator added
+    by hand, and the whole point of the key is that one shared skill source is the
+    only thing bb loads. Docs resolve `user` roots from the home directory, so the
+    entry is home-relative rather than absolute or tilde-prefixed. */ -}}
+{{- $_ := set $merged "sharedSkillRoots" (dict "user" (list ".config/agents/skills") "project" list) -}}
+{{- $merged | toPrettyJson -}}

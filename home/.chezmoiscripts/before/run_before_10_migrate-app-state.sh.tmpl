@@ -1,0 +1,96 @@
+{{- /* A managed symlink replaces whatever sits at its path, and chezmoi does that
+       silently for a real tree or file, so each legacy tree or file moves to its
+       XDG home first and every real entry a nested managed link would replace is
+       preserved aside after those moves. A run_before script, not run_onchange:
+       an interrupted or deferred move has to be attempted again on the next
+       apply. */ -}}
+{{- $rows := "" -}}
+{{- range $legacy, $m := .xdg_migrations -}}
+{{- $on := true -}}
+{{- range $tc := $m.toolchains -}}
+{{- if not (get $.toolchains $tc | default false) -}}{{- $on = false -}}{{- end -}}
+{{- end -}}
+{{- if $on -}}
+{{- $rows = printf "%s%s\t%s\n" $rows $legacy $m.target -}}
+{{- end -}}
+{{- end -}}
+{{- $preserves := "" -}}
+{{- range $path, $p := .xdg_preserve -}}
+{{- $on := true -}}
+{{- range $tc := $p.toolchains -}}
+{{- if not (get $.toolchains $tc | default false) -}}{{- $on = false -}}{{- end -}}
+{{- end -}}
+{{- if $on -}}
+{{- $preserves = printf "%s%s\n" $preserves $path -}}
+{{- end -}}
+{{- end -}}
+{{- if or $rows $preserves }}
+{{- includeTemplate "base/headers/script" (dict "root" . "exports" false) }}
+{{- if $rows }}
+# The operator merges two live trees, never the apply.
+die() {
+    echo "  ❌ $*" >&2
+    exit 1
+}
+
+# $1 legacy path, $2 XDG path
+migrate_state() {
+    local legacy="$1" target="$2"
+    if [ -L "$legacy" ]; then
+        local text
+        text="$(readlink "$legacy")"
+        # `-ef` stats both operands, so it is false for a dangling managed link
+        # on a host where the tool has not created its state yet; the link text
+        # decides first, relative (as this script writes it) or absolute.
+        if [ "$text" = "${target#"$HOME"/}" ] || [ "$text" = "$target" ] ||
+            [ "$legacy" -ef "$target" ]; then
+            return 0
+        fi
+        die "$legacy is a symlink to $text, not to $target. Fix the link, then re-run chezmoi apply."
+    fi
+    if [ -e "$legacy" ] && [ -e "$target" ]; then
+        die "$legacy and $target both hold real state. Nothing was merged; resolve them by hand, then re-run chezmoi apply."
+    fi
+    if [ ! -e "$legacy" ]; then
+        return 0
+    fi
+    mkdir -p "$(dirname "$target")"
+    mv "$legacy" "$target"
+    # The link text stays relative, exactly as the managed symlink_ entry writes it.
+    ln -s "${target#"$HOME"/}" "$legacy"
+    echo "  📦 Moved $legacy to $target"
+}
+
+while IFS=$'\t' read -r legacy target; do
+    migrate_state "$HOME/$legacy" "$HOME/$target"
+done <<'MIGRATIONS'
+{{ $rows -}}
+MIGRATIONS
+{{- end }}
+{{- if $preserves }}
+# Runs after the legacy moves, because that is what lands nested real state (a
+# skills dir arriving with .gemini, for example) exactly where a nested managed
+# symlink will be created. A symlink, live or dangling, is already the managed
+# link and gets no word.
+preserve_content() {
+    local path="$HOME/$1" aside
+    if [ ! -e "$path" ] || [ -L "$path" ]; then
+        return 0
+    fi
+    aside="$path.pre-chezmoi"
+    local n=0
+    while [ -e "$aside" ]; do
+        n=$((n + 1))
+        aside="$path.pre-chezmoi-$n"
+    done
+    mv "$path" "$aside"
+    echo "  📦 Preserved $path as $aside"
+}
+
+while IFS= read -r managed_path; do
+    preserve_content "$managed_path"
+done <<'PRESERVES'
+{{ $preserves -}}
+PRESERVES
+{{- end }}
+{{- end -}}

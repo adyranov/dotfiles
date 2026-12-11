@@ -17,7 +17,7 @@ ENGRAM_URL="${ENGRAM_URL:-http://127.0.0.1:$ENGRAM_PORT}"
 ENGRAM_DATA_DIR="${ENGRAM_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/engram}"
 
 usage_hint() {
-  printf 'usage: agent <pi|claude|cc> [--no-sandbox] [--print-env] [--help]\n' >&2
+  printf 'usage: agent <pi|claude|cc|agy> [--no-sandbox] [--print-env] [--help]\n' >&2
 }
 
 note() { printf '%s\n' "$*" >&2; }
@@ -40,6 +40,12 @@ claude | cc)
   AGENT_CONFIG_DIR="$CONFIG_HOME/claude"
   # CLAUDE_CONFIG_DIR from the shell exports.d layer is overridden by print_env.
   ;;
+agy)
+  shift
+  AGENT_NAME=agy BINARY_NAME=agy NONO_PROFILE=agy
+  # Antigravity documents no override, so ~/.gemini is a compatibility symlink.
+  AGENT_CONFIG_DIR="$CONFIG_HOME/gemini"
+  ;;
 "")
   usage_hint
   exit 1
@@ -54,6 +60,7 @@ esac
 # Per-agent env: print_env prints these export lines, set_runtime_env evals
 # them; single quotes are deliberate, the emitted lines expand at eval time.
 print_env() {
+  printf '# nono profile: %s\n' "$NONO_PROFILE"
   # nono basic_auth injects a fixed user:password; GitHub git wants this form.
   # shellcheck disable=SC2016  # emitted for eval by the consumer
   printf '%s\n' '[ -z "${GITHUB_TOKEN:-}" ] || export GITHUB_GIT_CREDENTIAL="x-access-token:$GITHUB_TOKEN"'
@@ -111,9 +118,12 @@ exit_only_flags() {
   return 1
 }
 
-exit_only_flags "$@" || true
-
 no_sandbox=false
+# bb's install probe is `<command> <args> --version` from the daemon's own cwd,
+# which need not be a worktree; the probe starts no session.
+version_probe=false
+
+exit_only_flags "$@" || true
 
 # Only launcher flags are consumed here; the first other word starts the
 # forwarded argv and everything from it on reaches the binary untouched.
@@ -126,6 +136,10 @@ while [ $# -gt 0 ]; do
   --no-sandbox)
     no_sandbox=true
     shift
+    ;;
+  -v | --version)
+    version_probe=true
+    break
     ;;
   *) break ;;
   esac
@@ -147,6 +161,13 @@ pwd_guard() {
   Launch from a project directory inside a git worktree."
   fi
 }
+
+# A lone version word starts no session: needs no project, grants no cwd, starts no
+# engram. bb probes with exactly that one word; anything longer is a real launch and
+# keeps the guard, the guardrails and the sandbox.
+if [ "$version_probe" = true ] && [ "$#" -eq 1 ]; then
+  exec "$BINARY_NAME" "$1"
+fi
 
 pwd_guard
 
@@ -170,6 +191,16 @@ ensure_engram() {
   note "Log: $ENGRAM_LOG"
 }
 
+# The guard runtime, looked up the way mise installs it: a global install first,
+# then PATH.
+guard_node() {
+  __node_dir="${XDG_DATA_HOME:-$HOME/.local/share}/mise/installs/node"
+  __node="$__node_dir/lts/bin/node"
+  [ -x "$__node" ] || __node="$__node_dir/latest/bin/node"
+  [ -x "$__node" ] || __node=$(command -v node 2>/dev/null || true)
+  printf '%s' "$__node"
+}
+
 # Startup guardrail check: the read-only ~/.config/dcg/ files must be intact, and
 # a writable agent config must not have been tampered with in a prior session.
 verify_guardrails() {
@@ -179,10 +210,7 @@ verify_guardrails() {
 
   case "$AGENT_NAME" in
   claude)
-    __node_dir="${XDG_DATA_HOME:-$HOME/.local/share}/mise/installs/node"
-    __node="$__node_dir/lts/bin/node"
-    [ -x "$__node" ] || __node="$__node_dir/latest/bin/node"
-    [ -x "$__node" ] || __node=$(command -v node 2>/dev/null || true)
+    __node="$(guard_node)"
     [ -x "$__node" ] ||
       die "Guardrail runtime missing: node not found on PATH (required for claude-guard.mjs)"
     for __f in claude-guard.mjs claude-hook.sh claude-settings.json; do
@@ -241,6 +269,39 @@ verify_guardrails() {
   pi)
     [ -r "$__dcg_dir/pi-guard.ts" ] ||
       die "Guardrail missing: $__dcg_dir/pi-guard.ts (run chezmoi apply)"
+    ;;
+  agy)
+    __node="$(guard_node)"
+    [ -x "$__node" ] ||
+      die "Guardrail runtime missing: node not found on PATH (required for agy-guard.mjs)"
+    for __f in agy-guard.mjs agy-hook.sh; do
+      [ -r "$__dcg_dir/$__f" ] || die "Guardrail missing: $__dcg_dir/$__f (run chezmoi apply)"
+    done
+    # agy fails open on a hook error, so an exiting hook is not enough: the benign
+    # payload must come back without a deny verdict.
+    if ! __selftest=$(printf '%s\n' '{"toolCall":{"id":"selftest","name":"run_command","args":{"CommandLine":"ls"}},"cwd":"/tmp","hookEventName":"PreToolUse"}' | "$__dcg_dir/agy-hook.sh"); then
+      die "Guardrail self-test failed: $__dcg_dir/agy-hook.sh errored on a benign payload"
+    fi
+    case "$__selftest" in
+    *'"deny"'*) die "Guardrail self-test failed: $__dcg_dir/agy-hook.sh denied a benign payload" ;;
+    esac
+    # agy reads hooks only from this file, so without the entry the wrapper is
+    # installed and nothing runs it.
+    __cfg="$AGENT_CONFIG_DIR/config/hooks.json"
+    [ -f "$__cfg" ] ||
+      die "Guardrail config missing: $__cfg (run chezmoi apply ~/.config/gemini/config/hooks.json)"
+    command -v jq >/dev/null 2>&1 ||
+      die "Guardrail check requires jq to inspect $__cfg (install jq or ensure it is on PATH)"
+    # jq object equality ignores key order, so any change to the managed block —
+    # enabled, the command, the matcher — is drift; foreign top-level keys are not.
+    __manifest="$__dcg_dir/agy-managed.json"
+    if [ -r "$__manifest" ]; then
+      jq -e --slurpfile m "$__manifest" '(.dcg // {}) == $m[0]' "$__cfg" >/dev/null 2>&1 ||
+        die "Guardrail drift on $__cfg (.dcg differs from $__manifest). Restore with: chezmoi apply ~/.config/gemini/config/hooks.json"
+    elif ! jq -e 'any((.dcg.PreToolUse // [])[] | (.hooks // [])[]; (.command // "") | contains("agy-hook.sh"))' \
+      "$__cfg" >/dev/null 2>&1; then
+      die "Guardrail check failed on $__cfg (no agy-hook.sh command under PreToolUse). Restore with: chezmoi apply ~/.config/gemini/config/hooks.json"
+    fi
     ;;
   esac
 }
@@ -387,7 +448,7 @@ export NONO_PROXY_CA_VALIDITY
 [ -n "${XDG_RUNTIME_DIR:-}" ] || unset XDG_RUNTIME_DIR
 
 # nono's runtime logs go to a file: on stderr they print into the agent TUI.
-NONO_LOG="${XDG_STATE_HOME:-$HOME/.local/state}/nono/$NONO_PROFILE.log"
+NONO_LOG="${XDG_STATE_HOME:-$HOME/.local/state}/nono/${NONO_PROFILE}.log"
 mkdir -p "${NONO_LOG%/*}"
 
 # nono silently drops an allow entry whose path does not exist yet, so the pi

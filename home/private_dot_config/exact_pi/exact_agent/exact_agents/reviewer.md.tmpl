@@ -1,9 +1,9 @@
-{{- /* pi-subagents reviewer agent: frontmatter over the shared role body. `model:` and
-  `thinking:` follow the default account's preset — the first listed account that
-  has one — and are omitted when the host lists none, so pi keeps its own default;
-  the lean-preset extension stamps a runtime /preset switch onto child launches. */ -}}
+{{- /* pi-subagents reviewer agent: frontmatter over the shared role body. `model:`
+  and `thinking:` are this host's pi model for the role; both are omitted where
+  the host has none, so pi runs its session default. */ -}}
 {{- $rd := .ai.roles.reviewer -}}
-{{- $acct := includeTemplate "ai/pi/default-account" (dict "root" . "role" "reviewer") | mustFromJson -}}
+{{- $m := includeTemplate "ai/role-model" (dict "root" . "harness" "pi" "role" "reviewer") | mustFromJson -}}
+{{- $exts := includeTemplate "ai/pi/extensions" (dict "root" . "role" "reviewer") | mustFromJson -}}
 ---
 name: reviewer
 description: {{ $rd.description | toJson }}
@@ -12,10 +12,12 @@ inheritProjectContext: true
 acceptanceRole: read-only
 subagentOnlyExtensions: {{ .chezmoi.homeDir }}/.config/dcg/pi-guard.ts
 tools: read, grep, find, ls, mem_search, mem_context, mem_get_observation
-extensions: {{ if $acct.extensions }}{{ join ", " $acct.extensions }}{{ else }}[]{{ end }}
-{{- if $acct.route }}
-model: {{ join ":" (initial (splitList ":" $acct.route)) }}
-thinking: {{ last (splitList ":" $acct.route) | printf "%q" }}
+extensions: {{ if $exts }}{{ join ", " $exts }}{{ else }}[]{{ end }}
+{{- if $m.model }}
+model: {{ $m.model }}
+{{- if $m.effort }}
+thinking: {{ $m.effort | printf "%q" }}
+{{- end }}
 {{- end }}
 skills: {{ join ", " $rd.skills }}
 ---

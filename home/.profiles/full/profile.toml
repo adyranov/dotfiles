@@ -2,4 +2,4 @@ ai_accounts = ["home-ai", "github-copilot", "cursor", "opencode-go", "opencode-z
 corporate_ca = false
 personal_apps = true
 restricted = false
-toolchains = ["ai", "cloud", "docker", "golang", "iac", "java", "kubernetes", "node", "python", "rust", "extra", "pi", "claude"]
+toolchains = ["ai", "cloud", "docker", "golang", "iac", "java", "kubernetes", "node", "python", "rust", "extra", "pi", "claude", "agy", "paseo", "bb"]

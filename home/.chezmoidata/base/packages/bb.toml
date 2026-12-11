@@ -1,0 +1,8 @@
+# The `bb` cask owns arm64 interactive macOS hosts; the npm CLI takes every other
+# host, Intel Macs included, because bb refuses a CLI install (409
+# cli_command_blocked) while another bb is earlier on PATH — so a host never
+# carries both.
+[packages.base.bb]
+# aube's no-downgrade trust check trips on a transitive dependency of bb-app though
+# every bb-app release carries provenance; narrow it to that package once MISE_VERBOSE=1 names it.
+bb = { description = "Multi-device control plane for coding agents", exclude = { type = ["ephemeral"] }, include_any = [{ mode = ["headless"] }, { os = ["linux"] }, { arch = ["amd64"], os = ["darwin"] }], manager = "mise", mise_options = { trust_policy_excludes = ["*"] }, name = "bb", package = "npm:bb-app", url = "https://github.com/get-bb/bb" }

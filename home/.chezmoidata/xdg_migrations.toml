@@ -1,0 +1,40 @@
+# chezmoi replaces a real directory with a managed symlink without warning, so
+# every top-level symlink_dot_* entry needs an entry here and the move happens
+# before the link lands. Each key is the legacy path relative to $HOME, which also
+# makes the map refuse the same path twice; `toolchains` mirrors the gate its
+# .chezmoiignore.tmpl block uses (empty = managed everywhere). A nested symlink_*
+# target that can hold real content — it arrives with one of the moves above —
+# gets an xdg_preserve entry and is moved to <path>.pre-chezmoi by the migrate
+# script instead; the remaining nested links sit in symlink_exceptions with a
+# one-line reason. The migrate drift test fails on any symlink_* entry missing from all
+# three tables.
+
+[symlink_exceptions]
+".config/claude/CLAUDE.md" = "instruction file; replacing whatever content sits here is the point"
+".config/docker/cli-plugins/docker-buildx" = "link to the docker-buildx binary found on PATH; no user state lives here"
+".config/docker/cli-plugins/docker-compose" = "link to the docker-compose binary found on PATH; no user state lives here"
+".config/gemini/AGENTS.md" = "instruction file; replacing whatever content sits here is the point"
+".config/pi/agent/AGENTS.md" = "instruction file; replacing whatever content sits here is the point"
+".local/bin/code" = "darwin app shim inside exact_bin, which prunes anything else here anyway"
+".local/bin/cursor" = "darwin app shim inside exact_bin, which prunes anything else here anyway"
+
+[xdg_migrations]
+".agents" = { target = ".config/agents", toolchains = ["ai"] }
+".bb" = { target = ".local/share/bb", toolchains = ["bb"] }
+".claude" = { target = ".config/claude", toolchains = ["claude"] }
+".gemini" = { target = ".config/gemini", toolchains = ["agy"] }
+".npmrc" = { target = ".config/npm/npmrc", toolchains = [] }
+".omlx" = { target = ".local/state/omlx", toolchains = ["ai"] }
+".paseo" = { target = ".local/share/paseo", toolchains = ["paseo"] }
+".pi" = { target = ".config/pi", toolchains = ["pi"] }
+".pi-lens" = { target = ".local/share/pi-lens", toolchains = ["pi"] }
+".runpod" = { target = ".config/runpod", toolchains = ["ai"] }
+
+[xdg_preserve]
+".config/claude/backups" = { toolchains = ["claude"] }
+".config/claude/file-history" = { toolchains = ["claude"] }
+".config/claude/history.jsonl" = { toolchains = ["claude"] }
+".config/claude/plugins" = { toolchains = ["claude"] }
+".config/claude/projects" = { toolchains = ["claude"] }
+".config/claude/skills" = { toolchains = ["claude"] }
+".config/gemini/config/skills" = { toolchains = ["agy"] }
