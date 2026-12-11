@@ -2,12 +2,13 @@
 {{- $repos := .ai.libraries.repositories }}
 {{- range $alias, $skill := .ai.libraries.skills }}
 {{-   $r := index $repos $skill.repository }}
+{{-   $path := index $skill "path" }}
 {{-   range $name := $skill.include }}
 [".config/agents/skills/{{ $name }}"]
     type = "archive"
     url = "https://github.com/{{ $r.repo }}/archive/{{ $r.ref }}.tar.gz"
-    stripComponents = 3
-    include = ["*/skills/{{ $name }}/**"]
+    stripComponents = {{ if $path }}4{{ else }}3{{ end }}
+    include = [{{ if $path }}"*/skills/{{ $path }}/{{ $name }}/**"{{ else }}"*/skills/{{ $name }}/**"{{ end }}]
     refreshPeriod = "168h"
     exact = true
 {{   end }}
