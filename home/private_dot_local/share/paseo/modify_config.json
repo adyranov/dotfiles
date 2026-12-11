@@ -1,0 +1,84 @@
+{{- /* chezmoi:modify-template */ -}}
+{{- /* Paseo's ~/.local/share/paseo/config.json: only the managed keys are written, so the
+    password hash, UI settings and anything else Paseo stores survive. The shape
+    and types come from Paseo 0.19.3's config schema, which is strict: an unknown
+    or misspelled key fails the daemon's config load at start. */ -}}
+{{- $current := dict -}}
+{{- if and (hasKey .chezmoi "stdin") (not (empty (trim .chezmoi.stdin))) -}}
+{{-   $current = fromJson .chezmoi.stdin | default dict -}}
+{{- end -}}
+{{- $home := trimSuffix "/" .chezmoi.homeDir -}}
+{{- $daemon := dig "daemon" dict $current | deepCopy -}}
+
+{{- /* Loopback only, on every host: remote access is a tailnet or tunnel matter,
+    never a bind address, so the daemon always listens on 127.0.0.1 and the port
+    the tree owns. */ -}}
+{{- $_ := set $daemon "listen" (printf "127.0.0.1:%v" (index .ai.apps "paseo").port) -}}
+{{- /* set, never mergeOverwrite: a nested merge keeps every key the managed tree
+    does not list, so a retired or hand-added provider, or a user-set value under a
+    managed branch, would survive forever. $daemon and $agents are rebuilt in full
+    above and the rest of the stored config is carried through untouched. */ -}}
+{{- $relay := dig "relay" dict $daemon -}}
+{{- $_ := set $relay "enabled" false -}}
+{{- $_ := set $daemon "relay" $relay -}}
+{{- /* Paseo's tool-injection key. Both are needed: `enabled` starts the MCP
+    endpoint and `injectIntoAgents` hands it to a started agent, so an orchestrator
+    that never receives it cannot start workers. The server defaults
+    injectIntoAgents to true; it is stated because a default that gates the control
+    plane is not a contract. Per-provider paseoTools narrows it again below. */ -}}
+{{- $mcp := dig "mcp" dict $daemon -}}
+{{- $_ := set $mcp "enabled" true -}}
+{{- $_ := set $mcp "injectIntoAgents" true -}}
+{{- $_ := set $daemon "mcp" $mcp -}}
+
+{{- /* One provider per harness, no role-bound providers: `ship` puts the role prompt
+    in the start prompt and picks the model per role. Every built-in id is disabled
+    so no unwrapped launch path exists. paseoTools is per provider because it does
+    not inherit through `extends`, and every provider keeps it: a worker thread can
+    reach the daemon's own API, so only `ship`'s rule keeps it from starting
+    threads, not the sandbox. */ -}}
+{{- $launcher := printf "%s/.local/bin/agent" $home -}}
+{{- $harnesses := list -}}
+{{- $harnesses = append $harnesses (dict "harness" "claude" "extends" "claude" "label" "Claude") -}}
+{{- $harnesses = append $harnesses (dict "harness" "pi" "extends" "pi" "label" "Pi") -}}
+{{- /* agy speaks ACP, and its ACP server is the `agy acp` subcommand, so the
+    subcommand is part of the launch. */ -}}
+{{- $harnesses = append $harnesses (dict "harness" "agy" "extends" "acp" "label" "Antigravity") -}}
+{{- $providers := dict -}}
+{{- range $b := list "codex" "copilot" "opencode" "omp" -}}
+{{-   $_ := set $providers $b (dict "enabled" false) -}}
+{{- end -}}
+{{- $profiles := list -}}
+{{- range $h := $harnesses -}}
+{{-   $tail := list -}}
+{{-   if eq $h.extends "acp" -}}{{- $tail = list "acp" -}}{{- end -}}
+{{- /* A non-built-in id that sets `extends` must also declare `label`. */ -}}
+{{-   $entry := dict
+        "command" (concat (list $launcher $h.harness) $tail)
+        "enabled" true
+        "extends" $h.extends
+        "paseoTools" (dict "enabled" true) -}}
+{{-   if not (has $h.harness (list "claude" "pi")) -}}
+{{-     $_ := set $entry "label" $h.label -}}
+{{-   end -}}
+{{-   $_ := set $providers $h.harness $entry -}}
+{{-   $profiles = append $profiles (dict
+        "id" $h.harness
+        "name" $h.label
+        "notes" "Launches through the launcher; GitHub rights and Paseo's control tools are both on."
+        "provider" $h.harness) -}}
+{{- end -}}
+{{- $_ := set $daemon "agentProfiles" $profiles -}}
+
+{{- $agents := dig "agents" dict $current | deepCopy -}}
+{{- $_ := set $agents "providers" $providers -}}
+{{- /* Paseo's bundled skills are never installed: every harness loads the one
+    shared skill root. */ -}}
+{{- $skills := dig "skills" dict $agents -}}
+{{- $_ := set $skills "selection" (dict "mode" "custom" "skills" list) -}}
+{{- $_ := set $agents "skills" $skills -}}
+
+{{- $merged := deepCopy $current -}}
+{{- $_ := set $merged "agents" $agents -}}
+{{- $_ := set $merged "daemon" $daemon -}}
+{{- $merged | toPrettyJson -}}

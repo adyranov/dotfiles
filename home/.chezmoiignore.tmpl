@@ -78,6 +78,25 @@ Library
 .local/share/claude
 .local/share/claude/**
 {{- end }}
+{{- if not (get .toolchains "agy" | default false) }}
+.config/gemini
+.config/gemini/**
+.gemini
+{{- end }}
+{{- /* Control apps: stop managing a live daemon's directory on a host that runs
+       neither app, so apply can never prune state the app owns. The shim is the
+       launch override bb's claude provider is pointed at, so it goes with bb. */ -}}
+{{- if not (get .toolchains "paseo" | default false) }}
+.local/share/paseo
+.local/share/paseo/**
+.paseo
+{{- end }}
+{{- if not (get .toolchains "bb" | default false) }}
+.local/share/bb
+.local/share/bb/**
+.bb
+.local/bin/agent-claude
+{{- end }}
 {{- /* Launcher gate: manage ~/.local/bin/agent while any agent toolchain is
         enabled; the predicate is the shared any-agent-toolchain partial. */ -}}
 {{- if not (includeTemplate "base/helpers/any-agent-toolchain" (dict "root" .) | mustFromJson) }}

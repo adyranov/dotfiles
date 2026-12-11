@@ -1,0 +1,8 @@
+[ai.apps.bb]
+port = 38886
+
+# Control-app server ports. Templates read them here; `ai.sandbox.open_port`
+# repeats the same literals because a .chezmoidata file cannot read this one, and
+# a render test fails if the two sources drift.
+[ai.apps.paseo]
+port = 6767
