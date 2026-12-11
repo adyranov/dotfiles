@@ -1,0 +1,17 @@
+{{- /* chezmoi:modify-template */ -}}
+{{- /* agy reads hooks only from this all-workspaces file and from a repo's
+  .agents/hooks.json — never from settings.json — so this entry is the guard's
+  whole wiring. Every foreign hook name survives, and each foreign hook keeps its
+  own keys: only the managed entry is written whole. */ -}}
+{{- $current := dict -}}
+{{- if and (hasKey .chezmoi "stdin") (not (empty (trim .chezmoi.stdin))) -}}
+{{-   $current = fromJson .chezmoi.stdin | default dict -}}
+{{- end -}}
+{{- /* The wrapper, not guard-core.mjs: agy fails open on a hook error, so the
+  deny verdict has to come from a command that survives a missing or crashing
+  guard. The same partial feeds agy-managed.json, so the launcher compares the
+  live entry against exactly what is written here. */ -}}
+{{- $hook := includeTemplate "ai/dcg/agy-hook.json" . | mustFromJson -}}
+{{- $merged := deepCopy $current -}}
+{{- $_ := set $merged "dcg" $hook -}}
+{{- $merged | toPrettyJson -}}

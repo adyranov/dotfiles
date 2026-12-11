@@ -5,7 +5,7 @@
 {{- $s := .ai.sandbox -}}
 {{- $packs := list -}}
 {{- range $agent, $a := (index $s "agents" | default dict) -}}
-{{-   if index $.toolchains $agent -}}{{- $packs = append $packs $a.pack -}}{{- end -}}
+{{-   if index $.toolchains $agent -}}{{- with index $a "pack" -}}{{- $packs = append $packs . -}}{{- end -}}{{- end -}}
 {{- end -}}
 {{- if $packs -}}
 {{- includeTemplate "base/headers/script" (dict "root" .) -}}

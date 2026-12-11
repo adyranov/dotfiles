@@ -1,0 +1,10 @@
+# agy agent files take a model tier (inherit | flash_lite | flash | pro) and no
+# per-agent effort. The tiers live only in agy's own agent files: ship never passes
+# them to Paseo.
+[ai.agents.agy.roles]
+checker = { model = "flash" }
+explorer = { model = "flash_lite" }
+orchestrator = { model = "pro" }
+researcher = { model = "flash_lite" }
+reviewer = { model = "pro" }
+worker = { model = "pro" }

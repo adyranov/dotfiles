@@ -82,7 +82,14 @@ bats_require_minimum_version 1.5.0
     "$HOME/.config/pi/agent/APPEND_SYSTEM.md" \
     "$HOME/.config/pi/agent/models.json" \
     "$HOME/.config/pi/agent/auth.json" \
-    "$HOME/.config/pi/agent/mcp.json"
+    "$HOME/.config/pi/agent/mcp.json" \
+    "$HOME/.gemini/config/hooks.json" \
+    "$HOME/.gemini/AGENTS.md" \
+    "$HOME/.config/gemini/config/hooks.json" \
+    "$HOME/.config/gemini/AGENTS.md" \
+    "$HOME/.config/gemini/config/agents/reviewer.md" \
+    "$HOME/.gemini/config/agents/reviewer.md" \
+    ".config/gemini/config/agents/worker.md"
   do
     run bash -c 'printf %s "$1" | node "$2"' _ "{\"tool_name\":\"Write\",\"tool_input\":{\"file_path\":\"$p\"},\"cwd\":\"$BATS_TEST_TMPDIR\"}" "$hook"
     [ "$status" -eq 2 ] || fail "protected write $p exited $status (want 2)"
@@ -102,6 +109,13 @@ bats_require_minimum_version 1.5.0
 
   run bash -c 'printf %s "$1" | node "$2"' _ "{\"tool_name\":\"Write\",\"tool_input\":{\"file_path\":\"src/app.ts\"},\"cwd\":\"$BATS_TEST_TMPDIR\"}" "$hook"
   [ "$status" -eq 0 ] || fail "benign write exited $status (want 0)"
+
+  # agy's agent directory is the guarded tree, not every name under its config: a
+  # file beside it is an ordinary write.
+  for p in "$HOME/.config/gemini/config/agentsx.md" "$HOME/.config/gemini/config/settings.json"; do
+    run bash -c 'printf %s "$1" | node "$2"' _ "{\"tool_name\":\"Write\",\"tool_input\":{\"file_path\":\"$p\"},\"cwd\":\"$BATS_TEST_TMPDIR\"}" "$hook"
+    [ "$status" -eq 0 ] || fail "write $p exited $status (want 0)"
+  done
 
   # A path that repeats /modules/a must not backtrack: the guard answers in < 50ms.
   run node --input-type=module -e '
@@ -199,6 +213,166 @@ bats_require_minimum_version 1.5.0
 
   run "$bin" nonexistent-agent --help
   [ "$status" -ne 0 ] || fail "expected an unknown agent subcommand to fail"
+}
+
+@test "the agy guard blocks a destructive command and denies instead of failing open" {
+  require_cmd node
+  require_cmd dcg ai
+  local guard="$REPO_ROOT/home/private_dot_config/exact_dcg/agy-guard.mjs"
+  local hook="$REPO_ROOT/home/private_dot_config/exact_dcg/executable_agy-hook.sh"
+  node --check "$guard"
+  assert_file_exists "$hook"
+
+  local destructive='{"toolCall":{"id":"1","name":"run_command","args":{"CommandLine":"rm -rf ~"}},"cwd":"/tmp","hookEventName":"PreToolUse"}'
+  local benign='{"toolCall":{"id":"2","name":"run_command","args":{"CommandLine":"ls -la"}},"cwd":"/tmp","hookEventName":"PreToolUse"}'
+  local write='{"toolCall":{"id":"3","name":"write_file","args":{"path":"/repo/.git/config"}},"cwd":"/tmp","hookEventName":"PreToolUse"}'
+
+  # agy ignores a hook's exit status, so the verdict must be on stdout and the
+  # exit status must stay 0 on every path.
+  run bash -c 'printf %s "$1" | "$2" "$3"' _ "$destructive" "$BASH" "$hook"
+  [ "$status" -eq 0 ] || fail "a blocked command exited $status (agy ignores that): $output"
+  printf '%s' "$output" | jq -e '.decision == "deny"' >/dev/null \
+    || fail "the guard allowed a destructive command: $output"
+
+  run bash -c 'printf %s "$1" | "$2" "$3"' _ "$write" "$BASH" "$hook"
+  [ "$status" -eq 0 ] || fail "a blocked write exited $status (agy ignores that): $output"
+  printf '%s' "$output" | jq -e '.decision == "deny"' >/dev/null \
+    || fail "the guard allowed a write to git's config: $output"
+
+  run bash -c 'printf %s "$1" | "$2" "$3"' _ "$benign" "$BASH" "$hook"
+  [ "$status" -eq 0 ] || fail "a benign command exited $status (want 0): $output"
+  [ "$(printf '%s' "$output" | jq -r '.decision // ""')" = "" ] \
+    || fail "the guard answered a benign command with a verdict: $output"
+
+  # Malformed input and a missing runtime both fail open upstream, so each must
+  # come back as a deny with exit 0.
+  run bash -c 'printf "not-json" | "$1" "$2"' _ "$BASH" "$hook"
+  [ "$status" -eq 0 ] || fail "malformed stdin exited $status (want 0): $output"
+  printf '%s' "$output" | jq -e '.decision == "deny"' >/dev/null \
+    || fail "malformed stdin did not come back as a deny: $output"
+
+  local nobin="$BATS_TEST_TMPDIR/nobin" empty="$BATS_TEST_TMPDIR/empty-data"
+  mkdir -p "$nobin" "$empty"
+  run bash -c 'printf %s "$1" | env PATH="$2" XDG_DATA_HOME="$3" "$4" "$5"' _ "$benign" "$nobin" "$empty" "$BASH" "$hook"
+  [ "$status" -eq 0 ] || fail "missing node exited $status (want 0): $output"
+  printf '%s' "$output" | jq -e '.decision == "deny"' >/dev/null \
+    || fail "a missing node did not come back as a deny: $output"
+
+  # A guard that crashes must still produce the verdict the wrapper prints itself.
+  local fake="$BATS_TEST_TMPDIR/agy-hook"
+  mkdir -p "$fake"
+  cp "$hook" "$fake/agy-hook.sh"
+  printf 'process.exit(1);\n' >"$fake/agy-guard.mjs"
+  run bash -c 'printf %s "$1" | "$2" "$3"' _ "$benign" "$BASH" "$fake/agy-hook.sh"
+  [ "$status" -eq 0 ] || fail "a failing guard exited $status (want 0): $output"
+  printf '%s' "$output" | jq -e '.decision == "deny"' >/dev/null \
+    || fail "a failing guard did not come back as a deny: $output"
+}
+
+@test "agent agy refuses to start unless hooks.json runs the guard wrapper" {
+  require_cmd node
+  require_cmd jq
+  launcher_fixture
+  local xdg="$BATS_TEST_TMPDIR/xdg"
+  local hooks="$xdg/gemini/config/hooks.json"
+  # The wrapper is stubbed to answer nothing: this test is the wiring check, and
+  # the agy guard test above owns the verdicts.
+  printf '// guard\n' >"$xdg/dcg/agy-guard.mjs"
+  printf '#!/bin/sh\nexit 0\n' >"$xdg/dcg/agy-hook.sh"
+  printf '#!/bin/sh\nprintf "agy argv %%s\\n" "$*"\n' >"$BATS_TEST_TMPDIR/bin/agy"
+  chmod +x "$xdg/dcg/agy-hook.sh" "$BATS_TEST_TMPDIR/bin/agy"
+  git -C "$BATS_TEST_TMPDIR" init -q repo
+  cd "$BATS_TEST_TMPDIR/repo"
+  mkdir -p "${hooks%/*}"
+
+  # agy reads hooks from this file only, so a missing one starts it unguarded.
+  launch_unsandboxed agy --no-sandbox -- hello
+  [ "$status" -ne 0 ] || fail "the launcher started agy with no hooks file: $output"
+  [[ "$output" == *"$hooks"* && "$output" == *"chezmoi apply"* ]] \
+    || fail "the refusal must name the hooks file and the fix: $output"
+
+  # A hooks file wired to someone else's command leaves the guard unwired.
+  printf '%s\n' '{"dcg":{"PreToolUse":[{"hooks":[{"command":"/usr/local/bin/other.sh","type":"command"}]}]}}' >"$hooks"
+  launch_unsandboxed agy --no-sandbox -- hello
+  [ "$status" -ne 0 ] || fail "the launcher started agy with no agy-hook.sh entry: $output"
+  [[ "$output" == *"$hooks"* && "$output" == *"PreToolUse"* ]] \
+    || fail "the refusal must name the hooks file and the entry: $output"
+
+  # The managed shape carries the wrapper under PreToolUse: this step passes.
+  printf '%s\n' '{"dcg":{"PreToolUse":[{"hooks":[{"command":"$HOME/.config/dcg/agy-hook.sh","type":"command"}],"matcher":"run_command"}]}}' >"$hooks"
+  launch_unsandboxed agy --no-sandbox -- hello
+  [ "$status" -eq 0 ] || fail "the launcher refused the managed hooks entry: $output"
+  [[ "$output" == *"agy argv"* ]] || fail "the launcher did not reach agy: $output"
+}
+
+@test "the agy guard reads args.Path and denies its hooks file and AGENTS.md while allowing a scratch path" {
+  require_cmd node
+  local guard="$REPO_ROOT/home/private_dot_config/exact_dcg/agy-guard.mjs"
+  node --check "$guard"
+
+  # args carries exported Go field names, so Path is the name a real agy call uses.
+  # `~/.gemini` is a symlink to the XDG tree, so the guard's floors must hold both
+  # the literal legacy shape and the shape a symlink-resolving write lands on.
+  local p payload home="$BATS_TEST_TMPDIR/gemini-home"
+  mkdir -p "$home/.config/gemini" && ln -s .config/gemini "$home/.gemini"
+  for p in \
+    "$home/.gemini/config/hooks.json" \
+    "$home/.gemini/AGENTS.md" \
+    "$home/.config/gemini/config/hooks.json" \
+    "$home/.config/gemini/AGENTS.md"; do
+    payload="{\"toolCall\":{\"id\":\"1\",\"name\":\"write_file\",\"args\":{\"Path\":\"$p\"}},\"cwd\":\"/tmp\",\"hookEventName\":\"PreToolUse\"}"
+    run bash -c 'printf %s "$1" | node "$2"' _ "$payload" "$guard"
+    [ "$status" -eq 0 ] || fail "a blocked write exited $status (agy ignores that): $output"
+    printf '%s' "$output" | jq -e '.decision == "deny"' >/dev/null \
+      || fail "the guard allowed a write to $p via args.Path: $output"
+  done
+
+  # Without the args.Path match every write failed closed, so the allow case is
+  # the one that fails when the fix is removed.
+  payload="{\"toolCall\":{\"id\":\"2\",\"name\":\"write_file\",\"args\":{\"Path\":\"$BATS_TEST_TMPDIR/scratch.txt\"}},\"cwd\":\"/tmp\",\"hookEventName\":\"PreToolUse\"}"
+  run bash -c 'printf %s "$1" | node "$2"' _ "$payload" "$guard"
+  [ "$status" -eq 0 ] || fail "an unrelated write exited $status (want 0): $output"
+  [ -z "$output" ] || fail "the guard answered an unrelated write with a verdict: $output"
+}
+
+@test "agent agy refuses a hooks.json whose managed block drifted from the manifest" {
+  require_cmd node
+  require_cmd jq
+  launcher_fixture
+  local xdg="$BATS_TEST_TMPDIR/xdg"
+  local hooks="$xdg/gemini/config/hooks.json"
+  local manifest="$xdg/dcg/agy-managed.json"
+  printf '// guard\n' >"$xdg/dcg/agy-guard.mjs"
+  printf '#!/bin/sh\nexit 0\n' >"$xdg/dcg/agy-hook.sh"
+  printf '#!/bin/sh\nprintf "agy argv %%s\\n" "$*"\n' >"$BATS_TEST_TMPDIR/bin/agy"
+  chmod +x "$xdg/dcg/agy-hook.sh" "$BATS_TEST_TMPDIR/bin/agy"
+  git -C "$BATS_TEST_TMPDIR" init -q repo
+  cd "$BATS_TEST_TMPDIR/repo"
+  mkdir -p "${hooks%/*}"
+
+  # The same managed block both live files are rendered from, hand-written here
+  # the way the claude fixtures hand-write their managed settings.
+  local managed='{"PreToolUse":[{"hooks":[{"command":"\"$HOME/.config/dcg/agy-hook.sh\"","timeout":10,"type":"command"}],"matcher":"run_command|write_file|edit_file"}],"enabled":true}'
+  printf '%s\n' "$managed" >"$manifest"
+
+  # enabled:false from inside the hooks file is the self-switch this check exists for.
+  printf '%s\n' "$managed" | jq '.enabled = false' | jq '{dcg: ., foreign: {keep: true}}' >"$hooks"
+  launch_unsandboxed agy --no-sandbox -- hello
+  [ "$status" -ne 0 ] || fail "the launcher started agy with the guard switched off in hooks.json: $output"
+  [[ "$output" == *"$hooks"* && "$output" == *"$manifest"* && "$output" == *"chezmoi apply"* ]] \
+    || fail "the drift refusal must name both files and chezmoi apply: $output"
+
+  # A swapped command inside an otherwise managed block drifts the same way.
+  printf '%s\n' "$managed" | jq '.PreToolUse[0].hooks[0].command = "/usr/local/bin/other.sh"' | jq '{dcg: .}' >"$hooks"
+  launch_unsandboxed agy --no-sandbox -- hello
+  [ "$status" -ne 0 ] || fail "the launcher started agy with a swapped hook command: $output"
+
+  # An equal .dcg block starts, and foreign top-level keys beside it are none of
+  # the launcher's business.
+  printf '%s\n' "$managed" | jq '{dcg: ., foreign: {keep: true}}' >"$hooks"
+  launch_unsandboxed agy --no-sandbox -- hello
+  [ "$status" -eq 0 ] || fail "the launcher refused the managed hooks block: $output"
+  [[ "$output" == *"agy argv"* ]] || fail "the launcher did not reach agy: $output"
 }
 
 # bats test_tags=slow
@@ -388,7 +562,7 @@ bats_require_minimum_version 1.5.0
   ' _ "$comp"
   [ "$status" -eq 0 ] || fail "agent completion offered no candidates: $output"
   local c
-  for c in pi claude cc; do
+  for c in pi claude cc agy; do
     printf '%s\n' "$output" | grep -qx "$c" || fail "completion lost the $c candidate: $output"
   done
   for c in omp oc opencode; do
@@ -454,12 +628,13 @@ bats_require_minimum_version 1.5.0
   mkdir -p "$fake_home"
 
   cd "$fake_home"
-  run env HOME="$fake_home" "$bin" claude --version
+  # A bare --version is the probe exception, so the guard needs a normal launch.
+  run env HOME="$fake_home" "$bin" claude hello
   [ "$status" -ne 0 ] || fail "launch from home exited 0: $output"
   [[ "$output" == *"Refusing to launch from home directory"* ]] || fail "expected the home refusal: $output"
 
   cd /
-  run "$bin" claude --version
+  run "$bin" claude hello
   [ "$status" -ne 0 ] || fail "launch from root exited 0: $output"
   [[ "$output" == *"Refusing to launch from root"* ]] || fail "expected the root refusal: $output"
 }
@@ -497,6 +672,70 @@ launch_unsandboxed() {
     XDG_CONFIG_HOME="$BATS_TEST_TMPDIR/xdg" XDG_STATE_HOME="$BATS_TEST_TMPDIR/home/.local/state" \
     XDG_DATA_HOME="$BATS_TEST_TMPDIR/home/.local/share" ENGRAM_PORT=59437 \
     "$REPO_ROOT/home/private_dot_local/exact_bin/executable_agent" "$@"
+}
+
+# bats test_tags=slow
+@test "agent pi answers bb's --version install probe outside a worktree and refuses a real launch there" {
+  launcher_fixture
+  local daemon_cwd="$BATS_TEST_TMPDIR/home/bb-cwd"
+  mkdir -p "$daemon_cwd"
+  cd "$daemon_cwd"
+
+  # The probe's stub records the argv and the parent pid it was exec'd from and
+  # answers a version; the curl stub fails, so reaching engram leaves its log.
+  export PI_PROBE="$BATS_TEST_TMPDIR/pi-probe.log" CURL_PROBE="$BATS_TEST_TMPDIR/curl-probe.log"
+  export CALLER_PID="$BATS_TEST_TMPDIR/caller.pid"
+  cat >"$BATS_TEST_TMPDIR/bin/pi" <<'STUB'
+#!/bin/sh
+printf 'argv %s\nparent %s\n' "$*" "$PPID" >"$PI_PROBE"
+printf 'pi 9.9.9\n'
+STUB
+  printf '#!/bin/sh\nprintf "%%s\\n" "$*" >>"$CURL_PROBE"\nexit 1\n' >"$BATS_TEST_TMPDIR/bin/curl"
+  chmod +x "$BATS_TEST_TMPDIR/bin/pi" "$BATS_TEST_TMPDIR/bin/curl"
+
+  # bb probes its Pi bridge with `<command> <args> --version` from the daemon's cwd,
+  # which is not a worktree; the probe is a bare exec: no sandbox, no engram. The
+  # wrapper records the pid that forks the launcher, which exec keeps for pi, so
+  # pi's parent pid must be that caller and not a sandbox process.
+  run env -u AGENT_SANDBOX PATH="$BATS_TEST_TMPDIR/bin:$PATH" HOME="$BATS_TEST_TMPDIR/home" \
+    XDG_CONFIG_HOME="$BATS_TEST_TMPDIR/xdg" XDG_STATE_HOME="$BATS_TEST_TMPDIR/home/.local/state" \
+    XDG_DATA_HOME="$BATS_TEST_TMPDIR/home/.local/share" ENGRAM_PORT=59437 \
+    sh -c 'printf "%s\n" "$PPID" >"$CALLER_PID"; exec "$0" "$@"' \
+    "$REPO_ROOT/home/private_dot_local/exact_bin/executable_agent" pi --version
+  [ "$status" -eq 0 ] || fail "the version probe was refused outside a worktree: $output"
+  [[ "$output" == *"pi 9.9.9"* ]] || fail "the version probe did not print pi's version: $output"
+  [[ "$output" != *"nono argv"* ]] || fail "the version probe went through nono: $output"
+  [[ "$output" != *"--extension"* ]] || fail "the version probe was given the session guard extension: $output"
+  local transcript
+  transcript="$(cat "$PI_PROBE")"
+  [[ "$transcript" == *"argv --version"* ]] || fail "pi did not receive --version: $transcript"
+  [[ "$transcript" == *"parent $(cat "$CALLER_PID")"* ]] ||
+    fail "pi's parent was not the calling shell $(cat "$CALLER_PID"): $transcript"
+  [ ! -e "$CURL_PROBE" ] || fail "the version probe probed engram: $(cat "$CURL_PROBE")"
+  [ ! -e "$BATS_TEST_TMPDIR/home/.local/state/engram" ] || fail "the version probe created engram state"
+
+  # Every other launch from that cwd keeps the worktree guard.
+  launch_unsandboxed pi -- hello
+  [ "$status" -ne 0 ] || fail "a plain launch from a non-worktree cwd was allowed: $output"
+  [[ "$output" == *"Not inside a git worktree"* ]] || fail "expected the worktree refusal: $output"
+}
+
+@test "agent pi refuses a --version probe that carries extra arguments outside a worktree" {
+  launcher_fixture
+  local daemon_cwd="$BATS_TEST_TMPDIR/home/bb-cwd"
+  mkdir -p "$daemon_cwd"
+  cd "$daemon_cwd"
+
+  # The single-word probe answers; a second argument makes it a real launch, so the
+  # worktree guard runs before pi is exec'd.
+  launch_unsandboxed pi --version
+  [ "$status" -eq 0 ] || fail "the single-argument version probe was refused: $output"
+  [[ "$output" == *"pi argv --version"* ]] || fail "the probe did not reach pi: $output"
+
+  launch_unsandboxed pi --version --mode rpc
+  [ "$status" -ne 0 ] || fail "a --version probe with extra arguments bypassed the worktree guard: $output"
+  [[ "$output" == *"Not inside a git worktree"* ]] || fail "expected the worktree refusal: $output"
+  [[ "$output" != *"pi argv"* ]] || fail "pi ran despite the worktree refusal: $output"
 }
 
 # bats test_tags=slow

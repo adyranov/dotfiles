@@ -5,9 +5,9 @@
 {{- $agent := .agent -}}
 {{- $s := $root.ai.sandbox -}}
 {{- $a := index (index $s "agents" | default dict) $agent | default dict -}}
-{{- if not (index $a "pack") -}}
-{{-   fail (printf "render-profile: ai.sandbox.agents.%s.pack is required" $agent) -}}
-{{- end -}}
+{{- /* Not every agent has an upstream pack: a packless one extends the built-in
+      default profile instead. */ -}}
+{{- $extends := concat (list (index $a "pack" | default "default")) (index $s "extends" | default list) -}}
 {{- $home := trimSuffix "/" $root.chezmoi.homeDir -}}
 
 {{- $fs := dict -}}
@@ -77,7 +77,7 @@
 {{- if index $s "case_insensitive_vars" -}}{{- $_ := set $envCfg "case_insensitive_vars" true -}}{{- end -}}
 {{- $profile := dict
       "meta" (dict "name" $agent)
-      "extends" (concat (list $a.pack) (index $s "extends" | default list))
+      "extends" $extends
       "filesystem" $fs
       "network" $network
       "environment" $envCfg
