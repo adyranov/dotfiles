@@ -1,0 +1,173 @@
+{{- /* `runs_on` in `ai/roles.toml` picks the harness; `ai/role-model` resolves
+  that harness's model and effort on this host. */ -}}
+---
+name: ship
+description: "Drive a committed spec and its tickets to a verified draft PR through the running control app. Use when a feature branch already carries a spec and its issues under the feature directory its issue tracker names and the operator asks to ship it. You orchestrate worker, checker and reviewer threads; they write and judge the code."
+---
+
+# Ship a feature
+
+Invoking `ship` is the operator's request to push the branch and open a draft PR; that push is the only one this skill makes.
+`ship` writes no ticket code: every edit comes from a worker thread. You only start, wait, read, merge, run the gate and report — running the gate means running its command and its git commands yourself.
+
+## Roles
+
+Each row is one role on this host: the first harness in that role's `runs_on` order whose toolchain is on and which maps the role, and that harness's own model and effort for it. `runs_on` picks a harness and never a model; every app provider launches the role's harness through the launcher, so the harness is the provider and `--provider <harness>` is the whole choice.
+
+| role | harness | model | effort |
+| --- | --- | --- | --- |
+{{- range $role := keys .ai.roles | sortAlpha }}
+{{- $h := "" }}{{- $m := "" }}{{- $e := "" }}
+{{- range $cand := dig "roles" $role "runs_on" list $.ai }}
+{{-   if not $h }}
+{{-     $res := includeTemplate "ai/role-model" (dict "root" $ "harness" $cand "role" $role) | mustFromJson }}
+{{-     if get $res "model" }}{{- $h = $cand }}{{- $m = get $res "model" }}{{- $e = get $res "effort" }}{{- end }}
+{{-   end }}
+{{- end }}
+| `{{ $role }}` | {{ if $h }}`{{ $h }}`{{ else }}—{{ end }} | {{ if $m }}`{{ $m }}`{{ else }}—{{ end }} | {{ if $e }}`{{ $e }}`{{ else }}—{{ end }} |
+{{- end }}
+
+An agy row carries a tier in the model column — `inherit`, `flash_lite`, `flash` or `pro` — and no effort: its threads take neither `--model` nor `--thinking`, because an agy thread runs agy's default model with the role brief in its prompt. The tier in the role's agent file applies only inside an agy session that loads that agent, which stays unverified until a host with agy shows how to select an agy agent through Paseo.
+
+A `—` in the harness column means no harness in that role's `runs_on` is installed here with a model for it: say so and start nothing, because a thread started without a model runs the provider's default — exactly the routing this table exists to prevent.
+
+A read goes where its role's `runs_on` sends it, in this order:
+
+1. `runs_on` starts with this session's harness — read it as a native subagent;
+2. otherwise, with an app daemon running, start a thread on the first harness of `runs_on` this host installs, which is the row's harness, with the row's model and effort — and neither for agy;
+3. otherwise, name the harness `runs_on` names first and say this host cannot run it, then perform the read in this session.
+
+Writes and cold diffs — the worker, the checker and the reviewer — are always threads, whatever their `runs_on`: no row turns them into a subagent.
+
+The operator may name a harness per role when invoking `ship`, as in `reviewer=claude`. Use it when this host installs it — the role's row then supplies the model and the effort from that harness's own table — and when it does not, refuse before starting anything and list the harnesses this host does install. A name is a harness and never a model, so `reviewer=opus` is refused: nothing here resolves a model name.
+
+## The role brief
+
+Every thread's prompt opens with the role brief body, then the ticket. Read the body after the closing `---` frontmatter line of the role's rendered agent file (`~/.config/claude/agents/<role>.md`, `~/.config/pi/agent/agents/<role>.md`, or `~/.config/gemini/config/agents/<role>.md`), never its frontmatter (`model:`, `tools:`, `disallowedTools:`, `advertise:`), which names harness config the thread may not have. A thread handed the ticket alone invents its own role, output format, and scope.
+
+The checker and the reviewer both get `--output-schema`, so the verdict arrives as data instead of prose: the object `{"verdict": "block"|"pass", "finding": "..."}`, passed as the schema `{"type":"object","properties":{"verdict":{"enum":["block","pass"]},"finding":{"type":"string"}},"required":["verdict","finding"]}`. A reply with no `verdict` field, or a verdict that is neither `block` nor `pass`, is a schema that was ignored: treat it as a block and say in the report that the thread ignored its schema.
+
+## Preflight
+
+A feature is one directory holding `<root>/spec.md` and `<root>/issues/*.md`. Read `docs/agents/issue-tracker.md` first when present: `<root>` is the concrete path it names, or `.scratch/<feature>/` otherwise.
+
+- Committed trackers keep `<root>` on the feature branch.
+- Local uncommitted trackers (such as this repo's) exist on disk only, so a worktree cannot see them: the prompt is the source — paste the ticket body and its `- [ ]` criteria into the worker's and checker's prompts, and the spec's text into the reviewer's.
+- State `<root>`, the spec file, and the ticket glob `'<root>/issues/*.md'` in the preflight output.
+
+Each ticket is a `# <NN>: <title>` heading over labeled lines and a checkbox list, and only those are fields. A label may be written `**Label:** value` or `Label: value`, in any case — `Blocked by`, `What to build`, `Files`, `Files to touch` and `Status` are the same field in either form.
+
+- its id is the `NN` prefix of its filename, kept as the zero-padded string it is;
+- its dependencies are the tokens on its `Blocked by` line: a ticket number, the line `None (can start immediately)`, or a ticket title as written in that ticket's `# <NN>: <title>` heading. A number maps to that ticket; a title maps by exact match after stripping the `# <NN>: ` prefix, compared case-insensitively on whitespace-normalised text;
+- its acceptance criteria are its `- [ ]` checkbox items, in order;
+- its owned files are optional: a `Files:` or `Files to touch:` line when a ticket carries one, otherwise whatever files its prose names.
+
+Nothing else in the body is a field. `Status` is not reliably maintained, `Type:` and any `## Comments` section are the author talking, and none of the three changes what the run does.
+
+Refuse before starting any thread when:
+
+- `<root>/spec.md` is missing, or `<root>/issues/` carries no ticket;
+- a ticket has no `Blocked by` line, or no `- [ ]` criterion — name the ticket file and the field it is missing: `Blocked by`, or the checkbox criteria;
+- a `Blocked by` token resolves to no ticket — a partial title, a slug, a typo — name the ticket file, the `Blocked by` line and the token, before any thread starts: a blocker that silently reads as none starts work out of order;
+- `gh auth status` fails — the run ends in a draft PR, so a `gh` that cannot authenticate strands it after the gate has passed;
+- the base branch's `AGENTS.md` carries no `Gate: <command>` line — name the file and the missing line, and name the gate this repo's tooling already implies instead of guessing: the `check` task when `.mise.toml` or `.mise/tasks/` defines one (`mise run check`), else a `package.json` script, `make test`, or whatever the repo carries; then say to add that line to `AGENTS.md`.
+
+The base branch is `origin/main` unless the operator names another when invoking `ship`. It is what the `Gate:` line is read from and what the PR targets.
+
+Read the `Gate:` line once, here, from the base branch: `git show <base>:AGENTS.md`, never the working copy — a worker that edits the line in a merged commit must not get to choose the command that judges the run. That command is the gate for every gate invocation in the run.
+
+One ticket whose dependencies are unmet is not ready: it waits for them, and you do not invent an order. Refusing means printing what is missing and stopping, before anything has started.
+
+## Which app
+
+Start every thread with `--env SHIP_APP=paseo` for Paseo, or the same variable through bb's own env flag, and read `SHIP_APP` first. Fallback variables when `SHIP_APP` is unset: `PASEO_AGENT_ID` means Paseo; `BB_PROJECT_ID` or `BB_CLI` means bb (confirmed by the app's smoke test). Say which one you saw, then drive that app with the table below. An unknown thread environment is "run outside an app", never a guess.
+
+Outside an app, probe for a running daemon and use the app that answers: `paseo ls -q` for Paseo, whose server listens on `127.0.0.1:{{ .ai.apps.paseo.port }}`, and the health verb `bb --help` lists for bb, on `127.0.0.1:{{ .ai.apps.bb.port }}`. One app answering means drive it; both answering means ask which; none answering means refuse and print the command that starts one: `paseo daemon start` for Paseo, and for bb the server-start command `bb --help` names — never a guessed verb.
+
+## Commands
+
+### Paseo
+
+Inside a Paseo thread, drive the run with Paseo's injected MCP tools — spawn, wait, read, cancel — and fall back to the commands below only where this thread exposes none. Both paths carry the same four payloads on every thread: the role's brief, its model, its thinking, and the checker's and reviewer's output schema.
+
+| Need | Command |
+| --- | --- |
+| start a thread in a new worktree | `paseo run --no-wait -q --title "<ticket>" --provider <harness> --model <model> --thinking <thinking> --env SHIP_APP=paseo --label ship-run=<run id> --label role=<role> --new-workspace worktree --worktree-mode branch-off --base <integration branch> --new-branch ship/<ticket> --cwd <repo> "<brief + ticket>"` |
+| start a checker or reviewer thread | that same start, plus `--output-schema '{"type":"object","properties":{"verdict":{"enum":["block","pass"]},"finding":{"type":"string"}},"required":["verdict","finding"]}'` |
+| wait for it to go idle | `paseo wait <id> --timeout <seconds>` |
+| read its output | `paseo logs <id> --tail 200` |
+| read back the model it actually ran | `paseo inspect <id>`, falling back to `paseo logs <id> --tail 40` |
+| cancel it | `paseo stop <id>` |
+| list live threads | `paseo ls --json` |
+| delete a thread | `paseo delete <id>` |
+
+`<harness>`, `<model>` and `<thinking>` come from the role's row above. An agy thread takes `--provider agy` alone (passing a tier as a model id fails). Confirm a verb with `paseo <verb> --help` before driving a new release.
+
+A route is a request, not a result: Silent model substitution makes a misrouted thread look identical to a routed one. After starting any thread, read back which model it actually ran (`paseo inspect <id>`, or `paseo logs <id> --tail 40` if inspect has no model field) and record it in the run log.
+
+### bb
+
+Fill this table from `bb --help` before you start anything; the operator records the same verbs during the app's smoke test.
+
+| Need | Verb |
+| --- | --- |
+| start a thread | the verb that starts a thread on a provider |
+| start it in a new worktree | that start verb's new-worktree option |
+| wait for it | the verb that blocks until a thread is idle |
+| read its output | the verb that prints a thread's output |
+| cancel it | the verb that stops a running thread |
+| list live threads | the verb that lists threads |
+
+bb's start verb takes the same four payloads: the role's brief, its model and thinking options, and the checker's and reviewer's output schema.
+
+Run `bb --help` first. A missing verb is a reason to stop and report, not to invent a command.
+
+## The run
+
+1. The integration branch is the branch that carries `<root>`; it stays the PR head, and you merge into it. Check it out before the first merge: `git -c core.hooksPath=/dev/null switch <branch>`, so merges land on it and not on whatever the worktree happened to carry.
+2. Start every dependency-ready ticket — one whose dependencies are all merged — as a worker thread in its own worktree, prompting it with the role's brief, the ticket's id and body, its acceptance criteria, the files its body names, the integration branch, the `implement` and `tdd` skills it follows, and the rule that it edits only those files, commits on its own branch, and never pushes, rewrites history, opens a pull request or starts another thread — the orchestrator keeps the only push.
+3. Wait, then read the report. A report is a claim, not a result (benchmarks measured 22.5% false `VERIFIED` claims even with prose rules against it): re-run that ticket's own test command — or a command one of its criteria names — and compare its exit code with the one reported, and read the criteria off git state (`git log`, `git diff <integration branch>...ship/<ticket>`).
+4. Then the ticket's checker, before the merge — its own diff against its own criteria, cold, as the verdicts section below states. Only a pass merges that ticket's branch with `git -c core.hooksPath=/dev/null merge --no-ff ship/<ticket>`; a block goes to the one repair. On a conflict run `git merge --abort` and treat it as that ticket's failure: never leave the tree dirty, and never resolve it by hand.
+5. Start a dependent only when every one of its dependencies is merged.
+
+A wave is capped: start at most {{ .ai.subagent_limit }} worker threads together (`ai.subagent_limit`), and start the next ticket as one of the wave finishes.
+
+## Gate and verdicts
+
+Three verdicts in one order: the checker per ticket, before that ticket merges; the gate once, after every ticket is merged; the reviewer once, on the gated commit. A worker finishing a ticket starts its checker at once — the checker reads that ticket's diff against that ticket's acceptance criteria, a pass merges the ticket, a block sends it to the one repair — and only when every ticket is merged does the gate run, followed by the reviewer and then the push. No thread's prose decides pass or fail; the gate's exit code and the two schemas do.
+
+### The checker, per ticket, before that ticket merges
+
+The checker sees that ticket's own diff and that ticket's own criteria, and nothing else: a detached worktree of `ship/<ticket>`, `git diff <integration branch>...ship/<ticket>`, and the ticket's `- [ ]` items from `<root>/issues/` — or, on a local tracker, the ticket body and criteria pasted into its prompt, because its worktree carries no uncommitted `<root>`. Cold means cold — neither the worker's report nor this thread's conversation is part of its input, so a worker that talked its way past a criterion gets no help from the record. It answers in the output schema's shape, `{"verdict": "block"|"pass", "finding": "..."}`; a block names the first unmet criterion, and a reply that ignores the schema is a block. A pass merges `ship/<ticket>` into the integration branch; a block goes to the repair below.
+
+### The gate, once, after every ticket is merged
+
+You gate the tree yourself and read the real exit code. Check out the gated commit in a fresh detached worktree, run the declared command there, keep `$?`, remove the worktree:
+
+```sh
+git worktree add --detach <gate worktree> <sha>
+( cd <gate worktree> && <gate command> ); status=$?
+git worktree remove --force <gate worktree>
+```
+
+A non-zero `status` is the gate failure. Record the sha the gate ran on: merged-tree code never runs in the orchestrator's own working tree. Your merges and your push run with `core.hooksPath=/dev/null`. If HEAD moved or the integration tree is dirty when the gate passes, treat the gate as failed; so is a HEAD that no longer matches the gated sha at any later step.
+
+### The reviewer, once, after the gate passes
+
+One thread on a detached worktree of that gated commit (`git worktree add --detach <path> <sha>`), seeing the diff for design risk, the callers it reaches and the requirements it claims — not the workers' reports, and on a local tracker the spec's text pasted into its prompt rather than a path its worktree cannot carry. It answers in the same schema; a block is a block. Then the push and the draft PR below.
+
+## One repair attempt
+
+A blocked ticket, a failing gate or a blocking reviewer verdict gets exactly one repair by a worker thread, told exactly what failed. A repair branches `ship/<ticket>-r1` off the current integration HEAD — never `ship/<ticket>`, which the failed attempt already owns — and its prompt carries the failing output: the checker's finding, the gate's stderr, the reviewer's finding, the conflict. A repair to a ticket's own code goes back through that ticket's checker on the repair's diff before it merges. A repair that lands after the gate restarts the pipeline at the gate on the new HEAD — gate, then reviewer — and the PR body reports the final HEAD's results only. A second failure at the same stage stops the run and reports it. You write no ticket code during a run; the gate command and the git commands that carry it are yours.
+
+## The clock
+
+Every thread starts with `--label ship-run=<run id> --label role=<role>`, which is how a run's threads are found for cleanup. The wall clock, the one repair attempt and the `ai.subagent_limit` wave are the limits on a run: the wave caps the threads, the clock and the repair cap the run.
+
+A run lasts 2 hours from its first thread; the operator may name a different limit when invoking `ship`. Pass what is left of it as each wait's timeout — `paseo wait <id> --timeout <seconds>` — so no thread outlives the clock. On expiry start no new thread, cancel the running ones (`paseo stop <id>`), and report what merged and what did not.
+
+## Finish
+
+On success, remove the gate worktree and the checker's and reviewer's worktrees with `git worktree remove <path>`, publish the gated commit by hash — `git -c core.hooksPath=/dev/null push origin <gated sha>:refs/heads/<branch>`, so what was gated is what is pushed — and open a draft PR: `gh pr create --draft --base <base> --head <branch>`. Its body lists: the spec, each ticket with the commit that carried it and the checker's verdict on it, the gate command and its result, the reviewer's verdict, and the run's friction — retries, blocks, conflicts, any thread whose read-back model differed from its row. Nothing merges automatically. Then `paseo delete` each thread of the run and delete the worker worktrees.
+
+After a failed run, report and keep the worker worktrees, and say in the report that they are still there.
