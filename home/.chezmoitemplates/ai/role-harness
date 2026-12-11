@@ -1,0 +1,14 @@
+{{- /*
+  role-harness — the harness a role runs on here: the first entry of its
+  `runs_on` whose toolchain is on. Ship's table and the orchestrator roster both
+  show this, and it names a harness only, never a model.
+
+  Args (dict): root — chezmoi data root; role — the role name. Output: the
+  harness name, or the empty string when no harness in `runs_on` is installed.
+*/ -}}
+{{- $root := .root -}}
+{{- $harness := "" -}}
+{{- range $cand := dig "roles" .role "runs_on" list $root.ai -}}
+{{-   if and (not $harness) (dig "toolchains" $cand false $root) -}}{{- $harness = $cand -}}{{- end -}}
+{{- end -}}
+{{- $harness -}}

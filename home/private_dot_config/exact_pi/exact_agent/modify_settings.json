@@ -15,39 +15,44 @@
 {{-   $_ := set $current $key $value -}}
 {{- end -}}
 
-{{- /* The default account is the first listed one carrying a pi preset: a
-  Claude-only or bare account has none to run, so it is skipped. With no such
-  account the host sets none of the keys below and pi falls back to its own
-  defaults. */ -}}
+{{- /* The tuning account is the first listed one pi can run: a Claude-only
+  account has no pi lane, so it is skipped. A host listing none sets no tuning
+  keys and pi falls back to its own defaults. */ -}}
 {{- $providers := $root.ai.providers -}}
-{{- $default := includeTemplate "ai/pi/default-account" (dict "root" $root "role" "orchestrator") | fromJson -}}
-{{- $tuning := $default.tuning -}}
-
-{{- /* Provider, model and thinking level of the account's orchestrator route. */ -}}
-{{- $route := $default.route -}}
-{{- $ref := "" -}}
-{{- if $route -}}
-{{-   $ref = join ":" (initial (splitList ":" $route)) -}}
-{{-   $_ := set $current "defaultProvider" (first (splitList "/" $ref)) -}}
-{{-   $_ := set $current "defaultModel" (join "/" (rest (splitList "/" $ref))) -}}
+{{- $account := "" -}}
+{{- range $id := dig "host" "ai_accounts" list $root -}}
+{{-   if and (not $account) (not (get (index $providers $id | default dict) "claude_only")) -}}{{- $account = $id -}}{{- end -}}
 {{- end -}}
-{{- with get $tuning "thinking" -}}{{- $_ := set $current "defaultThinkingLevel" . -}}{{- end -}}
+{{- $tuning := dict -}}
+{{- if $account -}}{{- $tuning = get (index $providers $account) "tuning" | default dict -}}{{- end -}}
+
+{{- /* pi's session default is the orchestrator's pi model, and only where this
+  host has one: a mapping that names no account here leaves all three keys unset,
+  and `/preset` is how a pi session switches. */ -}}
+{{- $default := includeTemplate "ai/role-model" (dict "root" $root "harness" "pi" "role" "orchestrator") | mustFromJson -}}
+{{- with get $default "model" -}}
+{{-   $_ := set $current "defaultProvider" (first (splitList "/" .)) -}}
+{{-   $_ := set $current "defaultModel" (join "/" (rest (splitList "/" .))) -}}
+{{- end -}}
+{{- with get $default "effort" -}}{{- $_ := set $current "defaultThinkingLevel" . -}}{{- end -}}
 {{- with get $tuning "cache_warming" -}}{{- $_ := set $current "cacheWarming" . -}}{{- end -}}
 {{- with get $tuning "notices" -}}{{- $_ := set $current "notices" . -}}{{- end -}}
 
-{{- /* Compaction reserves: every listed account's own model at the reserve that
-  account was tuned with — the reserve is per account, so a listing more than one
-  keeps all of them, not just the default's — and every local model at the default
-  account's local reserve. */ -}}
+{{- /* Compaction reserves: every distinct model this host's pi mapping names, at
+  the reserve its own account was tuned with — the reserve is per account, so a
+  mapping over more than one keeps all of them, not just the tuning account's —
+  and every local model at the tuning account's local reserve. */ -}}
+{{- $piMapping := get (includeTemplate "ai/pi-baseline" $root | mustFromJson) "mapping" -}}
 {{- $overrides := dict -}}
-{{- range $id := dig "host" "ai_accounts" list $root -}}
-{{-   $spec := index $providers $id | default dict -}}
-{{-   $ownRef := "" -}}
-{{-   with dig "preset" "orchestrator" "" $spec -}}
-{{-     $ownRef = join ":" (initial (splitList ":" .)) -}}
-{{-   end -}}
-{{-   with dig "tuning" "compaction" "" $spec -}}
-{{-     if $ownRef -}}{{- $_ := set $overrides $ownRef (dict "keepRecentTokens" .keep_recent "reserveTokens" .reserve) -}}{{- end -}}
+{{- range $role, $spec := $piMapping -}}
+{{-   $ref := get $spec "model" | default "" -}}
+{{-   $account := first (splitList "/" $ref) -}}
+{{-   if has $account (dig "host" "ai_accounts" list $root) -}}
+{{-     with dig "tuning" "compaction" "" (index $providers $account | default dict) -}}
+{{-       $reserve := dict "keepRecentTokens" .keep_recent "reserveTokens" .reserve -}}
+{{-       $provider := dig "ai" "providers" $account "pi_alias" $account $root -}}
+{{-       $_ := set $overrides (printf "%s/%s" $provider (join "/" (rest (splitList "/" $ref)))) $reserve -}}
+{{-     end -}}
 {{-   end -}}
 {{- end -}}
 {{- with get $tuning "local_compaction" -}}

@@ -1,0 +1,44 @@
+{{- /*
+  role-model — the model a role runs on one harness here, and its effort.
+
+  Args (dict): root — chezmoi data root; harness — claude, pi or agy; role — the
+  role name. Output, JSON so a consumer reads fields instead of splitting a
+  string: {"model": "...", "effort": "..."}. Both keys are always present and
+  empty where they do not apply, so no consumer defends against a missing one.
+
+  A harness whose toolchain is off has no model: its agent files are not managed
+  on this host, so a model there would only be a claim about a binary that is
+  not installed. agy names a tier and never an effort.
+
+  pi's empty rule: the mapping `ai/pi-baseline` derives here, and the entry's
+  account decides. A mapping entry naming an account `host.ai_accounts` does not
+  list leaves both the agent file's `model:` and pi's session default unset; that
+  is the intended "nothing configured" state — pi then runs its own default — and
+  not an error, because the same table is shared by every host and only some of
+  them buy that account.
+*/ -}}
+{{- $root := .root -}}
+{{- $harness := .harness -}}
+{{- $role := .role -}}
+{{- $model := "" -}}
+{{- $effort := "" -}}
+{{- if dig "toolchains" $harness false $root -}}
+{{-   if eq $harness "pi" -}}
+{{-     $accounts := dig "host" "ai_accounts" list $root -}}
+{{-     $mapping := get (includeTemplate "ai/pi-baseline" $root | mustFromJson) "mapping" -}}
+{{-     with get $mapping $role -}}
+{{-       $ref := get . "model" | default "" -}}
+{{-       $account := first (splitList "/" $ref) -}}
+{{-       if and (has $account $accounts) (not (dig "ai" "providers" $account "claude_only" false $root)) -}}
+{{-         $model = printf "%s/%s" (dig "ai" "providers" $account "pi_alias" $account $root) (join "/" (rest (splitList "/" $ref))) -}}
+{{-         $effort = get . "effort" | default "" -}}
+{{-       end -}}
+{{-     end -}}
+{{-   else -}}
+{{-     with dig "agents" $harness "roles" $role dict $root.ai -}}
+{{-       $model = get . "model" | default "" -}}
+{{-       $effort = get . "effort" | default "" -}}
+{{-     end -}}
+{{-   end -}}
+{{- end -}}
+{{- toJson (dict "effort" $effort "model" $model) -}}

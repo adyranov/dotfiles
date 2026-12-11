@@ -1,15 +1,45 @@
-{{- /* pi /preset route table: one entry per listed account that has a preset, named
-  by the preset's own name or else by the account, each role → "provider/model:
-  thinking" in pi's own provider ids. The claude_only OAuth lane is skipped here:
-  third-party clients must never replay it. A host that lists no such account
-  renders an empty table. */ -}}
+{{- /*
+  pi /preset table: one entry per pi mapping this host can run whole — the
+  `default` one, derived from `ai/pi-baseline`, and every other
+  `[ai.agents.pi.presets.<name>]` — each role as pi's own
+  `provider/model:effort`, its account rewritten through `pi_alias` to the id pi
+  knows it by.
+
+  A mapping is dropped whole unless every account its roles name is in
+  `host.ai_accounts`: one entry per mapping is what `/preset` promises, and a
+  half-listed mapping would run some roles and silently leave the rest on pi's
+  default. A role missing from the mapping is left out of the object, and so is a
+  lane whose account is `claude_only` — third-party clients must never replay that
+  OAuth lane.
+
+  The preset `default` is derived from is not listed again: the extension treats
+  two presets matching the session model as ambiguous and stops stamping routes,
+  so a second copy of the baseline would disable the feature this file exists for.
+*/ -}}
+{{- $baseline := includeTemplate "ai/pi-baseline" . | mustFromJson -}}
+{{- $accounts := dig "host" "ai_accounts" list . -}}
+{{- $mappings := dict "default" $baseline.mapping -}}
+{{- range $name, $m := dig "agents" "pi" "presets" dict .ai -}}
+{{-   if ne $name $baseline.name -}}{{- $_ := set $mappings $name $m -}}{{- end -}}
+{{- end -}}
 {{- $out := dict -}}
-{{- range $id := dig "host" "ai_accounts" list . -}}
-{{-   $spec := index $.ai.providers $id | default dict -}}
-{{-   if get $spec "claude_only" | default false -}}{{- continue -}}{{- end -}}
-{{-   with get $spec "preset" -}}
-{{-     $name := get . "name" | default $id -}}
-{{-     $_ := set $out $name (omit . "name" "pi_only") -}}
+{{- range $name := keys $mappings | sortAlpha -}}
+{{-   $mapping := index $mappings $name -}}
+{{-   $usable := true -}}
+{{-   range $role, $spec := $mapping -}}
+{{-     if not (has (first (splitList "/" (get $spec "model" | default ""))) $accounts) -}}{{- $usable = false -}}{{- end -}}
+{{-   end -}}
+{{-   if $usable -}}
+{{-     $entry := dict -}}
+{{-     range $role, $spec := $mapping -}}
+{{-       $account := first (splitList "/" (get $spec "model" | default "")) -}}
+{{-       if not (dig "ai" "providers" $account "claude_only" false $) -}}
+{{-         $ref := printf "%s/%s" (dig "ai" "providers" $account "pi_alias" $account $) (join "/" (rest (splitList "/" $spec.model))) -}}
+{{-         if get $spec "effort" -}}{{- $ref = printf "%s:%s" $ref $spec.effort -}}{{- end -}}
+{{-         $_ := set $entry $role $ref -}}
+{{-       end -}}
+{{-     end -}}
+{{-     if $entry -}}{{- $_ := set $out $name $entry -}}{{- end -}}
 {{-   end -}}
 {{- end -}}
 {{- $out | toPrettyJson -}}
