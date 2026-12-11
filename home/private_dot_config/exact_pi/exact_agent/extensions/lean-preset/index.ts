@@ -1,5 +1,5 @@
 // /preset for pi: switch the session to a preset's routes, and stamp the active
-// preset's model onto subagent launches. presets.json is rendered from models.toml;
+// preset's model onto subagent launches. presets.json is rendered from agents/pi.toml;
 // pi-subagents honours frontmatter `model:`, but frontmatter is static and cannot
 // follow a runtime switch, so the route rides pi's tool_call hook instead.
 import { readFileSync } from "node:fs";

@@ -54,8 +54,8 @@ Setup notes:
 
 Declarative data lives in flat TOML files under `home/.chezmoidata/`:
 
-- `ai/models.toml` — the AI account catalog (each account's models, preset, tuning, packages, auth reference, and endpoint), the local serving catalog, and `account_order`
-- `ai/roles.toml` — shared orchestrator + worker roster (`explorer`, `researcher`, `worker`, `reviewer`)
+- `ai/models.toml` — the AI account catalog (each account's models, tuning, packages, auth reference, and endpoint), the local serving catalog, and `account_order`
+- `ai/roles.toml` — shared orchestrator + worker roster (`explorer`, `researcher`, `worker`, `checker`, `reviewer`)
 - `ai/mcp.toml`, `ai/libraries.toml`, `ai/sandbox.toml`, `ai/agents/*.toml` — MCP servers, skills, nono overlays, per-harness settings
 - `hosts.toml` — toolchain defaults, and one entry per registered machine naming its profile
 - `distros.toml` — a supported OS's family, scripts dir, package layers and native manager

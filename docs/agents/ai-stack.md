@@ -52,12 +52,12 @@ model(pi, role)     = ai/pi-baseline's mapping here: agents.pi.roles when
                       empty where that role's account is not listed. Its account
                       maps through providers[account].pi_alias to the id pi knows
                       the account by
-ship(role)          = the first harness in roles[role].runs_on whose toolchain is on
+ship(role)          = the first harness in roles[role].runs_on whose toolchain is on and which maps the role
 ```
 
 What a thread then starts with: claude `--model <id> --thinking <effort>`; pi `--model <provider>/<model-id> --thinking <effort>`, and neither where that host's pi mapping for the role is empty; agy no `--model` and no `--thinking`, because the thread runs agy's default model with the role brief in its prompt (selecting an agy agent through Paseo is unverified).
 
-Every check on those tables runs in `tests/render.bats`, not inside a template: an account a mapping names that the host does not list, a model id the account does not enable, an effort a model does not accept, a preset naming an account no provider carries. A template renders; it does not validate.
+Every check on those tables runs in `tests/render.bats`, not inside a template: an account a mapping names that the host does not list, a model id the account does not enable, an effort a harness or declared model ladder does not accept, a preset naming an account no provider carries. A template renders; it does not validate.
 
 ### agy's tiers
 

@@ -840,6 +840,13 @@ ai = pathlib.Path(sys.argv[1])
 claude = tomllib.loads((ai / "agents/claude.toml").read_text())["ai"]["agents"]["claude"]
 agy = tomllib.loads((ai / "agents/agy.toml").read_text())["ai"]["agents"]["agy"]
 pi = tomllib.loads((ai / "agents/pi.toml").read_text())["ai"]["agents"]["pi"]
+models = tomllib.loads((ai / "models.toml").read_text())["ai"]
+model_efforts = {
+    f"{acct}/{m['id']}": set(m["efforts"])
+    for acct, p in models.get("providers", {}).items()
+    for m in p.get("models", [])
+    if "efforts" in m
+}
 pi_mappings = {"pi.roles": pi["roles"]}
 pi_mappings.update({f"pi.presets.{n}": m for n, m in pi.get("presets", {}).items()})
 
@@ -848,6 +855,9 @@ for name, mapping in pi_mappings.items():
     for role, spec in mapping.items():
         if spec.get("effort") not in EFFORTS:
             problems.append(f"{name}.{role}: effort {spec.get('effort')!r} is not one of {sorted(EFFORTS)}")
+        allowed = model_efforts.get(spec.get("model"))
+        if allowed is not None and spec.get("effort") not in allowed:
+            problems.append(f"{name}.{role}: effort {spec.get('effort')!r} not in {spec['model']} ladder {sorted(allowed)}")
 for role, spec in claude["roles"].items():
     if spec.get("effort") not in CLAUDE_EFFORTS:
         problems.append(f"claude.roles.{role}: effort {spec.get('effort')!r} is not one of {sorted(CLAUDE_EFFORTS)}")
@@ -1063,6 +1073,11 @@ ship_row() {
     render_with_data "$f" "$name" "$data"
     ! grep -qE '^(model|thinking):' "$name" || fail "a pi file names a model on a host with no accounts: $(basename "$f")"
   done
+
+  render_with_data "$REPO_ROOT/home/private_dot_config/claude/exact_agents/orchestrator.md.tmpl" "$out/orchestrator.md" \
+    '{"host":{"ai_accounts":[]},"toolchains":{"pi":true,"claude":true,"agy":false}}'
+  grep -Fq -- '- **worker** (claude)' "$out/orchestrator.md" \
+    || fail "the orchestrator roster did not fall back to claude when pi has no accounts: $(grep '\*\*worker\*\*' "$out/orchestrator.md")"
 }
 
 # bats test_tags=slow

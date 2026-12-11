@@ -1,14 +1,19 @@
 {{- /*
   role-harness — the harness a role runs on here: the first entry of its
-  `runs_on` whose toolchain is on. Ship's table and the orchestrator roster both
-  show this, and it names a harness only, never a model.
+  `runs_on` whose toolchain is on and which maps the role (`ai/role-model`
+  returns a non-empty model). Ship's table and the orchestrator roster both use
+  this, so they never disagree on a host whose pi accounts are empty.
 
   Args (dict): root — chezmoi data root; role — the role name. Output: the
-  harness name, or the empty string when no harness in `runs_on` is installed.
+  harness name, or the empty string when no harness in `runs_on` can run it.
 */ -}}
 {{- $root := .root -}}
 {{- $harness := "" -}}
 {{- range $cand := dig "roles" .role "runs_on" list $root.ai -}}
-{{-   if and (not $harness) (dig "toolchains" $cand false $root) -}}{{- $harness = $cand -}}{{- end -}}
+{{-   if not $harness -}}
+{{-     if get (includeTemplate "ai/role-model" (dict "root" $root "harness" $cand "role" $.role) | mustFromJson) "model" -}}
+{{-       $harness = $cand -}}
+{{-     end -}}
+{{-   end -}}
 {{- end -}}
 {{- $harness -}}
