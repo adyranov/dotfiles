@@ -20,13 +20,22 @@ assert_symlink_resolves() {
   [ "$actual" = "$(readlink -f "$expected")" ] || fail "symlink $link -> $actual (want $expected)"
 }
 
+# An empty config for the render helpers: --override-data merges into the
+# operator's own ~/.config/chezmoi/chezmoi.yaml, so a fixture that means "pi only"
+# would otherwise inherit whatever harness the live host enables.
+render_config() {
+  local cfg="$BATS_TEST_TMPDIR/chezmoi.toml"
+  [ -f "$cfg" ] || printf '[data]\n' >"$cfg"
+  printf '%s' "$cfg"
+}
+
 # Render a chezmoi source template against an optional host override JSON.
 render_with_data() {
   local src="$1" out="$2" override="${3:-}"
   if [ -n "$override" ]; then
-    chezmoi --source "$REPO_ROOT" execute-template --override-data "$override" -f "$src" >"$out"
+    chezmoi --config "$(render_config)" --source "$REPO_ROOT" execute-template --override-data "$override" -f "$src" >"$out"
   else
-    chezmoi --source "$REPO_ROOT" execute-template -f "$src" >"$out"
+    chezmoi --config "$(render_config)" --source "$REPO_ROOT" execute-template -f "$src" >"$out"
   fi
 }
 
@@ -34,9 +43,9 @@ render_with_data() {
 render_modify_with_stdin() {
   local src="$1" stdin_data="$2" out="$3" override="${4:-}"
   if [ -n "$override" ]; then
-    printf '%s' "$stdin_data" | chezmoi --source "$REPO_ROOT" execute-template --with-stdin --override-data "$override" -f "$src" >"$out"
+    printf '%s' "$stdin_data" | chezmoi --config "$(render_config)" --source "$REPO_ROOT" execute-template --with-stdin --override-data "$override" -f "$src" >"$out"
   else
-    printf '%s' "$stdin_data" | chezmoi --source "$REPO_ROOT" execute-template --with-stdin -f "$src" >"$out"
+    printf '%s' "$stdin_data" | chezmoi --config "$(render_config)" --source "$REPO_ROOT" execute-template --with-stdin -f "$src" >"$out"
   fi
 }
 

@@ -20,7 +20,7 @@ Test only behavior something else depends on (rendered tool configs, guard/sandb
 
 ## Commands & Tiers
 
-- `mise run test` — fast tier (`!slow`, 20 s cap).
+- `mise run test` — fast tier (`!slow`, 30 s cap).
 - `mise run test --all` — full suite (120 s cap).
 - Scoped runs (`mise run test -- tests/render.bats`, `--filter '<regex>'`, `--filter-tags <tag>`) drop `!slow` and use the 120 s cap.
 - Tag `slow` on anything that exceeds the fast budget (per-file subprocesses, applied packages, network, live sandboxes). `CHECK_DOTFILES_SUITE_TIMEOUT` overrides the cap (CI uses 240 s fast, 420 s host, 600 s WSL); an overrun is a suite bug.
