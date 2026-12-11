@@ -208,6 +208,12 @@ Install Manager Legend:
 | [Yazi](https://github.com/sxyazi/yazi) | Terminal file manager | `mise ✅` (Arch: `pacman`) | ✅ | ✅ | ✅ | ✅ |
 | [zoxide](https://github.com/ajeetdsouza/zoxide) | Smarter cd command | `mise ✅` | ✅ | ✅ | ✅ | ✅ |
 
+### Agy
+
+| Tool | Description | Install | macOS | Ubuntu | Fedora | Arch |
+| --- | --- | --- | --- | --- | --- | --- |
+| [Antigravity CLI](https://antigravity.google) | Google's Antigravity agent CLI | `mise ✅` | ✅ | ✅ | ✅ | ✅ |
+
 ### 🤖 AI and Inference
 
 | Tool | Description | Install | macOS | Ubuntu | Fedora | Arch |
@@ -221,6 +227,12 @@ Install Manager Legend:
 | [rust-analyzer](https://github.com/rust-lang/rust-analyzer) | Rust language server (agent LSP) | `mise ✅` | ✅ | ✅ | ✅ | ✅ |
 | [SkyPilot](https://docs.skypilot.co) | Multi-cloud workload launcher | `mise ✅` | ✅ | ✅ | ✅ | ✅ |
 | [typescript-language-server](https://github.com/typescript-language-server/typescript-language-server) | TypeScript and JavaScript language server (agent LSP) | `mise ✅` | ✅ | ✅ | ✅ | ✅ |
+
+### Bb
+
+| Tool | Description | Install | macOS | Ubuntu | Fedora | Arch |
+| --- | --- | --- | --- | --- | --- | --- |
+| [bb](https://github.com/get-bb/bb) | Multi-device control plane for coding agents | `mise ✅` (macOS ARM: `cask`) | ✅ | ✅ | ✅ | ✅ |
 
 ### 🟠 Claude Code
 
@@ -303,6 +315,12 @@ Install Manager Legend:
 | --- | --- | --- | --- | --- | --- | --- |
 | [Bun](https://bun.com) | Fast JS runtime and bundler | `mise ✅` | ✅ | ✅ | ✅ | ✅ |
 | [Node.js](https://nodejs.org) | JS runtime with npm | `mise ✅` | ✅ | ✅ | ✅ | ✅ |
+
+### Paseo
+
+| Tool | Description | Install | macOS | Ubuntu | Fedora | Arch |
+| --- | --- | --- | --- | --- | --- | --- |
+| [Paseo CLI](https://paseo.sh) | Multi-agent control plane for coding agents | `mise ✅` (macOS ARM: `cask`) | ❌ (amd64) | ✅ | ✅ | ✅ |
 
 ### 🥧 Pi
 

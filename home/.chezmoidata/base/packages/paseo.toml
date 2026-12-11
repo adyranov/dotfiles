@@ -1,0 +1,6 @@
+# The `paseo` cask (home/.chezmoidata/brew.toml) owns an interactive darwin host
+# and links its own `paseo` CLI into the brew prefix; this npm daemon owns every
+# other host. Both share one PASEO_HOME, and upstream treats a second global CLI
+# as a competing install, so a host carries exactly one owner.
+[packages.base.paseo]
+paseo = { description = "Multi-agent control plane for coding agents", exclude = { type = ["ephemeral"] }, include_any = [{ mode = ["headless"] }, { os = ["linux"] }], manager = "mise", name = "Paseo CLI", package = "npm:@getpaseo/cli", url = "https://paseo.sh" }

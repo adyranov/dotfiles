@@ -6,7 +6,9 @@ taps = [
 
 [brew.darwin.casks]
 azure-cli = { description = "Manage Azure resources", name = "Azure CLI", url = "https://github.com/Azure/azure-cli", include = { arch = ["arm64"], toolchains = ["cloud"] } }
+bb = { description = "Multi-device control plane for coding agents", name = "bb", url = "https://github.com/get-bb/bb", include = { arch = ["arm64"], mode = ["interactive"], os = ["darwin"], toolchains = ["bb"] }, exclude = { type = ["ephemeral"] } }
 font-meslo-lg-nerd-font = { description = "Monospaced Nerd Font for terminals and editors", name = "Meslo LG Nerd Font", url = "https://github.com/ryanoasis/nerd-fonts", exclude = { mode = ["headless"], type = ["ephemeral"] } }
+paseo = { description = "Multi-agent control plane for coding agents", name = "Paseo", url = "https://paseo.sh", include = { mode = ["interactive"], os = ["darwin"], toolchains = ["paseo"] }, exclude = { type = ["ephemeral"] } }
 
 [brew.personal_apps]
 mas = [

@@ -148,3 +148,127 @@ TMPL
   [ "$status" -eq 0 ] || fail "selector render failed without a layers key: $output"
   [ "$output" = "true" ] || fail "a host data map without layers did not match its own id: $output"
 }
+
+# The package walk for the control apps and the agy harness, as "id manager package".
+walkControlApps() {
+  chezmoi --source "$REPO_ROOT" execute-template --override-data "$1" <<'TMPL'
+{{- range $e := includeTemplate "base/packages/walk" (dict "root" .) | mustFromJson -}}
+{{- if has $e.id (list "paseo" "bb" "agy") }}{{ $e.id }} {{ $e.manager }} {{ $e.pkg.package }}
+{{ end -}}
+{{- end -}}
+TMPL
+}
+
+# bats test_tags=slow
+@test "the control-apps cask and the mise CLI each own a host, never both" {
+  local brewfile cli data expect label out="$BATS_TEST_TMPDIR/control-apps" pair tool want
+  local tmpl="$REPO_ROOT/home/private_dot_config/exact_brew/Brewfile.tmpl"
+  local walk_tmpl="$BATS_TEST_TMPDIR/control-apps-walk.tmpl"
+  mkdir -p "$out"
+  # One chezmoi render per host shape yields both halves, so each fixture is
+  # rendered once: walk rows, a marker line, then the Brewfile.
+  cat >"$walk_tmpl" <<'WALK'
+{{- range $e := includeTemplate "base/packages/walk" (dict "root" .) | mustFromJson -}}
+{{- if has $e.id (list "paseo" "bb" "agy") }}{{ $e.id }} {{ $e.manager }} {{ $e.pkg.package }}
+{{ end -}}
+{{- end -}}
+{{ printf "@@BREWFILE@@\n" -}}
+WALK
+  # One row per host shape: label | host data | per-tool route. Each tool's cask
+  # gate repeats the host shape, because the cask owns an interactive darwin host
+  # only, and bb's cask is arm64-only; so the npm selector matched on any other
+  # row would put the tool on the host twice.
+  while IFS='|' read -r label data expect; do
+    [ -n "$label" ] || continue
+    chezmoi --source "$REPO_ROOT" execute-template --override-data "$data" \
+      -f "$walk_tmpl" "$tmpl" |
+      awk -v w="$out/walk" -v b="$out/brewfile" '/^@@BREWFILE@@$/ { f = 1; next } { print > (f ? b : w) }'
+    for pair in $expect; do
+      tool=${pair%%=*}
+      want=${pair##*=}
+      brewfile=no
+      if grep -Fq "cask \"$tool\"" "$out/brewfile"; then brewfile=yes; fi
+      cli=no
+      if grep -Fq "$tool mise " "$out/walk"; then cli=yes; fi
+      if [ "$want" = cask ]; then
+        [ "$brewfile" = yes ] || fail "$label leaves $tool to a cask, rendered none"
+        [ "$cli" = no ] || fail "$label carries $tool as cask and CLI: $(cat "$out/walk")"
+      else
+        grep -Fxq "$tool mise $want" "$out/walk" || fail "$label routes $tool as: $(cat "$out/walk")"
+        [ "$brewfile" = no ] || fail "$label carries $tool as cask and $want"
+      fi
+    done
+  done <<'CASES'
+arm64 interactive macOS|{"host":{"arch":"arm64","interactive":true,"restricted":false,"type":"desktop","distro":{"family":"darwin","id":"darwin"}},"toolchains":{"paseo":true,"bb":true,"agy":true}}|paseo=cask bb=cask
+Intel interactive macOS|{"host":{"arch":"amd64","interactive":true,"restricted":false,"type":"desktop","distro":{"family":"darwin","id":"darwin"}},"toolchains":{"paseo":true,"bb":true,"agy":true}}|paseo=cask bb=npm:bb-app
+arm64 headless macOS|{"host":{"arch":"arm64","interactive":false,"restricted":false,"type":"headless","distro":{"family":"darwin","id":"darwin"}},"toolchains":{"paseo":true,"bb":true,"agy":true}}|paseo=npm:@getpaseo/cli bb=npm:bb-app
+interactive Linux|{"host":{"arch":"amd64","interactive":true,"restricted":false,"type":"desktop","distro":{"family":"linux","id":"ubuntu"}},"toolchains":{"paseo":true,"bb":true,"agy":true}}|paseo=npm:@getpaseo/cli bb=npm:bb-app
+CASES
+}
+
+@test "include_any passes when any one group matches and a malformed group fails" {
+  local arch group interactive rendered tmpl want
+  # bb's whole gate is include_any: headless, or linux, or darwin on amd64.
+  tmpl='{{- $root := dict "host" (dict "arch" "ARCH" "interactive" INTERACTIVE "restricted" false "type" "desktop" "distro" (dict "family" "darwin" "id" "darwin")) "toolchains" (dict) -}}
+{{- includeTemplate "base/packages/select" (dict "root" $root "exclude" (dict "type" (list "ephemeral")) "include_any" GROUP) -}}'
+  group='(list (dict "mode" (list "headless")) (dict "os" (list "darwin") "arch" (list "amd64")))'
+  # One row per macOS shape: arch | interactive | selected. The headless group
+  # covers the headless row; the amd64 row is the Intel fallback; the cask's own
+  # shape must stay unmatched, or the host would carry the cask and the CLI.
+  while IFS='|' read -r arch interactive want; do
+    [ -n "$arch" ] || continue
+    rendered=${tmpl/ARCH/$arch}
+    rendered=${rendered/INTERACTIVE/$interactive}
+    rendered=${rendered/GROUP/$group}
+    run chezmoi --source "$REPO_ROOT" execute-template <<<"$rendered"
+    [ "$status" -eq 0 ] || fail "arch=$arch interactive=$interactive failed the render: $output"
+    [ "$output" = "$want" ] || fail "arch=$arch interactive=$interactive selected $output, want $want"
+  done <<'CASES'
+arm64|true|false
+amd64|true|true
+arm64|false|true
+CASES
+
+  # A group that is not an axis map cannot be evaluated, so the render must fail.
+  rendered=${tmpl/ARCH/arm64}
+  rendered=${rendered/INTERACTIVE/true}
+  rendered=${rendered/GROUP/(list "mode")}
+  run chezmoi --source "$REPO_ROOT" execute-template <<<"$rendered"
+  [ "$status" -ne 0 ] || fail "a non-map include_any group was accepted: $output"
+}
+
+# bats test_tags=slow
+@test "agy installs from mise on darwin and linux and the antigravity-cli cask is gone" {
+  local out="$BATS_TEST_TMPDIR/agy-mise" fam brewfile
+  mkdir -p "$out"
+  for fam in darwin linux; do
+    walkControlApps "{\"host\":{\"arch\":\"amd64\",\"interactive\":true,\"personal_apps\":false,\"restricted\":false,\"type\":\"desktop\",\"distro\":{\"family\":\"$fam\",\"id\":\"$fam\"}},\"toolchains\":{\"agy\":true}}" >"$out/$fam"
+    grep -Fq 'agy mise aqua:google-antigravity/antigravity-cli' "$out/$fam" \
+      || fail "the agy toolchain renders no aqua package on $fam: $(cat "$out/$fam")"
+  done
+
+  # A personal macOS host renders the casks, so it is the one that would show it.
+  brewfile="$BATS_TEST_TMPDIR/agy-mise/brewfile"
+  render_with_data "$REPO_ROOT/home/private_dot_config/exact_brew/Brewfile.tmpl" "$brewfile" \
+    '{"host":{"arch":"arm64","interactive":true,"personal_apps":true,"restricted":false,"type":"desktop","distro":{"family":"darwin","id":"darwin"}},"toolchains":{"agy":true,"cloud":true}}'
+  ! grep -q 'antigravity' "$brewfile" || fail "the antigravity-cli cask still renders: $(cat "$brewfile")"
+  grep -Fq 'cask "azure-cli"' "$brewfile" || fail "the fixture host lost its other casks: $(cat "$brewfile")"
+}
+
+@test "bb's mise entry carries its trust-policy exclusion as a list, not a string" {
+  local out="$BATS_TEST_TMPDIR/bb-mise" tmpl="$BATS_TEST_TMPDIR/bb-mise.tmpl"
+  mkdir -p "$out"
+  cat >"$tmpl" <<'TMPL'
+{{ includeTemplate "base/packages/collect-packages" (dict "root" . "manager" "mise" "format" "mise") }}
+TMPL
+  render_with_data "$tmpl" "$out/tools.toml" \
+    '{"host":{"arch":"amd64","interactive":true,"personal_apps":false,"restricted":false,"type":"desktop","distro":{"family":"linux","id":"ubuntu","layers":["ubuntu"]}},"toolchains":{"bb":true}}' \
+    || fail "the mise render failed"
+  # The exclusion has to reach mise.toml as a TOML list: a quoted string would not
+  # parse, and mise reads it per tool.
+  python3 -c '
+import sys, tomllib
+entry = tomllib.loads("[tools]\n" + open(sys.argv[1]).read())["tools"]["npm:bb-app"]
+assert entry["trust_policy_excludes"] == ["*"], entry
+' "$out/tools.toml" || fail "bb's mise entry lost its list trust_policy_excludes: $(cat "$out/tools.toml")"
+}
