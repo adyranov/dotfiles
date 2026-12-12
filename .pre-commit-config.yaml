@@ -92,12 +92,12 @@ repos:
         name: Check EditorConfig
         exclude: \.(plist|tmpl|pub|age)$
   - repo: https://github.com/renovatebot/pre-commit-hooks
-    rev: 45.4.0
+    rev: 45.15.3
     hooks:
       - id: renovate-config-validator
         name: Validate Renovate Config
   - repo: https://github.com/crate-ci/typos
-    rev: v1.52.2
+    rev: v1.53.0
     hooks:
       - id: typos
         name: Check Spelling
