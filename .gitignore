@@ -85,14 +85,13 @@ ehthumbs.db
 *.swp
 *.swo
 *~
-# Compound Engineering generated artifacts (docs_root) + local config + scratch
-.compound-engineering/artifacts/
-.compound-engineering/*.local.yaml
-.context/compound-engineering/
 
 # Local Pi runtime state
 .atl/
 .pi/
+
+# Local scratch, including the specs and tickets this repo keeps out of git on
+# purpose.
 .scratch/
 
 # Codegraph local artifacts
