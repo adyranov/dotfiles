@@ -65,12 +65,32 @@ SH
   ! grep -rqiE --exclude-dir=.git 'gpakosz|tmux_conf_' "$REPO_ROOT/home" || fail "legacy tmux framework reference under home/"
 
   command -v tmux >/dev/null 2>&1 || skip "tmux not installed"
+  # The plugin manager stays out: TPM would need an external and a runtime the plain
+  # file has no business fetching.
+  ! grep -qE '^\s*(set -g @plugin|run .*tpm)' "$conf" || fail "tmux.conf still wires the plugin manager"
   local sock="ceconf-$$-$RANDOM"
   run tmux -L "$sock" -f "$conf" new-session -d
   local load_status="$status" load_output="$output"
   tmux -L "$sock" list-windows >/dev/null 2>&1 || load_status=1
+  [ "$load_status" -eq 0 ] || { tmux -L "$sock" kill-server 2>/dev/null || true; fail "tmux rejected $conf: $load_output"; }
+
+  # The keys and settings oh-my-tmux used to supply, asserted through the running
+  # server rather than grep: a bind that tmux dropped would still be in the file.
+  keys() { tmux -L "$sock" list-keys -T "$1" "$2" 2>/dev/null; }
+  grep -qF 'split-window -h -c "#{pane_current_path}"' <<<"$(keys prefix _)" || fail "prefix _ does not split in the pane's directory"
+  grep -qF 'split-window -v -c "#{pane_current_path}"' <<<"$(keys prefix -)" || fail "prefix - does not split in the pane's directory"
+  grep -qF 'select-pane -L' <<<"$(keys prefix h)" || fail "prefix h is not bound to select-pane -L"
+  grep -qF 'resize-pane -R 2' <<<"$(keys prefix L)" || fail "prefix L is not bound to resize-pane -R 2"
+  grep -qF 'copy-mode' <<<"$(keys prefix Enter)" || fail "prefix Enter does not enter copy mode"
+  grep -qF 'begin-selection' <<<"$(keys copy-mode-vi v)" || fail "copy-mode-vi v does not begin a selection"
+  grep -qF 'copy-selection-and-cancel' <<<"$(keys copy-mode-vi y)" || fail "copy-mode-vi y does not copy to the clipboard"
+  grep -qF 'main-pane-height 60' <<<"$(keys prefix m)" || fail "prefix m lost the user's main-horizontal binding"
+  # source-file only expands a format path with -F; without it reload looks for a
+  # literal file named #{config_files}.
+  grep -qF 'source-file -F "#{config_files}"' <<<$(keys prefix r) || fail "prefix r does not reload the config with -F"
+  escape_time="$(tmux -L "$sock" show-options -s escape-time 2>/dev/null)"
+  [[ "$escape_time" == "escape-time 10" ]] || fail "escape-time is not 10: $escape_time"
   tmux -L "$sock" kill-server 2>/dev/null || true
-  [ "$load_status" -eq 0 ] || fail "tmux rejected $conf: $load_output"
 }
 
 # bats test_tags=slow
