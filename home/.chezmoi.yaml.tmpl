@@ -45,10 +45,14 @@
 {{- /* An unknown name fails here, like an unsupported distro, rather than
        rendering a machine with no profile settings. */ -}}
 {{- if not (stat (joinPath $profileDir "profile.toml")) -}}
-  {{- writeToStdout (printf "⚠️ Unknown profile: %s\n" $profileName) -}}
-  {{- exit 1 -}}
+  {{- fail (printf "⚠️ Unknown profile: %s\n" $profileName) -}}
 {{- end -}}
 {{- $profile := include (joinPath $profileDir "profile.toml") | fromToml -}}
+{{- /* A misspelled key would otherwise fall back to its default silently. */ -}}
+{{- $known := list "age_recipient" "ai_accounts" "corporate_ca" "env" "identity" "personal_apps" "restricted" "toolchains" -}}
+{{- range $key := keys $profile -}}
+  {{- if not (has $key $known) -}}{{- fail (printf "⚠️ profile.toml (%s): unknown key %q\n" $profileName $key) -}}{{- end -}}
+{{- end -}}
 
 {{- $aiAccounts := index $profile "ai_accounts" | default list -}}
 {{- $personalApps := index $profile "personal_apps" | default false -}}
@@ -68,8 +72,7 @@
 {{- /* A key with no recipient fails the first decrypt opaquely, so it fails here
        like an unknown profile. */ -}}
 {{- if and $secretsAge (not (index $profile "age_recipient")) -}}
-  {{- writeToStdout (printf "⚠️ Profile %s ships key.txt.age but no age_recipient\n" $profileName) -}}
-  {{- exit 1 -}}
+  {{- fail (printf "⚠️ Profile %s ships key.txt.age but no age_recipient\n" $profileName) -}}
 {{- end -}}
 {{- /* A registered machine is one the owner sits at; anything else is headless
        unless it can prompt. */ -}}
@@ -83,8 +86,7 @@
 {{- if and (eq $distro.id "darwin") (eq .chezmoi.arch "amd64") -}}{{- $_ := set $distro "id" "macports" -}}{{- end -}}
 {{- $distroSpec := index $distroTable $distro.id | default dict -}}
 {{- if not $distroSpec -}}
-  {{- writeToStdout (printf "⚠️ Unsupported distribution: %s\n" $distro.id) -}}
-  {{- exit 1 -}}
+  {{- fail (printf "⚠️ Unsupported distribution: %s\n" $distro.id) -}}
 {{- end -}}
 {{- $_ := set $distro "family" (index $distroSpec "family" | default $distro.family) -}}
 {{- $scriptsDir := index $distroSpec "scripts" | default $distro.id -}}
@@ -104,8 +106,7 @@
        unsupported distro, rather than rendering a host with missing models. */ -}}
 {{- range $name := $aiAccounts -}}
   {{- if not (hasKey $knownAccounts $name) -}}
-    {{- writeToStdout (printf "⚠️ Unknown AI account: %s\n" $name) -}}
-    {{- exit 1 -}}
+    {{- fail (printf "⚠️ Unknown AI account: %s\n" $name) -}}
   {{- end -}}
 {{- end -}}
 
@@ -117,7 +118,7 @@
 {{- range $t := $selected -}}
   {{- $_ := set $enabled $t true -}}
 {{- end -}}
-{{- range $agent := list "pi" "claude" -}}
+{{- range $agent := list "pi" "claude" "agy" -}}
   {{- if get $enabled $agent -}}{{- $_ := set $enabled "ai" true -}}{{- end -}}
 {{- end -}}
 {{- if get $enabled "kubernetes" -}}{{- $_ := set $enabled "docker" true -}}{{- end -}}
@@ -125,6 +126,8 @@
   {{- $_ := set $enabled "node" true -}}
   {{- $_ := set $enabled "python" true -}}
 {{- end -}}
+{{- /* Paseo and bb are npm packages through mise, so they need node too. */ -}}
+{{- if or (get $enabled "paseo") (get $enabled "bb") -}}{{- $_ := set $enabled "node" true -}}{{- end -}}
 
 {{- /* -------------------- Ephemeral Environment -------------------- */ -}}
 {{- /* Raw host facts first, then the rules. They mirror the launcher's
@@ -182,11 +185,10 @@
   {{- $chassisType = "wsl" -}}
 {{- end -}}
 
+{{- /* A warning, not writeToStdout: stdout is the config YAML, and not debugf:
+       a host that detects its own ephemerality should say so without --debug. */ -}}
 {{- if $ephemeral -}}
-  {{- writeToStdout "🛳️ Running in a containerized (ephemeral) environment.\n" -}}
-  {{- range $reason := $ephemeralReasons -}}
-    {{- writeToStdout (printf "   • %s\n" $reason) -}}
-  {{- end -}}
+  {{- warnf "🛳️ Running in a containerized (ephemeral) environment: %s" (join "; " $ephemeralReasons) -}}
 {{- end -}}
 
 {{- /* -------------------- Brew Path -------------------- */ -}}
@@ -214,8 +216,8 @@ hooks:
 
 {{- if $secretsAge }}
 encryption: age
+useBuiltinAge: true
 age:
-  command: "rage"
   identity: "{{ $.chezmoi.homeDir }}/.config/age/chezmoi.txt"
   recipient: "{{ index $profile "age_recipient" }}" # pragma: allowlist secret
 {{- end }}
@@ -223,6 +225,18 @@ gitHub:
   refreshPeriod: "168h"
 status:
   exclude: ["always"]
+add:
+  # An add that looks unencrypted-and-secret fails; chezmoi add --secrets=warning|ignore is the per-run override.
+  secrets: "error"
+diff:
+  pager: delta
+  pagerArgs: ["--side-by-side"]
+{{- if eq .chezmoi.os "darwin" }}
+textconv:
+  - command: "plutil"
+    args: ["-convert", "xml1", "-o", "-", "--", "-"]
+    pattern: "**/*.plist"
+{{- end }}
 data:
   brew:
     path: "{{ $brewPath }}"

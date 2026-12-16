@@ -47,7 +47,15 @@ echo "✅ MacPorts packages applied."
 echo "📦 Ensuring Homebrew bundle packages…"
 [ -x "{{ .brew.path }}" ] && eval "$("{{ .brew.path }}" shellenv)"
 export HOMEBREW_NO_ASK=1
-brew bundle --no-upgrade --verbose --file=/dev/stdin <<EOF
+# A formula may still ask on stdin (the omlx tap asks which kernels to install); with
+# the Brewfile on stdin it reads EOF and aborts the whole bundle, which is how an
+# unattended host loses every package after it. The Brewfile goes to a file and stdin
+# is a process substitution, so the answer stream's SIGPIPE on exit cannot fail the
+# bundle under `set -o pipefail`.
+brewfile_tmp="$(mktemp)"
+trap 'rm -f "$brewfile_tmp"' EXIT
+cat >"$brewfile_tmp" <<EOF
 {{ includeTemplate "os/darwin/brewfile" . }}
 EOF
+brew bundle --no-upgrade --verbose --file="$brewfile_tmp" < <(yes)
 echo "✅ Homebrew bundle applied."

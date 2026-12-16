@@ -47,7 +47,7 @@ sync_model_link() {
 
 EXPECTED=""
 {{- range $id, $m := $omlxModels }}
-sync_model_link {{ $id | quote }} {{ $m.backend.repo | quote }}
+sync_model_link {{ shellQuote $id }} {{ shellQuote $m.backend.repo }}
 EXPECTED="${EXPECTED} {{ $id }}"
 {{- end }}
 

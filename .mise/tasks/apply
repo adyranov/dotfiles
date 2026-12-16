@@ -1,5 +1,8 @@
 #!/usr/bin/env bash
-#MISE description="Apply dotfiles changes using chezmoi (args pass to chezmoi apply)"
+#MISE description="Apply dotfiles changes using chezmoi (args pass to chezmoi apply; -P also repairs parent dirs)"
 set -euo pipefail
 
+# Deliberately no default flags: a non-TTY apply already fails closed on a
+# conflict, --less-interactive turns every new target into a conflict, and
+# --error-on-conflict would replace the interactive keep/edit/diff prompt.
 exec chezmoi apply "$@"

@@ -44,6 +44,9 @@ app_apt_repo() {
 {{- if hasKey $repo "keyring_path" }}{{- $keyring = index $repo "keyring_path" }}{{- end }}
 {{- $keys := "" -}}
 {{- if hasKey $repo "key_urls" }}{{- $keys = join " " (index $repo "key_urls") }}{{- else }}{{- $keys = index $repo "key_url" }}{{- end }}
+{{- /* repo_line and key_urls carry shell syntax ($VERSION_CODENAME,
+       dpkg --print-architecture) that must expand when the script runs, so they
+       stay inside double quotes rather than shellQuote. */}}
 app_apt_repo "{{ $name }}" "{{ $keys }}" "{{ $repo.repo_line }}" {{ quote $keyring }}
 {{- end }}
 {{- end }}

@@ -1,5 +1,10 @@
 [settings]
 experimental = true
+# The repo pins exact versions where a floor matters (chezmoi), and a 7-day gate
+# hides a version that young even when it is pinned. A short quarantine keeps the
+# supply-chain delay without breaking a pin: a release younger than this still needs
+# the pin to wait. Upgrades stay explicit: `mise run update`.
+minimum_release_age = "3d"
 
 [tasks.check]
 description = "Run lint and test suites (read-only)"
@@ -11,7 +16,10 @@ run = "mise install && prek install --prepare-hooks --hook-type pre-commit --hoo
 
 [tools]
 bats = "latest"
-chezmoi = "latest"
+# Pinned to the floor `.chezmoiversion` enforces: a newer release would make the
+# local gate read differently from CI, and the config template now depends on
+# 2.75 behaviour (fail in the template, JSONC helpers).
+chezmoi = "2.75.0"
 hadolint = "latest"
 jq = "latest"
 node = "latest"
