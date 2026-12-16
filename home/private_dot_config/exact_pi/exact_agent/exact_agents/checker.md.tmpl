@@ -1,0 +1,25 @@
+{{- /* pi-subagents checker agent: frontmatter over the shared role body. `model:`
+  and `thinking:` are this host's pi model for the role; both are omitted where
+  the host has none, so pi runs its session default. */ -}}
+{{- $rd := .ai.roles.checker -}}
+{{- $m := includeTemplate "ai/role-model" (dict "root" . "harness" "pi" "role" "checker") | mustFromJson -}}
+{{- $exts := includeTemplate "ai/pi/extensions" (dict "root" . "role" "checker") | mustFromJson -}}
+---
+name: checker
+description: {{ $rd.description | toJson }}
+advertise: true
+inheritProjectContext: true
+acceptanceRole: read-only
+subagentOnlyExtensions: {{ .chezmoi.homeDir }}/.config/dcg/pi-guard.ts
+tools: read, grep, find, ls, mem_search, mem_context, mem_get_observation
+extensions: {{ if $exts }}{{ join ", " $exts }}{{ else }}[]{{ end }}
+{{- if $m.model }}
+model: {{ $m.model }}
+{{- if $m.effort }}
+thinking: {{ $m.effort | printf "%q" }}
+{{- end }}
+{{- end }}
+skills: {{ join ", " $rd.skills }}
+---
+
+{{ includeTemplate "ai/roles/checker.md" . | trim }}

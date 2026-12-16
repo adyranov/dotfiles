@@ -1,0 +1,20 @@
+{{- /*
+  ai/pi/extensions — the extension entry files one pi role loads, as absolute
+  `node_modules` paths, in the order `ai.agents.pi.role_extensions` lists them.
+
+  A `library:<name>/<path>` entry resolves through `ai.libraries.repositories.
+  <name>.pi_package` with its `npm:` prefix stripped, so the package is named once.
+
+  Args (dict): root — chezmoi data root; role — the role name. Output: JSON list;
+  a role with no key yields `[]`, which is how a role says "load nothing".
+*/ -}}
+{{- $root := .root -}}
+{{- $exts := list -}}
+{{- range $e := dig "ai" "agents" "pi" "role_extensions" .role list $root | default list -}}
+{{-   if hasPrefix "library:" $e -}}
+{{-     $ref := splitList "/" (trimPrefix "library:" $e) -}}
+{{-     $e = printf "%s/%s" (trimPrefix "npm:" (index $root.ai.libraries.repositories (first $ref) "pi_package")) (join "/" (rest $ref)) -}}
+{{-   end -}}
+{{-   $exts = append $exts (printf "%s/.config/pi/agent/npm/node_modules/%s" $root.chezmoi.homeDir $e) -}}
+{{- end -}}
+{{- toJson $exts -}}

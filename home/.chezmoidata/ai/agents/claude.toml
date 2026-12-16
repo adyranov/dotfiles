@@ -2,3 +2,12 @@
 mcp_servers = ["codegraph", "engram"]
 # Tilde expanded where the managed settings render plansDirectory.
 plans_directory = "~/.local/state/claude/plans"
+
+# claude signs itself in, so this mapping is the same on every host.
+[ai.agents.claude.roles]
+checker = { model = "claude-sonnet-5-5", effort = "high" }
+explorer = { model = "claude-haiku-5-5", effort = "low" }
+orchestrator = { model = "claude-opus-5-5", effort = "medium" }
+researcher = { model = "claude-haiku-5-5", effort = "low" }
+reviewer = { model = "claude-sonnet-5-5", effort = "high" }
+worker = { model = "claude-sonnet-5-5", effort = "high" }

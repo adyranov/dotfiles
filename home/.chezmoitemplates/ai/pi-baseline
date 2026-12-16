@@ -1,0 +1,34 @@
+{{- /*
+  pi-baseline — the six-role pi mapping this host runs, and the preset it came
+  from.
+
+  Args (dict): root — chezmoi data root. Output, JSON so both consumers read
+  fields instead of re-deciding: {"name": "...", "mapping": {role: {model,
+  effort}, …}}. `name` is empty when `[ai.agents.pi.roles]` won and the preset's
+  own name when a preset did, so `presets.json` lists each mapping once. `mapping`
+  is empty when no mapping's accounts are all listed here, and pi then runs its
+  own default.
+
+  Candidates are `roles` first, then `preset_order`: `toml-sort` alphabetises
+  tables, so the order the presets are written in the file carries no preference.
+  A mapping is only a candidate whole — one entry per host, never a mapping that
+  runs half its roles and leaves the rest on pi's default.
+*/ -}}
+{{- $root := . -}}
+{{- $accounts := dig "host" "ai_accounts" list $root -}}
+{{- $presets := dig "agents" "pi" "presets" dict $root.ai -}}
+{{- $candidates := list (dict "name" "" "mapping" (dig "agents" "pi" "roles" dict $root.ai)) -}}
+{{- range $name := dig "agents" "pi" "preset_order" list $root.ai -}}
+{{-   $candidates = append $candidates (dict "name" $name "mapping" (index $presets $name | default dict)) -}}
+{{- end -}}
+{{- $chosen := dict "name" "" "mapping" dict -}}
+{{- range $candidate := $candidates -}}
+{{-   if and (not $chosen.mapping) $candidate.mapping -}}
+{{-     $usable := true -}}
+{{-     range $role, $spec := $candidate.mapping -}}
+{{-       if not (has (first (splitList "/" (get $spec "model" | default ""))) $accounts) -}}{{- $usable = false -}}{{- end -}}
+{{-     end -}}
+{{-     if $usable -}}{{- $chosen = $candidate -}}{{- end -}}
+{{-   end -}}
+{{- end -}}
+{{- toJson $chosen -}}

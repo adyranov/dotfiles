@@ -2,52 +2,63 @@
 {{- /* pi settings.json: every managed key replaces the runtime's. The shared base
   holds what every host sets; the rest is derived from the host's accounts, and a
   key no account declares is unset first so a stale value cannot survive an
-  apply. */ -}}
+  apply. Patched in place so the runtime's own keys keep their formatting, and each
+  unset is guarded because a JSONC remove on an absent path errors. */ -}}
 {{- $root := . -}}
-{{- $current := dict -}}
-{{- if and (hasKey .chezmoi "stdin") (not (empty (trim .chezmoi.stdin))) -}}
-{{-   $current = fromJsonc .chezmoi.stdin | default dict -}}
-{{- end -}}
+{{- /* hujson keeps the original whitespace, so a fresh document starts from a
+  multi-line skeleton and ends through toPrettyJson: hujson's own formatter indents
+  with tabs and pads values into columns, which is not what a fresh file should look
+  like. An existing file is emitted untouched. */ -}}
+{{- $fresh := true -}}
+{{- $doc := "{\n}\n" -}}
+{{- if and (hasKey .chezmoi "stdin") (not (empty (trim .chezmoi.stdin))) -}}{{- $doc = .chezmoi.stdin -}}{{- $fresh = false -}}{{- end -}}
+{{- $jsonc := parseJsonc $doc -}}
+{{- $plain := fromJsonc $doc | default dict -}}
 {{- range $key := list "bashMode" "cacheWarming" "compaction" "defaultModel" "defaultProvider" "defaultThinkingLevel" "enableInstallTelemetry" "enabledModels" "notices" "packages" "powerline" "theme" "warnings" -}}
-{{-   $_ := unset $current $key -}}
+{{-   if hasKey $plain $key -}}{{- $jsonc = removeValueAtPathJsonc (printf "/%s" $key) $jsonc -}}{{- end -}}
 {{- end -}}
 {{- range $key, $value := includeTemplate "ai/pi/settings.json" . | fromJson -}}
-{{-   $_ := set $current $key $value -}}
+{{-   $jsonc = addValueAtPathJsonc (printf "/%s" $key) $value $jsonc -}}
 {{- end -}}
 
-{{- /* The default account is the first listed one carrying a pi preset: a
-  Claude-only or bare account has none to run, so it is skipped. With no such
-  account the host sets none of the keys below and pi falls back to its own
-  defaults. */ -}}
+{{- /* The tuning account is the first listed one pi can run: a Claude-only
+  account has no pi lane, so it is skipped. A host listing none sets no tuning
+  keys and pi falls back to its own defaults. */ -}}
 {{- $providers := $root.ai.providers -}}
-{{- $default := includeTemplate "ai/pi/default-account" (dict "root" $root "role" "orchestrator") | fromJson -}}
-{{- $tuning := $default.tuning -}}
-
-{{- /* Provider, model and thinking level of the account's orchestrator route. */ -}}
-{{- $route := $default.route -}}
-{{- $ref := "" -}}
-{{- if $route -}}
-{{-   $ref = join ":" (initial (splitList ":" $route)) -}}
-{{-   $_ := set $current "defaultProvider" (first (splitList "/" $ref)) -}}
-{{-   $_ := set $current "defaultModel" (join "/" (rest (splitList "/" $ref))) -}}
-{{- end -}}
-{{- with get $tuning "thinking" -}}{{- $_ := set $current "defaultThinkingLevel" . -}}{{- end -}}
-{{- with get $tuning "cache_warming" -}}{{- $_ := set $current "cacheWarming" . -}}{{- end -}}
-{{- with get $tuning "notices" -}}{{- $_ := set $current "notices" . -}}{{- end -}}
-
-{{- /* Compaction reserves: every listed account's own model at the reserve that
-  account was tuned with — the reserve is per account, so a listing more than one
-  keeps all of them, not just the default's — and every local model at the default
-  account's local reserve. */ -}}
-{{- $overrides := dict -}}
+{{- $account := "" -}}
 {{- range $id := dig "host" "ai_accounts" list $root -}}
-{{-   $spec := index $providers $id | default dict -}}
-{{-   $ownRef := "" -}}
-{{-   with dig "preset" "orchestrator" "" $spec -}}
-{{-     $ownRef = join ":" (initial (splitList ":" .)) -}}
-{{-   end -}}
-{{-   with dig "tuning" "compaction" "" $spec -}}
-{{-     if $ownRef -}}{{- $_ := set $overrides $ownRef (dict "keepRecentTokens" .keep_recent "reserveTokens" .reserve) -}}{{- end -}}
+{{-   if and (not $account) (not (get (index $providers $id | default dict) "claude_only")) -}}{{- $account = $id -}}{{- end -}}
+{{- end -}}
+{{- $tuning := dict -}}
+{{- if $account -}}{{- $tuning = get (index $providers $account) "tuning" | default dict -}}{{- end -}}
+
+{{- /* pi's session default is the orchestrator's pi model, and only where this
+  host has one: a mapping that names no account here leaves all three keys unset,
+  and `/preset` is how a pi session switches. */ -}}
+{{- $default := includeTemplate "ai/role-model" (dict "root" $root "harness" "pi" "role" "orchestrator") | mustFromJson -}}
+{{- with get $default "model" -}}
+{{-   $jsonc = addValueAtPathJsonc "/defaultProvider" (first (splitList "/" .)) $jsonc -}}
+{{-   $jsonc = addValueAtPathJsonc "/defaultModel" (join "/" (rest (splitList "/" .))) $jsonc -}}
+{{- end -}}
+{{- with get $default "effort" -}}{{- $jsonc = addValueAtPathJsonc "/defaultThinkingLevel" . $jsonc -}}{{- end -}}
+{{- with get $tuning "cache_warming" -}}{{- $jsonc = addValueAtPathJsonc "/cacheWarming" . $jsonc -}}{{- end -}}
+{{- with get $tuning "notices" -}}{{- $jsonc = addValueAtPathJsonc "/notices" . $jsonc -}}{{- end -}}
+
+{{- /* Compaction reserves: every distinct model this host's pi mapping names, at
+  the reserve its own account was tuned with — the reserve is per account, so a
+  mapping over more than one keeps all of them, not just the tuning account's —
+  and every local model at the tuning account's local reserve. */ -}}
+{{- $piMapping := get (includeTemplate "ai/pi-baseline" $root | mustFromJson) "mapping" -}}
+{{- $overrides := dict -}}
+{{- range $role, $spec := $piMapping -}}
+{{-   $ref := get $spec "model" | default "" -}}
+{{-   $account := first (splitList "/" $ref) -}}
+{{-   if has $account (dig "host" "ai_accounts" list $root) -}}
+{{-     with dig "tuning" "compaction" "" (index $providers $account | default dict) -}}
+{{-       $reserve := dict "keepRecentTokens" .keep_recent "reserveTokens" .reserve -}}
+{{-       $provider := dig "ai" "providers" $account "pi_alias" $account $root -}}
+{{-       $_ := set $overrides (printf "%s/%s" $provider (join "/" (rest (splitList "/" $ref)))) $reserve -}}
+{{-     end -}}
 {{-   end -}}
 {{- end -}}
 {{- with get $tuning "local_compaction" -}}
@@ -58,7 +69,7 @@
 {{-     end -}}
 {{-   end -}}
 {{- end -}}
-{{- $_ := set $current "compaction" (dict "modelOverrides" $overrides) -}}
+{{- $jsonc = addValueAtPathJsonc "/compaction" (dict "modelOverrides" $overrides) $jsonc -}}
 
 {{- /* Every listed account's selectable models, in list order: an
   OpenAI-compatible account's own entries, anyone else's enabled_models, and a
@@ -84,7 +95,7 @@
 {{-     $models = append $models (printf "local/%s" $m.id) -}}
 {{-   end -}}
 {{- end -}}
-{{- $_ := set $current "enabledModels" (uniq $models) -}}
+{{- $jsonc = addValueAtPathJsonc "/enabledModels" (uniq $models) $jsonc -}}
 
 {{- /* Role packages first, then the ones an account brings with it, then the
   packages every host loads. ponytail's package spec is the library entry's. */ -}}
@@ -99,5 +110,5 @@
 {{- $packages = append $packages (dict "extensions" (list) "skills" (list) "source" $ponytailPackage) -}}
 {{- $packages = append $packages (dict "extensions" (list) "source" "npm:pi-lens") -}}
 {{- $packages = append $packages (dict "extensions" (list) "source" "npm:pi-web-access") -}}
-{{- $_ := set $current "packages" $packages -}}
-{{ toPrettyJson $current }}
+{{- $jsonc = addValueAtPathJsonc "/packages" $packages $jsonc -}}
+{{- if $fresh -}}{{- fromJsonc (printf "%v" $jsonc) | toPrettyJson -}}{{- else -}}{{- $jsonc -}}{{- end -}}
