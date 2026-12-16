@@ -1,5 +1,5 @@
-{{- /* Values render verbatim, as the work export did; a value that needs shell
-       quoting carries it in the profile. */ -}}
+{{- /* A value is shell syntax, not data: it renders verbatim so a $VAR in a
+       profile's [env] resolves in the shell that sources this file. */ -}}
 {{- range $name, $value := dig "profile" "env" dict . -}}
-export {{ $name }}={{ $value }}
+export {{ $name }}="{{ $value }}"
 {{ end -}}

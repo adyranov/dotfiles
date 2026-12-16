@@ -30,7 +30,7 @@ if dnf_repo_configured "{{ $repo_id }}"; then
   echo "✅ DNF repository {{ $name }} already configured, skipping"
 else
   echo "➕ Configuring DNF repository: {{ $name }}"
-  sudo dnf config-manager addrepo --id="{{ $repo_id }}" --set=baseurl={{ $repo.baseurl }} --set=gpgcheck=1 --set=gpgkey={{ $repo.gpgkey }}
+  sudo dnf config-manager addrepo --id="{{ $repo_id }}" --set=baseurl={{ shellQuote $repo.baseurl }} --set=gpgcheck=1 --set=gpgkey={{ shellQuote $repo.gpgkey }}
 fi
 {{- end }}
 {{- end }}

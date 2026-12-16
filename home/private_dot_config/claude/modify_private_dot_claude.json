@@ -1,24 +1,32 @@
 {{- /* chezmoi:modify-template */ -}}
 {{- /* Claude Code $CLAUDE_CONFIG_DIR/.claude.json: resets user mcpServers to the
-      catalog selection and clears per-project MCP/allowedTools while keeping OAuth & trust. */ -}}
-{{- $current := dict -}}
-{{- if and (hasKey .chezmoi "stdin") (not (empty (trim .chezmoi.stdin))) -}}
-{{-   $parsed := mustFromJson .chezmoi.stdin -}}
-{{-   if not (kindIs "map" $parsed) -}}{{- fail ".claude.json must contain a JSON object" -}}{{- end -}}
-{{-   $current = $parsed -}}
-{{- end -}}
+      catalog selection and clears per-project MCP/allowedTools while keeping OAuth & trust.
+      Patched in place so everything else, including the OAuth account, stays byte-identical;
+      project keys are filesystem paths, so their `/` is escaped per RFC 6901. */ -}}
+{{- /* hujson keeps the original whitespace, so a fresh document starts from a
+  multi-line skeleton and ends through toPrettyJson: hujson's own formatter indents
+  with tabs and pads values into columns, which is not what a fresh file should look
+  like. An existing file is emitted untouched. */ -}}
+{{- $fresh := true -}}
+{{- $doc := "{\n}\n" -}}
+{{- if and (hasKey .chezmoi "stdin") (not (empty (trim .chezmoi.stdin))) -}}{{- $doc = .chezmoi.stdin -}}{{- $fresh = false -}}{{- end -}}
+{{- $plain := fromJsonc $doc -}}
+{{- if not (kindIs "map" $plain) -}}{{- fail ".claude.json must contain a JSON object" -}}{{- end -}}
+{{- $jsonc := parseJsonc $doc -}}
 {{- $mcpServers := dict -}}
 {{- range $name := (.ai.agents.claude.mcp_servers | default list) -}}
 {{-   $srv := index $.ai.mcp.servers $name -}}
 {{-   $_ := set $mcpServers $name (dict "args" (get $srv "args" | default list) "command" $srv.command "type" "stdio") -}}
 {{- end -}}
-{{- if and (hasKey $current "projects") (kindIs "map" (get $current "projects")) -}}
-{{-   range $_, $proj := get $current "projects" -}}
+{{- if kindIs "map" (get $plain "projects") -}}
+{{-   range $name, $proj := get $plain "projects" -}}
 {{-     if kindIs "map" $proj -}}
-{{-       $_ := set $proj "mcpServers" (dict) -}}
-{{-       $_ := set $proj "enabledMcpjsonServers" (list) -}}
-{{-       $_ := set $proj "allowedTools" (list) -}}
+{{-       $path := printf "/projects/%s" ($name | replace "~" "~0" | replace "/" "~1") -}}
+{{-       $jsonc = addValueAtPathJsonc (printf "%s/mcpServers" $path) (dict) $jsonc -}}
+{{-       $jsonc = addValueAtPathJsonc (printf "%s/enabledMcpjsonServers" $path) (list) $jsonc -}}
+{{-       $jsonc = addValueAtPathJsonc (printf "%s/allowedTools" $path) (list) $jsonc -}}
 {{-     end -}}
 {{-   end -}}
 {{- end -}}
-{{- set $current "mcpServers" $mcpServers | toPrettyJson -}}
+{{- $jsonc = addValueAtPathJsonc "/mcpServers" $mcpServers $jsonc -}}
+{{- if $fresh -}}{{- fromJsonc (printf "%v" $jsonc) | toPrettyJson -}}{{- else -}}{{- $jsonc -}}{{- end -}}

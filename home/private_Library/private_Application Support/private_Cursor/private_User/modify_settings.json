@@ -1,11 +1,17 @@
 {{- /* chezmoi:modify-template */ -}}
-{{- $current := dict -}}
-{{- if and (hasKey .chezmoi "stdin") (not (empty (trim .chezmoi.stdin))) -}}
-{{-   $current = fromJsonc .chezmoi.stdin -}}
-{{-   if not $current -}}{{- $current = dict -}}{{- end -}}
-{{- end -}}
+{{- /* Patch the document in place: a fromJsonc/toPrettyJson round trip drops comments
+  and reformats the whole file, while an RFC 6902 add still replaces a managed key. */ -}}
+{{- /* hujson keeps the original whitespace, so a fresh document starts from a
+  multi-line skeleton and ends through toPrettyJson: hujson's own formatter indents
+  with tabs and pads values into columns, which is not what a fresh file should look
+  like. An existing file is emitted untouched. */ -}}
+{{- $fresh := true -}}
+{{- $doc := "{\n}\n" -}}
+{{- if and (hasKey .chezmoi "stdin") (not (empty (trim .chezmoi.stdin))) -}}{{- $doc = .chezmoi.stdin -}}{{- $fresh = false -}}{{- end -}}
+{{- $jsonc := parseJsonc $doc -}}
 {{- $managed := includeTemplate "editors/settings.json" . | fromJson -}}
 {{- range $key, $value := $managed -}}
-{{-   $_ := set $current $key $value -}}
+{{- /* Keys become JSON pointers, so ~ and / must be escaped per RFC 6901, ~ first. */ -}}
+{{-   $jsonc = addValueAtPathJsonc (printf "/%s" ($key | replace "~" "~0" | replace "/" "~1")) $value $jsonc -}}
 {{- end -}}
-{{ toPrettyJson $current }}
+{{- if $fresh -}}{{- fromJsonc (printf "%v" $jsonc) | toPrettyJson -}}{{- else -}}{{- $jsonc -}}{{- end -}}

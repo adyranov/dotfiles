@@ -1,15 +1,22 @@
 {{- /* chezmoi:modify-template */ -}}
 {{- /* Claude Code settings.json: every managed key replaces the user's, and the
-  denied keys never survive an apply. */ -}}
-{{- $current := dict -}}
-{{- if and (hasKey .chezmoi "stdin") (not (empty (trim .chezmoi.stdin))) -}}
-{{-   $current = fromJsonc .chezmoi.stdin | default dict -}}
-{{- end -}}
+  denied keys never survive an apply. Patched in place so the operator's comments and
+  formatting survive, and each removal is guarded because a JSONC remove on an absent
+  path errors. */ -}}
+{{- /* hujson keeps the original whitespace, so a fresh document starts from a
+  multi-line skeleton and ends through toPrettyJson: hujson's own formatter indents
+  with tabs and pads values into columns, which is not what a fresh file should look
+  like. An existing file is emitted untouched. */ -}}
+{{- $fresh := true -}}
+{{- $doc := "{\n}\n" -}}
+{{- if and (hasKey .chezmoi "stdin") (not (empty (trim .chezmoi.stdin))) -}}{{- $doc = .chezmoi.stdin -}}{{- $fresh = false -}}{{- end -}}
+{{- $jsonc := parseJsonc $doc -}}
+{{- $plain := fromJsonc $doc | default dict -}}
 {{- range $key := list "apiKeyHelper" "awsAuthRefresh" "awsCredentialExport" "disabledMcpjsonServers" "enableAllProjectMcpServers" "enabledMcpjsonServers" "fileSuggestion" "gcpAuthRefresh" "mcpServers" "otelHeadersHelper" "proxyAuthHelper" "subagentStatusLine" -}}
-{{-   $_ := unset $current $key -}}
+{{-   if hasKey $plain $key -}}{{- $jsonc = removeValueAtPathJsonc (printf "/%s" $key) $jsonc -}}{{- end -}}
 {{- end -}}
 {{- $managed := includeTemplate "ai/claude/settings.json" . | fromJson -}}
 {{- range $key, $value := $managed -}}
-{{-   $_ := set $current $key $value -}}
+{{-   $jsonc = addValueAtPathJsonc (printf "/%s" ($key | replace "~" "~0" | replace "/" "~1")) $value $jsonc -}}
 {{- end -}}
-{{ toPrettyJson $current }}
+{{- if $fresh -}}{{- fromJsonc (printf "%v" $jsonc) | toPrettyJson -}}{{- else -}}{{- $jsonc -}}{{- end -}}
