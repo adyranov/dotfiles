@@ -1,0 +1,8 @@
+{{- /* The legacy symlink covers GUI launches, which never read shell exports, so
+  both point at one tree. */ -}}
+{{- if dig "toolchains" "paseo" false . -}}
+export PASEO_HOME="${PASEO_HOME:-${XDG_DATA_HOME:-$HOME/.local/share}/paseo}"
+{{ end -}}
+{{- if dig "toolchains" "bb" false . -}}
+export BB_DATA_DIR="${BB_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/bb}"
+{{ end -}}

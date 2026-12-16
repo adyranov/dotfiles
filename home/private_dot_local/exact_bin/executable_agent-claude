@@ -1,0 +1,5 @@
+#!/usr/bin/env sh
+# bb's only launch override, BB_CLAUDE_CODE_EXECUTABLE, hands over claude's own
+# argv, so the launcher's required harness word has to be supplied here.
+set -eu
+exec agent claude "$@"

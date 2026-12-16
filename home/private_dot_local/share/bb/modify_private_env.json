@@ -1,0 +1,27 @@
+{{- /* chezmoi:modify-template */ -}}
+{{- /* bb's ~/.local/share/bb/env.json. 0.51 validates it as a strict object holding
+    one `env` map, so every managed variable nests under `env`; a flat map is what
+    makes bb refuse to start with `unrecognized_keys`. Only the managed names are
+    set, so the credentials bb stores in that map survive. */ -}}
+{{- $current := dict -}}
+{{- if and (hasKey .chezmoi "stdin") (not (empty (trim .chezmoi.stdin))) -}}
+{{-   $current = fromJson .chezmoi.stdin | default dict -}}
+{{- end -}}
+{{- $home := trimSuffix "/" .chezmoi.homeDir -}}
+{{- $env := index $current "env" | default dict -}}
+{{- /* set, not mergeOverwrite: a stored 0.0.0.0 listener has to lose to the managed
+    loopback bind, not the other way round. */ -}}
+{{- $_ := set $env "BB_SERVER_BIND_HOST" "127.0.0.1" -}}
+{{- $_ := set $env "BB_SERVER_PORT" (printf "%v" (index .ai.apps "bb").port) -}}
+{{- /* The claude provider bridge takes its executable from this variable, so it
+    points at the shim that supplies the launcher's required harness word; the
+    launcher is what puts nono in front. */ -}}
+{{- $_ := set $env "BB_CLAUDE_CODE_EXECUTABLE" (printf "%s/.local/bin/agent-claude" $home) -}}
+{{- /* bb's Pi bridge spawns `agent pi` before its own flags, so nono fronts every bb
+    pi thread: provider-pi declares both names in its env passthrough list, so the
+    daemon's environment reaches the bridge and its version probe. The claude docs
+    say the variable picks "the claude binary", while this points at a shim that
+    execs `agent claude` — undocumented, and the reason the shim exists. */ -}}
+{{- $_ := set $env "BB_PI_BRIDGE_COMMAND" (printf "%s/.local/bin/agent" $home) -}}
+{{- $_ := set $env "BB_PI_BRIDGE_ARGS" "[\"pi\"]" -}}
+{{- dict "env" $env | toPrettyJson -}}
