@@ -6,7 +6,7 @@
 */ -}}
 {{- $root := .root -}}
 {{- $any := false -}}
-{{- range $a := list "pi" "claude" -}}
+{{- range $a := list "pi" "claude" "agy" -}}
 {{-   if get $root.toolchains $a | default false -}}{{- $any = true -}}{{- end -}}
 {{- end -}}
 {{- $any | toJson -}}

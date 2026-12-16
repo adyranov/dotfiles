@@ -3,7 +3,7 @@ ai_accounts = ["home-ai", "deepseek", "google", "openai", "opencode-go", "openco
 corporate_ca = false
 personal_apps = true
 restricted = false
-toolchains = ["ai", "cloud", "docker", "golang", "iac", "java", "kubernetes", "node", "python", "rust", "extra", "pi", "claude"]
+toolchains = ["ai", "cloud", "docker", "golang", "iac", "java", "kubernetes", "node", "python", "rust", "extra", "pi", "claude", "agy", "paseo", "bb"]
 
 [identity]
 email = "1038141+adyranov@users.noreply.github.com"
