@@ -20,13 +20,34 @@ assert_symlink_resolves() {
   [ "$actual" = "$(readlink -f "$expected")" ] || fail "symlink $link -> $actual (want $expected)"
 }
 
+# An empty config for the render helpers: --override-data merges into the
+# operator's own ~/.config/chezmoi/chezmoi.yaml, so a fixture that means "pi only"
+# would otherwise inherit whatever harness the live host enables.
+render_config() {
+  local cfg="$BATS_TEST_TMPDIR/chezmoi.toml"
+  [ -f "$cfg" ] || printf '[data]\n' >"$cfg"
+  printf '%s' "$cfg"
+}
+
+# The override is JSON or a path to a JSON file; it reaches chezmoi as a file
+# either way, so no fixture has to survive shell quoting.
+override_data_file() {
+  local override="$1" file="$BATS_TEST_TMPDIR/override-data.json"
+  if [ -f "$override" ]; then
+    printf '%s' "$override"
+    return 0
+  fi
+  printf '%s' "$override" >"$file"
+  printf '%s' "$file"
+}
+
 # Render a chezmoi source template against an optional host override JSON.
 render_with_data() {
   local src="$1" out="$2" override="${3:-}"
   if [ -n "$override" ]; then
-    chezmoi --source "$REPO_ROOT" execute-template --override-data "$override" -f "$src" >"$out"
+    chezmoi --config "$(render_config)" --source "$REPO_ROOT" execute-template --override-data-file "$(override_data_file "$override")" -f "$src" >"$out"
   else
-    chezmoi --source "$REPO_ROOT" execute-template -f "$src" >"$out"
+    chezmoi --config "$(render_config)" --source "$REPO_ROOT" execute-template -f "$src" >"$out"
   fi
 }
 
@@ -34,9 +55,9 @@ render_with_data() {
 render_modify_with_stdin() {
   local src="$1" stdin_data="$2" out="$3" override="${4:-}"
   if [ -n "$override" ]; then
-    printf '%s' "$stdin_data" | chezmoi --source "$REPO_ROOT" execute-template --with-stdin --override-data "$override" -f "$src" >"$out"
+    printf '%s' "$stdin_data" | chezmoi --config "$(render_config)" --source "$REPO_ROOT" execute-template --with-stdin --override-data-file "$(override_data_file "$override")" -f "$src" >"$out"
   else
-    printf '%s' "$stdin_data" | chezmoi --source "$REPO_ROOT" execute-template --with-stdin -f "$src" >"$out"
+    printf '%s' "$stdin_data" | chezmoi --config "$(render_config)" --source "$REPO_ROOT" execute-template --with-stdin -f "$src" >"$out"
   fi
 }
 
