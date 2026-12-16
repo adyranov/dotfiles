@@ -44,7 +44,7 @@ Prebuilt multi-arch images are published to GHCR and Docker Hub:
 
 Setup notes:
 
-- Requires chezmoi 2.73.0 or newer (`.chezmoiversion`).
+- Requires chezmoi 2.75.0 or newer (`.chezmoiversion`).
 - Register a machine with `mise run host-id`: it prints the host key and a ready-to-paste `[hosts.<key>]` entry for `home/.chezmoidata/hosts.toml`. Identity and GPG ids come from the profile's `[identity]` table (name and email are prompted at init when it has none), and age decryption is on exactly when that profile ships `key.txt.age` — neither `minimal` nor `full` does.
 - Profiles ship in `home/.profiles/` and set the AI accounts, personal apps, corporate CA, `restricted`, and toolchains as a unit: `minimal` is core toolchains only with no accounts or personal apps, `full` has every account, app and toolchain. Both are keyless (no `key.txt.age`). Install non-interactively with `PROFILE=<name> ./install.sh`; without a terminal and without `PROFILE`, a machine that already has a profile keeps it, and a machine with no profile uses `minimal`.
 - Add a profile in your fork: a folder under `home/.profiles/` holding `profile.toml`, then name it from a `[hosts.<key>]` entry (`profile = "<name>"`) or with `PROFILE=<name>`.
@@ -54,8 +54,8 @@ Setup notes:
 
 Declarative data lives in flat TOML files under `home/.chezmoidata/`:
 
-- `ai/models.toml` — the AI account catalog (each account's models, preset, tuning, packages, auth reference, and endpoint), the local serving catalog, and `account_order`
-- `ai/roles.toml` — shared orchestrator + worker roster (`explorer`, `researcher`, `worker`, `reviewer`)
+- `ai/models.toml` — the AI account catalog (each account's models, tuning, packages, auth reference, and endpoint), the local serving catalog, and `account_order`
+- `ai/roles.toml` — shared orchestrator + worker roster (`explorer`, `researcher`, `worker`, `checker`, `reviewer`)
 - `ai/mcp.toml`, `ai/libraries.toml`, `ai/sandbox.toml`, `ai/agents/*.toml` — MCP servers, skills, nono overlays, per-harness settings
 - `hosts.toml` — toolchain defaults, and one entry per registered machine naming its profile
 - `distros.toml` — a supported OS's family, scripts dir, package layers and native manager
@@ -188,17 +188,16 @@ Install Manager Legend:
 | [mas](https://github.com/mas-cli/mas) | Mac App Store CLI | `brew` | ✅ | ❌ | ❌ | ❌ |
 | [Meslo LG Nerd Font](https://github.com/ryanoasis/nerd-fonts) | Monospaced Nerd Font for terminals and editors | `system` | ❌ | ❌ | ❌ | ✅ |
 | [mise](https://mise.jdx.dev) | Runtime and tool version manager | `external` | ✅ | ✅ | ✅ | ✅ |
-| [mkcert](https://github.com/FiloSottile/mkcert) | Local TLS certificate generator | `mise ✅` (Arch: `pacman`) | ✅ | ✅ | ✅ | ✅ |
 | [Neovim](https://neovim.io) | Modal code editor | `mise ✅` | ✅ | ✅ | ✅ | ✅ |
 | [nono](https://github.com/nolabs-ai/nono) | Filesystem, network and process sandbox | `mise ✅` | ✅ | ✅ | ✅ | ✅ |
 | [OpenSSH](https://www.openssh.com) | SSH client and agent | `system` | ✅ | ✅ | ✅ | ✅ |
 | [ouch](https://github.com/ouch-org/ouch) | Painless compression | `mise ✅` (Arch: `pacman`) | ✅ | ✅ | ✅ | ✅ |
 | [pinentry-mac](https://github.com/GPGTools/pinentry) | GnuPG passphrase prompt for macOS | `system` | ✅ | ❌ | ❌ | ❌ |
-| [rage](https://github.com/str4d/rage) | Age-compatible encryption | `mise ✅` (Arch: `pacman`) | ✅ | ✅ | ✅ | ✅ |
 | [rclone](https://rclone.org) | Cloud storage sync | `mise ✅` | ✅ | ✅ | ✅ | ✅ |
 | [ripgrep](https://github.com/BurntSushi/ripgrep) | Recursive text search | `mise ✅` | ✅ | ✅ | ✅ | ✅ |
 | [sd](https://github.com/chmln/sd) | Intuitive sed alternative | `mise ✅` (Arch: `pacman`) | ✅ | ✅ | ✅ | ✅ |
 | [starship](https://starship.rs) | Cross-shell prompt | `mise ✅` | ✅ | ✅ | ✅ | ✅ |
+| [step](https://github.com/smallstep/cli) | X.509 certificate toolkit | `mise ✅` (Arch: `pacman`) | ✅ | ✅ | ✅ | ✅ |
 | [tealdeer](https://github.com/tealdeer-rs/tealdeer) | Fast tldr client | `mise ✅` | ✅ | ✅ | ✅ | ✅ |
 | [tmux](https://github.com/tmux/tmux) | Terminal multiplexer | `system` | ✅ | ✅ | ✅ | ✅ |
 | [topgrade](https://github.com/topgrade-rs/topgrade) | System-wide upgrader | `mise ✅` | ✅ | ✅ | ✅ | ✅ |
@@ -207,6 +206,12 @@ Install Manager Legend:
 | [xh](https://github.com/ducaale/xh) | Friendly HTTP client | `mise ✅` (Arch: `pacman`) | ✅ | ✅ | ✅ | ✅ |
 | [Yazi](https://github.com/sxyazi/yazi) | Terminal file manager | `mise ✅` (Arch: `pacman`) | ✅ | ✅ | ✅ | ✅ |
 | [zoxide](https://github.com/ajeetdsouza/zoxide) | Smarter cd command | `mise ✅` | ✅ | ✅ | ✅ | ✅ |
+
+### Agy
+
+| Tool | Description | Install | macOS | Ubuntu | Fedora | Arch |
+| --- | --- | --- | --- | --- | --- | --- |
+| [Antigravity CLI](https://antigravity.google) | Google's Antigravity agent CLI | `mise ✅` | ✅ | ✅ | ✅ | ✅ |
 
 ### 🤖 AI and Inference
 
@@ -221,6 +226,12 @@ Install Manager Legend:
 | [rust-analyzer](https://github.com/rust-lang/rust-analyzer) | Rust language server (agent LSP) | `mise ✅` | ✅ | ✅ | ✅ | ✅ |
 | [SkyPilot](https://docs.skypilot.co) | Multi-cloud workload launcher | `mise ✅` | ✅ | ✅ | ✅ | ✅ |
 | [typescript-language-server](https://github.com/typescript-language-server/typescript-language-server) | TypeScript and JavaScript language server (agent LSP) | `mise ✅` | ✅ | ✅ | ✅ | ✅ |
+
+### Bb
+
+| Tool | Description | Install | macOS | Ubuntu | Fedora | Arch |
+| --- | --- | --- | --- | --- | --- | --- |
+| [bb](https://github.com/get-bb/bb) | Multi-device control plane for coding agents | `mise ✅` | ✅ | ✅ | ✅ | ✅ |
 
 ### 🟠 Claude Code
 
@@ -289,8 +300,6 @@ Install Manager Legend:
 | [k9s](https://k9scli.io) | Terminal UI for Kubernetes | `mise ✅` | ✅ | ✅ | ✅ | ✅ |
 | [kubecolor](https://github.com/kubecolor/kubecolor) | Colorize kubectl output | `mise ✅` | ✅ | ✅ | ✅ | ✅ |
 | [kubectl](https://kubernetes.io/docs/reference/kubectl) | Kubernetes command-line client | `mise ✅` | ✅ | ✅ | ✅ | ✅ |
-| [kubectl-get-all](https://github.com/corneliusweig/ketall) | Dump all kubectl resources (ketall) | `mise ✅` | ✅ | ❌ (arm64) | ❌ (arm64) | ❌ (arm64) |
-| [kubectl-neat](https://github.com/itaysk/kubectl-neat) | Clean kubectl manifest output | `mise ✅` | ✅ | ✅ | ✅ | ✅ |
 | [Kubescape](https://github.com/kubescape/kubescape) | Kubernetes security scanner | `mise ✅` | ✅ | ✅ | ✅ | ✅ |
 | [kubesess](https://github.com/Ramilito/kubesess) | Switch kubecontexts quickly | `mise ✅` | ✅ | ✅ | ✅ | ✅ |
 | [oc](https://github.com/openshift/oc) | OpenShift CLI | `mise ✅` | ✅ | ❌ (arm64) | ❌ (arm64) | ❌ (arm64) |
@@ -303,6 +312,12 @@ Install Manager Legend:
 | --- | --- | --- | --- | --- | --- | --- |
 | [Bun](https://bun.com) | Fast JS runtime and bundler | `mise ✅` | ✅ | ✅ | ✅ | ✅ |
 | [Node.js](https://nodejs.org) | JS runtime with npm | `mise ✅` | ✅ | ✅ | ✅ | ✅ |
+
+### Paseo
+
+| Tool | Description | Install | macOS | Ubuntu | Fedora | Arch |
+| --- | --- | --- | --- | --- | --- | --- |
+| [Paseo CLI](https://paseo.sh) | Multi-agent control plane for coding agents | `mise ✅` | ✅ | ✅ | ✅ | ✅ |
 
 ### 🥧 Pi
 
@@ -338,7 +353,6 @@ Apple Silicon Mac with `personal_apps`.
 | [Ghostty](https://ghostty.org) | GPU-accelerated terminal |
 | [Google Drive](https://www.google.com/drive/download) | Cloud storage desktop client |
 | [HandBrake](https://handbrake.fr) | Video transcoder |
-| [Ice](https://icemenubar.app) | Menu bar manager |
 | [IINA](https://iina.io) | Modern media player |
 | [JetBrains Toolbox](https://www.jetbrains.com/toolbox-app) | Manage JetBrains IDEs |
 | [KeePassXC](https://keepassxc.org) | Password manager |
@@ -359,6 +373,7 @@ Apple Silicon Mac with `personal_apps`.
 | [Stats](https://github.com/exelban/stats) | Menu bar system monitor |
 | [Syncthing](https://syncthing.net) | Peer-to-peer file sync |
 | [Telegram Desktop](https://desktop.telegram.org) | Telegram client |
+| [Thaw 2](https://github.com/thaw-app/Thaw) | Menu bar manager |
 | [tinyMediaManager](https://www.tinymediamanager.org) | Media file organizer |
 | [Tor Browser](https://www.torproject.org) | Privacy browser |
 | [Transmission](https://transmissionbt.com) | BitTorrent client |

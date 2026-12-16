@@ -36,7 +36,3 @@ opensc = { bin = "opensc-tool", description = "Smart card middleware", name = "O
 pam-u2f = { bin = "pamu2fcfg", description = "U2F PAM module", url = "https://github.com/Yubico/pam-u2f", manager = "brew" }
 qrencode = { manager = "brew" }
 ykman = { description = "YubiKey configuration tool", manager = "brew", name = "YubiKey Manager", package = "ykman", url = "https://github.com/Yubico/yubikey-manager" }
-
-[packages.os.darwin.kubernetes]
-# ketall ships a darwin arm64 asset, so the base arm64 exclusion does not apply.
-kubectl-get-all = { exclude = {} }

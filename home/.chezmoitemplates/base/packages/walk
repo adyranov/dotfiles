@@ -3,8 +3,8 @@
   Layers per package id, in order: `packages.base`,
   `packages.os.<host.distro.family>`, then `packages.os.<layer>` for every entry
   of `host.distro.layers` not already applied. A later layer replaces only the
-  fields it sets: an absent key inherits, and an `include` or `exclude` replaces
-  the earlier selector wholesale.
+  fields it sets: an absent key inherits, and an `include`, `exclude`, or
+  `include_any` it sets replaces that selector key wholesale.
 
   Output shape, sorted by toolchain then id:
     [
@@ -57,6 +57,7 @@
 {{-     $selArgs := dict "root" $root -}}
 {{-     if hasKey $eff "include" -}}{{- $_ := set $selArgs "include" (index $eff "include") -}}{{- end -}}
 {{-     if hasKey $eff "exclude" -}}{{- $_ := set $selArgs "exclude" (index $eff "exclude") -}}{{- end -}}
+{{-     if hasKey $eff "include_any" -}}{{- $_ := set $selArgs "include_any" (index $eff "include_any") -}}{{- end -}}
 {{-     if ne (includeTemplate "base/packages/select" $selArgs) "true" -}}{{- continue -}}{{- end -}}
 
 {{-     $manager := printf "%s" (index $eff "manager" | default "system") -}}

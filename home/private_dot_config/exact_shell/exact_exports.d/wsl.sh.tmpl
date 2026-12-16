@@ -1,5 +1,3 @@
 {{- if eq .host.type "wsl" }}
-if command -v wslview >/dev/null 2>&1; then
-  export BROWSER="wslview"
-fi
+export BROWSER="explorer.exe"
 {{- end }}

@@ -19,7 +19,6 @@ RUN --mount=type=secret,id=CUSTOM_CA,dst=/run/secrets/custom_ca.pem,required=fal
     && dnf -y upgrade --refresh \
     && dnf -y install --setopt=install_weak_deps=False \
         ca-certificates \
-        chezmoi \
         curl \
         dnf-plugins-core \
         git \
