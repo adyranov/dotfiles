@@ -1,9 +1,14 @@
 {{- $rd := .ai.roles.explorer -}}
+{{- $m := includeTemplate "ai/role-model" (dict "root" . "harness" "claude" "role" "explorer") | mustFromJson -}}
 ---
 name: explorer
 description: {{ $rd.description | toYaml | trim }}
-model: {{ $rd.claude.model }}
-effort: {{ $rd.claude.effort }}
+{{- if $m.model }}
+model: {{ $m.model }}
+{{- if $m.effort }}
+effort: {{ $m.effort }}
+{{- end }}
+{{- end }}
 tools:
   - Read
   - Grep

@@ -7,6 +7,7 @@
 # dir prunes child re-inclusions), hence content patterns instead of agents/**.
 agents/*
 agents/**/*
+!agents/checker.md
 !agents/explorer.md
 !agents/researcher.md
 !agents/reviewer.md
