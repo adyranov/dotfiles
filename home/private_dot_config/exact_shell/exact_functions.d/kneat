@@ -1,0 +1,15 @@
+# Approximates kubectl-neat: strips the same server-side metadata and status, not its whole field set.
+kneat() {
+  local src="-"
+  if [ "${1:-}" = "-f" ]; then
+    if [ -z "${2:-}" ]; then
+      printf 'usage: kneat [-f file]\n' >&2
+      return 1
+    fi
+    src="$2"
+  fi
+  yq 'del(.metadata.creationTimestamp, .metadata.resourceVersion, .metadata.uid,
+    .metadata.selfLink, .metadata.generation, .metadata.managedFields,
+    .metadata.annotations."kubectl.kubernetes.io/last-applied-configuration",
+    .status)' "$src"
+}

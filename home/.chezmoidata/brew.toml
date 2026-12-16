@@ -36,7 +36,6 @@ google-drive = { description = "Cloud storage desktop client", name = "Google Dr
 handbrake-app = { description = "Video transcoder", name = "HandBrake", url = "https://handbrake.fr" }
 iina = { description = "Modern media player", name = "IINA", url = "https://iina.io" }
 jetbrains-toolbox = { description = "Manage JetBrains IDEs", name = "JetBrains Toolbox", url = "https://www.jetbrains.com/toolbox-app" }
-jordanbaird-ice = { description = "Menu bar manager", name = "Ice", url = "https://icemenubar.app" }
 keepassxc = { description = "Password manager", name = "KeePassXC", url = "https://keepassxc.org" }
 keka = { description = "File archiver", name = "Keka", url = "https://www.keka.io" }
 kindle-previewer = { description = "E-book preview tool", name = "Kindle Previewer", url = "https://kdp.amazon.com/en_US/help/topic/G202131170" }
@@ -54,6 +53,9 @@ spotify = { description = "Music streaming client", name = "Spotify", url = "htt
 stats = { description = "Menu bar system monitor", name = "Stats", url = "https://github.com/exelban/stats" }
 syncthing-app = { description = "Peer-to-peer file sync", name = "Syncthing", url = "https://syncthing.net" }
 telegram-desktop = { description = "Telegram client", name = "Telegram Desktop", url = "https://desktop.telegram.org" }
+# Thaw 3 (the plain `thaw` cask) requires Golden Gate; this host runs macOS 26, which
+# upstream serves as Thaw 2 from its tap (docs/VERSIONS.md, cask depends_on :tahoe).
+"thaw-app/tap/thaw@2" = { description = "Menu bar manager", name = "Thaw 2", url = "https://github.com/thaw-app/Thaw" }
 tinymediamanager = { description = "Media file organizer", name = "tinyMediaManager", url = "https://www.tinymediamanager.org" }
 tor-browser = { description = "Privacy browser", name = "Tor Browser", url = "https://www.torproject.org" }
 transmission = { description = "BitTorrent client", name = "Transmission", url = "https://transmissionbt.com" }

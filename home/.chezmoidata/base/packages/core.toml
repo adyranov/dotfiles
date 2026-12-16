@@ -30,15 +30,14 @@ hyperfine = { description = "Command benchmarking", manager = "mise", url = "htt
 jnv = { description = "Interactive JSON viewer with jq", manager = "mise", package = "github:ynqa/jnv", url = "https://github.com/ynqa/jnv" }
 jq = { description = "JSON processor", manager = "mise", url = "https://jqlang.org" }
 lazygit = { description = "Terminal UI for Git", manager = "mise", url = "https://github.com/jesseduffield/lazygit" }
-mkcert = { description = "Local TLS certificate generator", manager = "mise", url = "https://github.com/FiloSottile/mkcert" }
 neovim = { bin = "nvim", description = "Modal code editor", manager = "mise", name = "Neovim", package = "aqua:neovim/neovim", url = "https://neovim.io" }
 openssh-client = { bin = "ssh", description = "SSH client and agent", name = "OpenSSH", url = "https://www.openssh.com", test = "command -v ssh && command -v ssh-agent && command -v ssh-add" }
 ouch = { description = "Painless compression", manager = "mise", package = "github:ouch-org/ouch", url = "https://github.com/ouch-org/ouch" }
-rage = { description = "Age-compatible encryption", manager = "mise", package = "github:str4d/rage", url = "https://github.com/str4d/rage" }
 rclone = { description = "Cloud storage sync", manager = "mise", url = "https://rclone.org" }
 ripgrep = { bin = "rg", description = "Recursive text search", manager = "mise", name = "ripgrep", url = "https://github.com/BurntSushi/ripgrep" }
 sd = { description = "Intuitive sed alternative", manager = "mise", url = "https://github.com/chmln/sd" }
 starship = { description = "Cross-shell prompt", manager = "mise", url = "https://starship.rs" }
+step = { description = "X.509 certificate toolkit", manager = "mise", url = "https://github.com/smallstep/cli" }
 # tealdeer ships raw binaries named tealdeer; rename_exe exposes the tldr CLI name.
 tealdeer = { bin = "tldr", description = "Fast tldr client", manager = "mise", mise_options = { rename_exe = "tldr" }, url = "https://github.com/tealdeer-rs/tealdeer" }
 tmux = { description = "Terminal multiplexer", url = "https://github.com/tmux/tmux", version = "tmux -V" }

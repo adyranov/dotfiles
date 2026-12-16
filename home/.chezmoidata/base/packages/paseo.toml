@@ -1,0 +1,6 @@
+# The npm CLI owns every host, macOS included: the desktop bundle only packaged the
+# same daemon behind a native shell, and the browser and mobile clients talk to the
+# daemon directly. Upstream treats a second global CLI as a competing install, so a
+# host carries exactly one owner.
+[packages.base.paseo]
+paseo = { description = "Multi-agent control plane for coding agents", exclude = { type = ["ephemeral"] }, manager = "mise", name = "Paseo CLI", package = "npm:@getpaseo/cli", url = "https://paseo.sh" }

@@ -10,11 +10,11 @@ glow = { manager = "system", package = "glow" }
 hyperfine = { manager = "system" }
 jnv = { manager = "system", package = "jnv" }
 lazygit = { manager = "system" }
-mkcert = { manager = "system" }
 openssh-client = { package = "openssh" }
 ouch = { manager = "system", package = "ouch" }
-rage = { manager = "system", package = "rage-encryption" }
 sd = { manager = "system" }
+# The Arch package installs the binary as step-cli, not step.
+step = { bin = "step-cli", manager = "system", package = "step-cli" }
 ttf-meslo-nerd = { description = "Monospaced Nerd Font for terminals and editors", name = "Meslo LG Nerd Font", url = "https://github.com/ryanoasis/nerd-fonts", exclude = { mode = ["headless"], type = ["ephemeral"] }, manager = "system" }
 vivid = { manager = "system" }
 xh = { manager = "system", package = "xh" }

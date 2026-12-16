@@ -7,7 +7,8 @@
               `extras` for pipx packages, `uvx_args` for per-tool uv flags (e.g.
               pinning the interpreter when wheels are missing for mise's Python),
               and `mise_options`, a table of flat mise tool options passed through
-              verbatim (strings and booleans, e.g. version_prefix, prerelease).
+              verbatim (booleans, strings, and lists of strings — e.g. prerelease,
+              version_prefix, trust_policy_excludes).
 */ -}}
 {{- $root := .root -}}
 {{- $manager := index . "manager" | default "system" -}}
@@ -86,6 +87,12 @@
         {{- $value := index $miseOptions $key -}}
         {{- if kindIs "bool" $value -}}
             {{- $flatOpts = append $flatOpts (printf "%s = %t" $key $value) -}}
+        {{- else if kindIs "slice" $value -}}
+            {{- $elements := list -}}
+            {{- range $element := $value -}}
+                {{- $elements = append $elements (printf "\"%s\"" $element) -}}
+            {{- end -}}
+            {{- $flatOpts = append $flatOpts (printf "%s = [%s]" $key ($elements | join ", ")) -}}
         {{- else -}}
             {{- $flatOpts = append $flatOpts (printf "%s = '%s'" $key $value) -}}
         {{- end -}}

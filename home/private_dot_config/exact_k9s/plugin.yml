@@ -22,7 +22,7 @@ plugin:
     background: false
     args:
       - $COL-IMAGE
-  # Get all resources in a namespace using the get-all kubectl plugin (mise-managed)
+  # List every namespaced resource kubectl can list in the namespace, via api-resources.
   get-all-namespace:
     shortCut: g
     confirm: false
@@ -33,7 +33,7 @@ plugin:
     background: false
     args:
       - -c
-      - kubectl get-all --context $CONTEXT -n $NAME | less -K
+      - kubectl api-resources --context $CONTEXT --verbs=list --namespaced -o name | xargs -n1 -I{} kubectl get --context $CONTEXT -n $NAME --show-kind {} 2>/dev/null | less -K
   get-all-other:
     shortCut: g
     confirm: false
@@ -44,7 +44,7 @@ plugin:
     background: false
     args:
       - -c
-      - kubectl get-all --context $CONTEXT -n $NAMESPACE | less -K
+      - kubectl api-resources --context $CONTEXT --verbs=list --namespaced -o name | xargs -n1 -I{} kubectl get --context $CONTEXT -n $NAMESPACE --show-kind {} 2>/dev/null | less -K
   # Edit Secret
   edit-secret:
     shortCut: Ctrl-X

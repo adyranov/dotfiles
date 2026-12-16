@@ -1,9 +1,10 @@
 {{- /* base/packages/select — Shared host selector predicate for packages and casks.
 
   Values within one axis are alternatives (OR); every specified inclusion axis
-  must match (AND). An entry is denied when any specified exclusion axis
-  matches; exclusion wins. An absent axis or an explicitly empty axis list
-  imposes no constraint.
+  must match (AND); include_any passes when any one of its axis maps matches.
+  An entry is denied when any specified exclusion axis matches; exclusion wins.
+  An absent axis, an explicitly empty axis list, and an absent include_any
+  impose no constraint.
 
   Axes: os (distro family), distro (the host's distro layers), arch, mode
   (interactive|headless from host.interactive), privilege (rootless when
@@ -12,9 +13,10 @@
   enabled).
 
   Args (dict):
-    root    — template data root (required)
-    include — axis map (optional key; a supplied non-table, including false, fails)
-    exclude — axis map (optional key; same validation as include)
+    root        — template data root (required)
+    include     — axis map (optional key; a supplied non-table, including false, fails)
+    exclude     — axis map (optional key; same validation as include)
+    include_any — list of axis maps (optional key; same validation per group)
 
   Output: the literal string "true" (selected) or "false" (denied).
 */ -}}
@@ -31,6 +33,18 @@
 {{-   $exclude = index . "exclude" -}}
 {{-   if not (kindIs "map" $exclude) -}}
 {{-     fail "selector exclude must be a table of axis = [values]" -}}
+{{-   end -}}
+{{- end -}}
+{{- $includeAny := list -}}
+{{- if hasKey . "include_any" -}}
+{{-   $includeAny = index . "include_any" -}}
+{{-   if not (kindIs "slice" $includeAny) -}}
+{{-     fail "selector include_any must be a list of axis tables" -}}
+{{-   end -}}
+{{-   range $group := $includeAny -}}
+{{-     if not (kindIs "map" $group) -}}
+{{-       fail "selector include_any group must be a table of axis = [values]" -}}
+{{-     end -}}
 {{-   end -}}
 {{- end -}}
 {{- $axisNames := list "arch" "distro" "mode" "os" "privilege" "toolchains" "type" -}}
@@ -57,13 +71,19 @@
 {{- range $toolName, $enabled := $root.toolchains -}}
 {{-   if $enabled -}}{{- $enabledToolchains = append $enabledToolchains $toolName -}}{{- end -}}
 {{- end -}}
+{{- $specs := list (dict "kind" "include" "axes" $include) (dict "kind" "exclude" "axes" $exclude) -}}
+{{- range $group := $includeAny -}}
+{{-   $specs = append $specs (dict "kind" "include_any" "axes" $group) -}}
+{{- end -}}
 {{- $selected := true -}}
 {{- $denied := false -}}
-{{- range $specIdx, $spec := (list $include $exclude) -}}
-{{-   $kind := "exclude" -}}
-{{-   if eq $specIdx 0 -}}{{- $kind = "include" -}}{{- end -}}
-{{-   range $axis := sortAlpha (keys $spec) -}}
-{{-     $values := index $spec $axis -}}
+{{- $anyMatched := false -}}
+{{- range $spec := $specs -}}
+{{-   $kind := index $spec "kind" -}}
+{{-   $specAxes := index $spec "axes" -}}
+{{-   $groupMatched := true -}}
+{{-   range $axis := sortAlpha (keys $specAxes) -}}
+{{-     $values := index $specAxes $axis -}}
 {{-     if not (has $axis $axisNames) -}}
 {{-       fail (printf "selector %s: unknown axis %q (supported: %s)" $kind $axis (join ", " $axisNames)) -}}
 {{-     end -}}
@@ -88,11 +108,16 @@
 {{-       end -}}
 {{-     end -}}
 {{-     if not $values -}}{{- continue -}}{{- end -}}
-{{-     if eq $specIdx 0 -}}
-{{-       if not $matched -}}{{- $selected = false -}}{{- end -}}
-{{-     else if $matched -}}
-{{-       $denied = true -}}
+{{-     if eq $kind "exclude" -}}
+{{-       if $matched -}}{{- $denied = true -}}{{- end -}}
+{{-     else if not $matched -}}
+{{-       $groupMatched = false -}}
 {{-     end -}}
 {{-   end -}}
+{{-   if eq $kind "include" -}}
+{{-     if not $groupMatched -}}{{- $selected = false -}}{{- end -}}
+{{-   else if eq $kind "include_any" -}}
+{{-     if $groupMatched -}}{{- $anyMatched = true -}}{{- end -}}
+{{-   end -}}
 {{- end -}}
-{{- if and $selected (not $denied) -}}true{{- else -}}false{{- end -}}
+{{- if and $selected (not $denied) (or (not $includeAny) $anyMatched) -}}true{{- else -}}false{{- end -}}
