@@ -47,6 +47,14 @@ repos:
     hooks:
       - id: actionlint
         name: Lint GitHub Actions Workflows
+  - repo: https://github.com/zizmorcore/zizmor-pre-commit
+    rev: v1.33.1
+    hooks:
+      - id: zizmor
+        name: Audit GitHub Actions Security
+        # Hook default args are overridden: --no-progress keeps the progress bar
+        # out of non-TTY runs, --offline keeps the lint step network-free.
+        args: [--no-progress, --offline]
   - repo: https://github.com/google/yamlfmt
     rev: v0.21.0
     hooks:

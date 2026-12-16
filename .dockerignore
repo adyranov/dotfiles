@@ -3,6 +3,7 @@
 
 # Allow core chezmoi sources, mise config and tasks, and Bats tests
 !install.sh
+!.gitignore
 !.chezmoi*
 !.mise.toml
 !.mise/

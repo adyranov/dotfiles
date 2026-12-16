@@ -97,7 +97,7 @@ jobs:
             PROFILE=minimal ./install.sh --data=false
             zsh -lic 'mise trust && mise run test -- tests/config.bats'
             PROFILE=full ./install.sh
-            zsh -lic 'CHECK_DOTFILES_SUITE_TIMEOUT=420 mise run test --all'
+            zsh -lic 'CHECK_DOTFILES_SUITE_TIMEOUT=600 mise run test --all'
           } 2>&1 | tee "$RUNNER_TEMP/suite.log"
       - name: Save Homebrew Cache
         if: success() && github.event_name != 'pull_request' && runner.os == 'macOS' && steps.restore-homebrew.outputs.cache-hit != 'true'

@@ -1,0 +1,17 @@
+# Path-scoped Trivy skips. Each entry names the files that produce the finding, so the
+# same rule still fires on real matches elsewhere in the image. Paths are matched
+# loosely because the scan prefix depends on the container user.
+secrets:
+  # rclone ships its README with an example RSA private key; the rule that fires is
+  # `private-key`, not the AWS example key the same file also contains.
+  - id: private-key
+    paths:
+      - "**/mise/installs/rclone/*/*/README.html"
+      - "**/mise/installs/rclone/*/*/README.txt"
+misconfigurations:
+  # Vendored upstream repositories under ~/.config; their Dockerfiles are never built
+  # or run, and DS-0002 is the Dockerfile check they trip.
+  - id: DS-0002
+    paths:
+      - "**/.config/nvim/nvim-web-devicons/Dockerfile"
+      - "**/.config/zsh/plugins/zsh-autosuggestions/Dockerfile"

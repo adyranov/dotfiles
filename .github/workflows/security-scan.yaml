@@ -20,9 +20,19 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:
+      contents: read
       packages: read
       security-events: write
     steps:
+      # The ignore file is a repository file, so the scan needs it on disk: the job
+      # otherwise runs without a checkout, and trivy would look for a file that is not
+      # in the workspace. Only that file is fetched, and credentials are not persisted.
+      - name: Check out the Trivy ignore file
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .trivyignore.yaml
+          sparse-checkout-cone-mode: false
       - name: Login to GitHub Container Registry
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
@@ -38,6 +48,7 @@ jobs:
           image-ref: ghcr.io/${{ github.repository }}:${{ matrix.os }}
           scanners: vuln,secret,misconfig
           ignore-unfixed: true
+          trivyignores: .trivyignore.yaml
           vuln-type: os,library
           severity: HIGH,CRITICAL
           limit-severities-for-sarif: true

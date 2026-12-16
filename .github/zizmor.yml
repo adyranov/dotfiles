@@ -1,0 +1,26 @@
+# zizmor baseline: findings that predate the hook. This is a ratchet — delete an
+# entry when its finding is fixed; never add one to silence a new finding.
+# Ignore rules are `file:line:col` of a finding's start point; zizmor matches on
+# the workflow file name only, so a new finding elsewhere in that file still fails.
+rules:
+  artipacked:
+    ignore:
+      - ci-docker.yaml:39:9
+      - ci-host.yaml:42:9
+      - ci-wsl.yaml:16:9
+      - ci.yaml:32:9
+  # `workflow_run` in security-scan.yaml is deliberate (it needs
+  # security-events: write after CI completes) but still unsafe by default;
+  # tracked as follow-up work, not fixed here.
+  dangerous-triggers:
+    ignore:
+      - security-scan.yaml:3:1
+  self-repository:
+    ignore:
+      - ci.yaml:183:3
+      - ci.yaml:192:3
+      - ci.yaml:208:3
+  template-injection:
+    ignore:
+      - ci-docker.yaml:44:9
+      - ci-docker.yaml:60:9
