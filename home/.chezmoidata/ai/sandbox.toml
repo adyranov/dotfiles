@@ -87,9 +87,11 @@ read_file = [
   "~/.config/worktrunk/config.toml",
   "~/.gitconfig"
 ]
-# Localhost TCP ports reachable past the proxy: the engram daemon and the local
-# model gateway.
-open_port = [7437, 8321]
+# Localhost TCP ports reachable past the proxy: the Paseo daemon, the engram
+# daemon, the local model gateway and the bb server. The two app ports are the
+# literals in ai/apps.toml, repeated here because a .chezmoidata file cannot read
+# that one; a render test fails if the two sources drift.
+open_port = [6767, 7437, 8321, 38886]
 
 # Per-agent overlay: the upstream pack plus read/write paths for the dirs this
 # repo relocates (XDG config dirs, engram, codegraph). A
@@ -98,17 +100,61 @@ open_port = [7437, 8321]
 # instead of falling back to the 3 default packs; both upstream config homes
 # are granted (the macOS Application Support one is a no-op rule where it does
 # not exist).
+#
+# `deny` is the credential wall between harnesses: no agent reads another's
+# config root, so a session cannot lift the token or session another one stored.
+#
+# `pack` is both the ref `nono pull` fetches and the name the profile's `extends`
+# resolves, so it carries no version, and the pull loops take the list from this
+# table. An optional `pack_version` beside it pins the fetched ref to
+# `<pack>@<pack_version>` and leaves `pack` clean for `extends`.
+#
+# agy has no pack: Antigravity ships none, so its profile extends the built-in
+# default profile alone.
+#
+# agy offers no path override, so it creates its own state under ~/.gemini, which
+# the XDG migration symlinks into ~/.config/gemini. Seatbelt matches a path as
+# written, so the symlink needs its own grant beside the directory it points at.
+[ai.sandbox.agents.agy]
+allow = [
+  "~/Library/Application Support/antigravity",
+  "~/.config/gemini",
+  "~/.gemini"
+]
+deny = ["~/.claude", "~/.claude.json", "~/.config/claude", "~/.config/pi", "~/.pi"]
+# ~/.agents is the repo's symlink to ~/.config/agents, and the agent-skills
+# convention looks there; the link needs its own rule for the same reason as
+# ~/.gemini above.
+read = ["~/.agents", "~/.config/agents", "~/.config/dcg", "~/Library/Application Support/dcg"]
+# The token exchange for its Google sign-in, then the Code Assist channel it
+# queries for eligibility. The plain host is in the shared ai_providers group; the
+# daily channel is a sibling, not a subdomain, so it needs its own entry.
+# `www.googleapis.com` is Google's single API front door (token and quota lookups),
+# named exactly rather than wildcarded: the group rule is that a shared namespace is
+# never matched by pattern.
+allow_domain = [
+  "aicode.googleapis.com",
+  "daily-cloudcode-pa.googleapis.com",
+  "oauth2.googleapis.com",
+  "www.googleapis.com"
+]
+
 [ai.sandbox.agents.claude]
 allow = [
   "~/.codegraph",
   "~/.config/ponytail/band",
+  # The enabled plugins' in-use markers and store record: without them every start
+  # fails to mark the plugin active, while the code stays read-only on purpose.
+  "~/.local/share/claude/plugins/cache/**/.in_use",
   "~/.local/share/claude/plugins/data",
+  "~/.local/share/claude/plugins/store",
   "~/.local/share/engram",
   "~/.local/state/claude"
 ]
 # Claude locks its config dir via a sibling file; the pack only grants the
 # default ~/.claude.lock, not the relocated ~/.config/claude.lock.
 allow_file = ["~/.config/claude.lock"]
+deny = ["~/.pi", "~/.config/pi", "~/.config/gemini"]
 pack = "nolabs-ai/claude"
 read = ["~/.config/agents", "~/.config/claude-powerline", "~/.config/dcg", "~/.config/ponytail", "~/.local/share/claude", "~/Library/Application Support/dcg"]
 
@@ -129,7 +175,7 @@ allow = [
 # actually work: hash the managed pi files into read-only ~/.config/dcg/ from an
 # after-apply script and have the launcher verify them before launch, the way the
 # guard-tamper check already does.
-deny = ["~/.claude", "~/.claude.json", "~/.config/claude", "~/.config/claude/.claude.json"]
+deny = ["~/.claude", "~/.claude.json", "~/.config/claude", "~/.config/claude/.claude.json", "~/.config/gemini"]
 pack = "nolabs-ai/pi"
 read = ["~/.config/agents", "~/.config/dcg", "~/.config/ponytail", "~/Library/Application Support/dcg"]
 
@@ -402,7 +448,7 @@ upstream = "https://api.exa.ai"
 
 [ai.sandbox.credentials.github]
 # gh reads GH_TOKEN before GITHUB_TOKEN, so the phantom lands in GH_TOKEN.
-agents = ["claude", "pi"]
+agents = ["agy", "claude", "pi"]
 credential_format = "Bearer {}"
 credential_key = "env://GITHUB_TOKEN"
 env_var = "GH_TOKEN"
@@ -414,7 +460,7 @@ upstream = "https://api.github.com"
 # x-access-token:<token>, so the launcher derives GITHUB_GIT_CREDENTIAL.
 # In the sandbox git gets the phantom GH_TOKEN via the `!gh auth git-credential`
 # helper. Branch protection comes from GitHub rulesets, not this proxy.
-agents = ["claude", "pi"]
+agents = ["agy", "claude", "pi"]
 credential_key = "env://GITHUB_GIT_CREDENTIAL"
 inject_mode = "basic_auth"
 upstream = "https://github.com"

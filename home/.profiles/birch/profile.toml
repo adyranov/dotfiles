@@ -3,7 +3,7 @@ ai_accounts = ["github-copilot", "cursor"]
 corporate_ca = true
 personal_apps = false
 restricted = false
-toolchains = ["ai", "cloud", "docker", "golang", "iac", "java", "kubernetes", "node", "python", "rust", "extra", "pi", "claude"]
+toolchains = ["ai", "cloud", "docker", "golang", "iac", "java", "kubernetes", "node", "python", "rust", "extra", "pi", "paseo", "bb"]
 
 [env]
 GOPROXY = "direct"

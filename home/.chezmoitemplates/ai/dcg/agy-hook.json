@@ -1,0 +1,15 @@
+{
+  "enabled": true,
+  "PreToolUse": [
+    {
+      "hooks": [
+        {
+          "command": "\"$HOME/.config/dcg/agy-hook.sh\"",
+          "timeout": 10,
+          "type": "command"
+        }
+      ],
+      "matcher": "run_command|write_file|edit_file"
+    }
+  ]
+}

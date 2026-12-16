@@ -4,9 +4,12 @@
 # employer name. A machine with no entry picks its profile at init or from PROFILE.
 
 # Every toolchain a profile may name: the rest render false, so a template reads
-# .toolchains.<name> without a default.
+# .toolchains.<name> without a default. Only cedar and full list agy: birch's
+# Antigravity is employer-managed and minimal stays minimal.
+# The control apps ride every profile but minimal: an ephemeral or CI host is not
+# a control-app host.
 [defaults]
-toolchains = ["ai", "cloud", "docker", "golang", "iac", "java", "kubernetes", "node", "python", "rust", "extra", "pi", "claude"]
+toolchains = ["ai", "cloud", "docker", "golang", "iac", "java", "kubernetes", "node", "python", "rust", "extra", "pi", "claude", "agy", "paseo", "bb"]
 
 # TODO(owner): replace the key with the one `mise run host-id` prints on the work Mac.
 [hosts.0000000000000000]
