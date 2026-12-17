@@ -147,11 +147,13 @@ repos:
         files: ^home/private_dot_config/(exact_shell/exact_functions\.d/|exact_zsh/exact_conf\.d/.*\.zsh$)
         stages: [pre-commit]
       # The config template only renders under --init; stdin is not a TTY,
-      # so the prompts take their defaults.
+      # so the prompts take their defaults. --config points at an empty file
+      # in a temp dir: without it chezmoi reads the operator's config and
+      # runs its read-source-state hooks, which fails in a worktree sandbox.
       - id: chezmoi-init-template
         name: Validate Chezmoi Config Template
         # --source: CI has no chezmoi config, and a worktree must validate itself.
-        entry: sh -c 'chezmoi --source . execute-template --init --file home/.chezmoi.yaml.tmpl </dev/null >/dev/null'
+        entry: sh -c 'd=$(mktemp -d); touch "$d/chezmoi.yaml"; chezmoi --config "$d/chezmoi.yaml" --source . execute-template --init --file home/.chezmoi.yaml.tmpl </dev/null >/dev/null; rc=$?; rm -f "$d/chezmoi.yaml"; rmdir "$d"; exit "$rc"'
         language: system
         files: ^home/(\.chezmoi\.yaml\.tmpl$|\.chezmoitemplates/base/helpers/|\.chezmoidata/(hosts|distros)\.toml$|\.chezmoidata/ai/models\.toml$|\.profiles/[^/]+/profile\.toml$)
         pass_filenames: false
