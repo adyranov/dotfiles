@@ -70,6 +70,8 @@ read = [
   "~/.config/chezmoi",
   "~/.config/git/hooks-template",
   "~/.config/shell",
+  "~/.config/zsh/completions",
+  "~/.config/zsh/conf.d",
   "~/.local/share/cargo/bin",
   "~/.local/share/rustup"
 ]
@@ -83,7 +85,11 @@ unix_socket_dir = ["~/.local/share/ssh/agent-join"]
 # token (Keychain on the host, the GH_TOKEN phantom in the sandbox).
 # worktrunk's user config: wt refuses to run without it. Read-only on purpose —
 # a writable ~/.config/worktrunk would let an agent plant user-level hooks.
+# The managed shell rc files, per file so .zshrc.local and history stay hidden.
 read_file = [
+  "~/.bash_profile",
+  "~/.bashrc",
+  "~/.config/bash/bashrc",
   "~/.config/certificates/ca-bundle.pem",
   "~/.config/gh/config.yml",
   "~/.config/gh/hosts.yml",
@@ -99,6 +105,8 @@ read_file = [
   "~/.config/git/work",
   "~/.config/git/work-user",
   "~/.config/worktrunk/config.toml",
+  "~/.config/zsh/.zshenv",
+  "~/.config/zsh/.zshrc",
   "~/.gitconfig"
 ]
 # Localhost TCP ports reachable past the proxy: the Paseo daemon, the engram
