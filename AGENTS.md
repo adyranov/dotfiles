@@ -28,7 +28,7 @@ Topic rules live in `docs/agents/`. Read the matching file before touching these
 
 ## Commands
 
-Use **mise tasks** (`mise run ...`). Feature specs and tickets follow the issue-tracker doc `setup-matt-pocock-skills` seeds (`docs/agents/issue-tracker.md`); this repository is the exception to the usual committed `docs/specs/<feature>/`: they stay local and uncommitted under `.scratch/<feature>/` (`spec.md` and `issues/`).
+Use **mise tasks** (`mise run ...`). Feature specs and tickets are the exception to the usual committed `docs/specs/<feature>/`: they stay local and uncommitted under `.scratch/<feature>/` (`spec.md` and `issues/`).
 
 Gate: mise run check
 
