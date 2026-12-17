@@ -153,7 +153,7 @@ repos:
       - id: chezmoi-init-template
         name: Validate Chezmoi Config Template
         # --source: CI has no chezmoi config, and a worktree must validate itself.
-        entry: sh -c 'd=$(mktemp -d); touch "$d/chezmoi.yaml"; chezmoi --config "$d/chezmoi.yaml" --source . execute-template --init --file home/.chezmoi.yaml.tmpl </dev/null >/dev/null; rc=$?; rm -f "$d/chezmoi.yaml"; rmdir "$d"; exit "$rc"'
+        entry: sh -c 'd=$(mktemp -d) || exit 1; trap "rm -f \"$d/chezmoi.yaml\"; rmdir \"$d\"" EXIT; touch "$d/chezmoi.yaml"; chezmoi --config "$d/chezmoi.yaml" --source . execute-template --init --file home/.chezmoi.yaml.tmpl </dev/null >/dev/null; rc=$?; exit "$rc"'
         language: system
         files: ^home/(\.chezmoi\.yaml\.tmpl$|\.chezmoitemplates/base/helpers/|\.chezmoidata/(hosts|distros)\.toml$|\.chezmoidata/ai/models\.toml$|\.profiles/[^/]+/profile\.toml$)
         pass_filenames: false

@@ -13,8 +13,14 @@ load 'helper'
 
 # bats test_tags=slow
 @test "aggregate install smoke: enabled system, mise, and helm packages are runnable" {
-  local offenders="" key cmd list_file="$BATS_TEST_TMPDIR/packages.tsv"
-  chezmoi --config "$(render_config)" --source "$REPO_ROOT" execute-template >"$list_file" <<'TMPL'
+  local offenders="" key cmd list_file="$BATS_TEST_TMPDIR/packages.tsv" data_file="$BATS_TEST_TMPDIR/applied-data.json"
+  # The walk dereferences host.distro and iterates toolchains: this test smokes
+  # the operator's applied machine, so the render carries the applied data.
+  if ! applied_data '.' >"$data_file" 2>/dev/null; then
+    skip "no applied chezmoi config under \${XDG_CONFIG_HOME:-\$HOME/.config}/chezmoi"
+  fi
+  chezmoi --config "$(render_config)" --source "$REPO_ROOT" execute-template \
+    --override-data-file "$data_file" >"$list_file" <<'TMPL'
 {{- range $entry := includeTemplate "base/packages/walk" (dict "root" .) | mustFromJson -}}
 {{-   $pkg := $entry.pkg -}}
 {{-   $bin := printf "%s" (index $pkg "bin" | default $entry.id) -}}
