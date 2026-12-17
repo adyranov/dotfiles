@@ -1190,6 +1190,17 @@ ship_row() {
     || fail "the PR step is not the exact draft command"
   grep -qF 'never pushes, rewrites history' "$file" \
     || fail "the worker prompt disagrees with the worker brief on pushing and history"
+
+  # The worker runs the declared gate in its own worktree, and its run is
+  # evidence: the verdict is the orchestrator's gate on the merged tree.
+  grep -qF 'declared gate in its worktree before reporting done' "$file" \
+    || fail "the worker does not run the declared gate: $(grep -n 'gate' "$file")"
+  grep -qF 'gate run is evidence, not the verdict' "$file" \
+    || fail "the worker's gate run is not named as evidence"
+  grep -qF 'the one you run once on the merged tree' "$file" \
+    || fail "the merged-tree gate is not kept as the verdict"
+  ! grep -qF 'because a worktree cannot run the full gate' "$file" \
+    || fail "the old worktree-cannot-gate rule survived: $(grep -n 'cannot run the full gate' "$file")"
   grep -qF 'gh auth status' "$file" || fail "preflight does not check gh auth"
 
   # The waits, the read-backs and the cleanup ride the dispatcher, never an app CLI.
@@ -1266,7 +1277,7 @@ ship_row() {
   # name one field rather than two spellings of different fields.
   grep -qF '`**Label:** value` or `Label: value`' "$file" \
     || fail "a label is not stated as bold-or-plain"
-  grep -qF '`Blocked by`, `What to build`, `Files`, `Files to touch` and `Status`' "$file" \
+  grep -qF '`Blocked by`, `What to build`, `Files`, `Files to touch`, `Tools` and `Status`' "$file" \
     || fail "the bold-or-plain labels are not the fields the preflight reads"
   grep -qF 'None (can start immediately)' "$file" || fail "the no-dependency line is not honoured"
   grep -qF '`- [ ]`' "$file" || fail "criteria are not the checkbox items"
@@ -1286,6 +1297,22 @@ ship_row() {
   # A refusal names the ticket file and the field it lacks.
   grep -qF 'name the ticket file and the field it is missing' "$file" \
     || fail "a refusal names neither the file nor the field"
+
+  # The Tools line is a field like the others: mise tool specs, checked before
+  # any thread starts, and a missing spec is one operator install line, never
+  # a worker install.
+  grep -qF '`Tools:` line of comma-separated mise tool specs' "$file" \
+    || fail "the Tools line carries no parse rule: $(grep -n 'Tools' "$file")"
+  grep -qF 'mise where <spec>' "$file" \
+    || fail "the tool specs are not checked with mise where"
+  grep -qF 'mise install <all missing specs>' "$file" \
+    || fail "missing tool specs do not print one operator install line"
+  grep -qF 'the operator installs declared tools, never a worker' "$file" \
+    || fail "the tool refusal does not say the operator installs"
+  grep -qF 'never runs `mise install`, `mise use` or `mise trust`' "$file" \
+    || fail "the worker brief does not forbid installing or trusting tools"
+  grep -qF 'never edits mise config or state' "$file" \
+    || fail "the worker brief does not forbid editing mise config or state"
 }
 
 @test "the scratch ignore drops a feature's spec, tickets and noise, and leaves docs/specs committable" {
