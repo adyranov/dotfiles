@@ -1696,6 +1696,14 @@ PY
   render_modify_with_stdin "$REPO_ROOT/home/private_dot_config/codex/modify_private_config.toml" '' "$out/codex-empty.toml" "$data"
   python3 -c 'import sys, tomllib; c = tomllib.load(open(sys.argv[1], "rb")); assert "state" not in c["hooks"] and c["hooks"]["PreToolUse"]' \
     "$out/codex-empty.toml" || fail "an empty codex config did not render the managed hook alone"
+  # A compliant file in codex's own flat layout is emitted byte for byte.
+  local flat
+  flat="$(printf '%s\n' 'sandbox_mode = "danger-full-access"' 'approval_policy = "never"' '' '[[hooks.PreToolUse]]' \
+    'matcher = "Bash|apply_patch"' '' '[[hooks.PreToolUse.hooks]]' 'type = "command"' \
+    'command = "\"$HOME/.config/dcg/codex-hook.sh\""' 'timeout = 10' 'onFailure = "block"' '' \
+    '[hooks.state."x:pre_tool_use:0:0"]' 'trusted_hash = "sha256:abc"' '' '[tui]' 'screen_reader_detection_done = true')"
+  render_modify_with_stdin "$REPO_ROOT/home/private_dot_config/codex/modify_private_config.toml" "$flat" "$out/codex-flat.toml" "$data"
+  [ "$(cat "$out/codex-flat.toml")" = "$flat" ] || fail "a compliant codex config was reformatted: $(diff <(printf '%s\n' "$flat") "$out/codex-flat.toml")"
 
   # .claude.json: a second render over the first output is byte-identical, so an
   # apply after Claude re-indents the file shows no diff.
