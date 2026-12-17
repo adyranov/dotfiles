@@ -22,3 +22,10 @@ custom_paths = ["~/.config/dcg/packs/*.yaml"]
 "user.docker" = "deny"
 "user.iac" = "deny"
 "user.publish" = "deny"
+
+# The merge-checked delete (git branch -d / --delete) is allowed: git refuses
+# unmerged branches and the reflog keeps the commit. log is the allow-mode for
+# a single rule; the forced forms (-D, --delete --force, -f/-M/-C) are covered
+# by core.git:branch-force-delete, which keeps its deny.
+[policy.rules]
+"core.git:branch-delete" = "log"
