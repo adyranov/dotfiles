@@ -548,9 +548,11 @@ if [ "$AGENT_NAME" = pi ]; then
 fi
 
 # The codex profile grants its config root, and nono silently drops a grant
-# whose path does not exist yet.
+# whose path does not exist yet. codex's shared background server records its
+# pid through ps, a setuid binary the sandbox refuses to exec.
 if [ "$AGENT_NAME" = codex ]; then
   mkdir -p "$AGENT_CONFIG_DIR"
+  set -- --no-daemon "$@"
 fi
 
 # bb's pi bridge names its session directory with `--session-dir`; the env var is
