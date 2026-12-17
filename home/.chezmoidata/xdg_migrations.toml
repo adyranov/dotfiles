@@ -11,6 +11,7 @@
 
 [symlink_exceptions]
 ".config/claude/CLAUDE.md" = "instruction file; replacing whatever content sits here is the point"
+".config/codex/AGENTS.md" = "instruction file; replacing whatever content sits here is the point"
 ".config/docker/cli-plugins/docker-buildx" = "link to the docker-buildx binary found on PATH; no user state lives here"
 ".config/docker/cli-plugins/docker-compose" = "link to the docker-compose binary found on PATH; no user state lives here"
 ".config/gemini/AGENTS.md" = "instruction file; replacing whatever content sits here is the point"

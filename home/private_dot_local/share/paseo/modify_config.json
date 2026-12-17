@@ -51,8 +51,11 @@
 {{- /* agy speaks ACP, and its ACP server is the `agy acp` subcommand, so the
     subcommand is part of the launch. */ -}}
 {{- $harnesses = append $harnesses (dict "harness" "agy" "extends" "acp" "label" "Antigravity") -}}
+{{- /* codex extends its own built-in id, so the wrapped launch keeps Paseo's
+    codex provider shape while the command stays the launcher. */ -}}
+{{- $harnesses = append $harnesses (dict "harness" "codex" "extends" "codex" "label" "Codex") -}}
 {{- $providers := dict -}}
-{{- range $b := list "codex" "copilot" "opencode" "omp" -}}
+{{- range $b := list "copilot" "opencode" "omp" -}}
 {{-   $_ := set $providers $b (dict "enabled" false) -}}
 {{- end -}}
 {{- $profiles := list -}}

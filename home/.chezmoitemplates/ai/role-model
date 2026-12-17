@@ -1,14 +1,15 @@
 {{- /*
   role-model — the model a role runs on one harness here, and its effort.
 
-  Args (dict): root — chezmoi data root; harness — claude, pi or agy; role — the
-  role name. Output, JSON so a consumer reads fields instead of splitting a
+  Args (dict): root — chezmoi data root; harness — claude, pi, agy or codex; role
+  — the role name. Output, JSON so a consumer reads fields instead of splitting a
   string: {"model": "...", "effort": "..."}. Both keys are always present and
   empty where they do not apply, so no consumer defends against a missing one.
 
   A harness whose toolchain is off has no model: its agent files are not managed
   on this host, so a model there would only be a claim about a binary that is
-  not installed. agy names a model id with its effort baked in, never a separate effort.
+  not installed. agy names a model id with its effort baked in, never a separate
+  effort; codex states model and effort separately, claude-style.
 
   pi's empty rule: the mapping `ai/pi-baseline` derives here, and the entry's
   account decides. A mapping entry naming an account `host.ai_accounts` does not

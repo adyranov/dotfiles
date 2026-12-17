@@ -83,6 +83,12 @@ Library
 .config/gemini/**
 .gemini
 {{- end }}
+{{- /* codex has no legacy name: CODEX_HOME points at the XDG tree, so only
+       the tree itself is gated. */ -}}
+{{- if not (get .toolchains "codex" | default false) }}
+.config/codex
+.config/codex/**
+{{- end }}
 {{- /* Control apps: stop managing a live daemon's directory on a host that runs
        neither app, so apply can never prune state the app owns. The shim is the
        launch override bb's claude provider is pointed at, so it goes with bb. */ -}}

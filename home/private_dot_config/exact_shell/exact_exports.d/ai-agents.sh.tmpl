@@ -5,6 +5,9 @@
 # Claude Code: plain `claude`, the VS Code/Cursor extension, and Desktop run
 # unsandboxed and share ~/.config/claude with `agent claude` (accepted risk).
 export CLAUDE_CONFIG_DIR="${CLAUDE_CONFIG_DIR:-$XDG_CONFIG_HOME/claude}"
+# Codex: CODEX_HOME is the tool's own override, so the XDG tree needs no
+# ~/.codex compatibility symlink the way agy's ~/.gemini does.
+export CODEX_HOME="${CODEX_HOME:-$XDG_CONFIG_HOME/codex}"
 export ENGRAM_DATA_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/engram"
 export ENGRAM_PORT="${ENGRAM_PORT:-7437}"
 export ENGRAM_URL="http://127.0.0.1:${ENGRAM_PORT}"

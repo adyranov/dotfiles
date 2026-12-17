@@ -53,6 +53,7 @@
       "@HOME@/.config/chezmoi/key.txt",
       "@HOME@/.config/claude",
       "@HOME@/.config/claude/.claude.json",
+      "@HOME@/.config/codex",
       "@HOME@/.config/gemini",
       "@HOME@/.config/proton-pass-cli",
       "@HOME@/.local/share/bash",

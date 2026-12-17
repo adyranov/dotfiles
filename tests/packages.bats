@@ -149,11 +149,13 @@ TMPL
   [ "$output" = "true" ] || fail "a host data map without layers did not match its own id: $output"
 }
 
-# The package walk for the control apps and the agy harness, as "id manager package".
+# The package walk for the control apps and the harnesses, as "id manager package".
 walkControlApps() {
-  chezmoi --source "$REPO_ROOT" execute-template --override-data "$1" <<'TMPL'
+  # The purpose-built config keeps the render off the operator's own
+  # ~/.config/chezmoi, whose source path makes bare chezmoi read another tree.
+  chezmoi --config "$(render_config)" --source "$REPO_ROOT" execute-template --override-data "$1" <<'TMPL'
 {{- range $e := includeTemplate "base/packages/walk" (dict "root" .) | mustFromJson -}}
-{{- if has $e.id (list "paseo" "bb" "agy") }}{{ $e.id }} {{ $e.manager }} {{ $e.pkg.package }}
+{{- if has $e.id (list "paseo" "bb" "agy" "codex") }}{{ $e.id }} {{ $e.manager }} {{ $e.pkg.package }}
 {{ end -}}
 {{- end -}}
 TMPL
@@ -252,6 +254,16 @@ CASES
     '{"host":{"arch":"arm64","interactive":true,"personal_apps":true,"restricted":false,"type":"desktop","distro":{"family":"darwin","id":"darwin"}},"toolchains":{"agy":true,"cloud":true}}'
   ! grep -q 'antigravity' "$brewfile" || fail "the antigravity-cli cask still renders: $(cat "$brewfile")"
   grep -Fq 'cask "azure-cli"' "$brewfile" || fail "the fixture host lost its other casks: $(cat "$brewfile")"
+}
+
+@test "codex installs from mise aqua on darwin and linux" {
+  local out="$BATS_TEST_TMPDIR/codex-mise" fam
+  mkdir -p "$out"
+  for fam in darwin linux; do
+    walkControlApps "{\"host\":{\"arch\":\"amd64\",\"interactive\":true,\"personal_apps\":false,\"restricted\":false,\"type\":\"desktop\",\"distro\":{\"family\":\"$fam\",\"id\":\"$fam\"}},\"toolchains\":{\"codex\":true}}" >"$out/$fam"
+    grep -Fq 'codex mise aqua:openai/codex' "$out/$fam" \
+      || fail "the codex toolchain renders no aqua package on $fam: $(cat "$out/$fam")"
+  done
 }
 
 @test "bb's mise entry carries its trust-policy exclusion as a list, not a string" {

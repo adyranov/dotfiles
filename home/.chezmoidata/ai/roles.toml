@@ -22,7 +22,7 @@ skills = []
 [ai.roles.orchestrator]
 description = "Coordinates the session; makes small edits itself, runs multi-ticket work through the ship skill, and reconciles what comes back."
 permission = "interactive"
-runs_on = ["claude", "pi", "agy"]
+runs_on = ["claude", "pi", "agy", "codex"]
 skills = ["*"]
 
 [ai.roles.researcher]
@@ -36,7 +36,7 @@ skills = []
 description = "Judges plans, diffs, and claimed results for defects and design risk; read-only, runs nothing; at most five ranked findings with file:line evidence. Use when work needs a verdict before you act."
 mcps = ["engram"]
 permission = "askless"
-runs_on = ["agy", "claude", "pi"]
+runs_on = ["agy", "claude", "pi", "codex"]
 skills = ["code-review"]
 
 [ai.roles.worker]

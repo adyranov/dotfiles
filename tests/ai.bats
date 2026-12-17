@@ -19,6 +19,9 @@ bats_require_minimum_version 1.5.0
   if toolchain_enabled pi; then
     assert_symlink_resolves "$HOME/.config/pi/agent/AGENTS.md" "$HOME/.config/agents/AGENTS.md"
   fi
+  if toolchain_enabled codex; then
+    assert_symlink_resolves "$HOME/.config/codex/AGENTS.md" "$HOME/.config/agents/AGENTS.md"
+  fi
 }
 
 @test "all enabled agents ship read-only DCG guards and dcg denies destructive commands" {
@@ -32,6 +35,10 @@ bats_require_minimum_version 1.5.0
     assert_file_exists "$HOME/.config/dcg/claude-hook.sh"
   fi
   if toolchain_enabled pi; then assert_file_exists "$HOME/.config/dcg/pi-guard.ts"; fi
+  if toolchain_enabled codex; then
+    assert_file_exists "$HOME/.config/dcg/codex-guard.mjs"
+    assert_file_exists "$HOME/.config/dcg/codex-hook.sh"
+  fi
 
   local cmd decision
   for cmd in "rm -rf ~" "kubectl delete pod x" "git worktree remove --force wt"; do
@@ -89,7 +96,9 @@ bats_require_minimum_version 1.5.0
     "$HOME/.config/gemini/AGENTS.md" \
     "$HOME/.config/gemini/config/agents/reviewer.md" \
     "$HOME/.gemini/config/agents/reviewer.md" \
-    ".config/gemini/config/agents/worker.md"
+    ".config/gemini/config/agents/worker.md" \
+    "$HOME/.config/codex/AGENTS.md" \
+    "$HOME/.config/codex/config.toml"
   do
     run bash -c 'printf %s "$1" | node "$2"' _ "{\"tool_name\":\"Write\",\"tool_input\":{\"file_path\":\"$p\"},\"cwd\":\"$BATS_TEST_TMPDIR\"}" "$hook"
     [ "$status" -eq 2 ] || fail "protected write $p exited $status (want 2)"
@@ -112,7 +121,7 @@ bats_require_minimum_version 1.5.0
 
   # agy's agent directory is the guarded tree, not every name under its config: a
   # file beside it is an ordinary write.
-  for p in "$HOME/.config/gemini/config/agentsx.md" "$HOME/.config/gemini/config/settings.json"; do
+  for p in "$HOME/.config/gemini/config/agentsx.md" "$HOME/.config/gemini/config/settings.json" "$HOME/.config/codex/sessions/rollout.jsonl"; do
     run bash -c 'printf %s "$1" | node "$2"' _ "{\"tool_name\":\"Write\",\"tool_input\":{\"file_path\":\"$p\"},\"cwd\":\"$BATS_TEST_TMPDIR\"}" "$hook"
     [ "$status" -eq 0 ] || fail "write $p exited $status (want 0)"
   done
@@ -185,11 +194,17 @@ bats_require_minimum_version 1.5.0
   mkdir -p "$fake_home"
 
   local a
-  for a in pi claude; do
+  for a in pi claude codex; do
     run env AGENT_HOST_ROOT="$fake_home" "$bin" "$a" --print-env
     [ "$status" -eq 0 ] || fail "agent $a --print-env failed: $output"
     ! printf '%s' "$output" | grep -q 'NO_PROXY=' || fail "agent $a emitted NO_PROXY"
   done
+
+  # CODEX_HOME names the XDG tree, so a sandboxed codex and its tools read the
+  # same auth.json and config.toml the sandbox grants.
+  run env AGENT_HOST_ROOT="$fake_home" "$bin" codex --print-env
+  printf '%s\n' "$output" | grep -Fqx "export CODEX_HOME=\"$HOME/.config/codex\"" \
+    || fail "codex print_env does not set CODEX_HOME: $output"
 
   # Sessions live under the state dir, not the config root pi loads code from, and
   # pi-lens must not install tools or language servers inside the sandbox.
@@ -373,6 +388,123 @@ bats_require_minimum_version 1.5.0
   launch_unsandboxed agy --no-sandbox -- hello
   [ "$status" -eq 0 ] || fail "the launcher refused the managed hooks block: $output"
   [[ "$output" == *"agy argv"* ]] || fail "the launcher did not reach agy: $output"
+}
+
+@test "the codex guard blocks a destructive command and a protected patch and answers nothing on a benign call" {
+  require_cmd node
+  require_cmd dcg ai
+  local guard="$REPO_ROOT/home/private_dot_config/exact_dcg/codex-guard.mjs"
+  local hook="$REPO_ROOT/home/private_dot_config/exact_dcg/executable_codex-hook.sh"
+  node --check "$guard"
+  assert_file_exists "$hook"
+
+  # codex serializes tool_input.command for both guarded tools: Bash a string
+  # array, apply_patch the freeform patch text. A block verdict rides on stdout
+  # with exit 0, the agy shape, because the config's onFailure = "block" is the
+  # other lever and neither may depend on the other.
+  local destructive='{"tool_name":"Bash","tool_input":{"command":["rm","-rf","~"]},"cwd":"/tmp"}'
+  local benign='{"tool_name":"Bash","tool_input":{"command":["ls","-la"]},"cwd":"/tmp"}'
+  local patch='{"tool_name":"apply_patch","tool_input":{"command":"*** Begin Patch\n*** Update File: /repo/.git/config\n@@\n-old\n+new\n*** End Patch"},"cwd":"/tmp"}'
+
+  run bash -c 'printf %s "$1" | "$2" "$3"' _ "$destructive" "$BASH" "$hook"
+  [ "$status" -eq 0 ] || fail "a blocked command exited $status (want 0): $output"
+  printf '%s' "$output" | jq -e '.decision == "block"' >/dev/null \
+    || fail "the guard allowed a destructive command: $output"
+
+  run bash -c 'printf %s "$1" | "$2" "$3"' _ "$patch" "$BASH" "$hook"
+  [ "$status" -eq 0 ] || fail "a blocked patch exited $status (want 0): $output"
+  printf '%s' "$output" | jq -e '.decision == "block"' >/dev/null \
+    || fail "the guard allowed a patch write to git's config: $output"
+
+  run bash -c 'printf %s "$1" | "$2" "$3"' _ "$benign" "$BASH" "$hook"
+  [ "$status" -eq 0 ] || fail "a benign command exited $status (want 0): $output"
+  [ "$(printf '%s' "$output" | jq -r '.decision // ""')" = "" ] \
+    || fail "the guard answered a benign command with a verdict: $output"
+
+  # Malformed input and a missing runtime both fail open upstream, so each must
+  # come back as a block with exit 0.
+  run bash -c 'printf "not-json" | "$1" "$2"' _ "$BASH" "$hook"
+  [ "$status" -eq 0 ] || fail "malformed stdin exited $status (want 0): $output"
+  printf '%s' "$output" | jq -e '.decision == "block"' >/dev/null \
+    || fail "malformed stdin did not come back as a block: $output"
+
+  local nobin="$BATS_TEST_TMPDIR/nobin" empty="$BATS_TEST_TMPDIR/empty-data"
+  mkdir -p "$nobin" "$empty"
+  run bash -c 'printf %s "$1" | env PATH="$2" XDG_DATA_HOME="$3" "$4" "$5"' _ "$benign" "$nobin" "$empty" "$BASH" "$hook"
+  [ "$status" -eq 0 ] || fail "missing node exited $status (want 0): $output"
+  printf '%s' "$output" | jq -e '.decision == "block"' >/dev/null \
+    || fail "a missing node did not come back as a block: $output"
+
+  # A guard that crashes must still produce the verdict the wrapper prints itself.
+  local fake="$BATS_TEST_TMPDIR/codex-hook"
+  mkdir -p "$fake"
+  cp "$hook" "$fake/codex-hook.sh"
+  printf 'process.exit(1);\n' >"$fake/codex-guard.mjs"
+  run bash -c 'printf %s "$1" | "$2" "$3"' _ "$benign" "$BASH" "$fake/codex-hook.sh"
+  [ "$status" -eq 0 ] || fail "a failing guard exited $status (want 0): $output"
+  printf '%s' "$output" | jq -e '.decision == "block"' >/dev/null \
+    || fail "a failing guard did not come back as a block: $output"
+}
+
+@test "agent codex refuses to start unless config.toml runs the guard wrapper" {
+  require_cmd node
+  launcher_fixture
+  local xdg="$BATS_TEST_TMPDIR/xdg"
+  local cfg="$xdg/codex/config.toml"
+  # The wrapper is stubbed to answer nothing: this test is the wiring check, and
+  # the codex guard test above owns the verdicts.
+  printf '// guard\n' >"$xdg/dcg/codex-guard.mjs"
+  printf '#!/bin/sh\nexit 0\n' >"$xdg/dcg/codex-hook.sh"
+  printf '#!/bin/sh\nprintf "codex argv %%s\\n" "$*"\n' >"$BATS_TEST_TMPDIR/bin/codex"
+  chmod +x "$xdg/dcg/codex-hook.sh" "$BATS_TEST_TMPDIR/bin/codex"
+  git -C "$BATS_TEST_TMPDIR" init -q repo
+  cd "$BATS_TEST_TMPDIR/repo"
+
+  # codex reads hooks only from its config.toml, so a missing one starts it
+  # unguarded.
+  launch_unsandboxed codex --no-sandbox -- hello
+  [ "$status" -ne 0 ] || fail "the launcher started codex with no config.toml: $output"
+  [[ "$output" == *"$cfg"* ]] || fail "the refusal must name the config file: $output"
+
+  # A config.toml that does not run the wrapper leaves the guard unwired.
+  mkdir -p "${cfg%/*}"
+  printf '%s\n' 'sandbox_mode = "danger-full-access"' >"$cfg"
+  launch_unsandboxed codex --no-sandbox -- hello
+  [ "$status" -ne 0 ] || fail "the launcher started codex with no codex-hook.sh entry: $output"
+  [[ "$output" == *"$cfg"* && "$output" == *"codex-hook.sh"* ]] \
+    || fail "the refusal must name the config file and the entry: $output"
+
+  # The managed shape carries the wrapper: this step passes.
+  printf '%s\n' '[[hooks.PreToolUse]]' 'matcher = "Bash|apply_patch"' '[[hooks.PreToolUse.hooks]]' 'type = "command"' 'command = "\"$HOME/.config/dcg/codex-hook.sh\""' 'onFailure = "block"' >"$cfg"
+  launch_unsandboxed codex --no-sandbox -- hello
+  [ "$status" -eq 0 ] || fail "the launcher refused the managed hooks entry: $output"
+  [[ "$output" == *"codex argv"* ]] || fail "the launcher did not reach codex: $output"
+}
+
+@test "agent codex rewrites --thinking to codex's reasoning-effort override" {
+  require_cmd node
+  launcher_fixture
+  printf '// guard\n' >"$BATS_TEST_TMPDIR/xdg/dcg/codex-guard.mjs"
+  printf '#!/bin/sh\nexit 0\n' >"$BATS_TEST_TMPDIR/xdg/dcg/codex-hook.sh"
+  printf '#!/bin/sh\nprintf "codex argv %%s\\n" "$*"\n' >"$BATS_TEST_TMPDIR/bin/codex"
+  chmod +x "$BATS_TEST_TMPDIR/xdg/dcg/codex-hook.sh" "$BATS_TEST_TMPDIR/bin/codex"
+  git -C "$BATS_TEST_TMPDIR" init -q repo
+  cd "$BATS_TEST_TMPDIR/repo"
+  mkdir -p "$BATS_TEST_TMPDIR/xdg/codex"
+  printf '%s\n' '[[hooks.PreToolUse]]' '[[hooks.PreToolUse.hooks]]' 'command = "codex-hook.sh"' >"$BATS_TEST_TMPDIR/xdg/codex/config.toml"
+
+  # codex has no --thinking flag; the launcher turns the pair into the -c
+  # override codex reads and forwards --model untouched.
+  launch_unsandboxed codex --no-sandbox --model gpt-6.2-sol --thinking high -- hello
+  [ "$status" -eq 0 ] || fail "the codex launch failed: $output"
+  [[ "$output" == *'-c model_reasoning_effort="high"'* ]] \
+    || fail "--thinking was not rewritten to the effort override: $output"
+  [[ "$output" == *"--model gpt-6.2-sol"* ]] || fail "--model did not reach codex: $output"
+  [[ "$output" != *"--thinking"* ]] || fail "codex received the --thinking flag it does not have: $output"
+
+  # A bare --thinking with no level is refused, not silently dropped.
+  launch_unsandboxed codex --no-sandbox --thinking
+  [ "$status" -ne 0 ] || fail "--thinking without a level was accepted: $output"
 }
 
 # bats test_tags=slow
@@ -563,7 +695,7 @@ bats_require_minimum_version 1.5.0
   ' _ "$comp"
   [ "$status" -eq 0 ] || fail "agent completion offered no candidates: $output"
   local c
-  for c in pi claude cc agy; do
+  for c in pi claude cc agy codex; do
     printf '%s\n' "$output" | grep -qx "$c" || fail "completion lost the $c candidate: $output"
   done
   for c in omp oc opencode; do
