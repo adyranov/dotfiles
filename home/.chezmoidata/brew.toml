@@ -54,7 +54,7 @@ stats = { description = "Menu bar system monitor", name = "Stats", url = "https:
 syncthing-app = { description = "Peer-to-peer file sync", name = "Syncthing", url = "https://syncthing.net" }
 telegram-desktop = { description = "Telegram client", name = "Telegram Desktop", url = "https://desktop.telegram.org" }
 # Thaw 3 (the plain `thaw` cask) requires Golden Gate; this host runs macOS 26, which
-# upstream serves as Thaw 2 from its tap (docs/VERSIONS.md, cask depends_on :tahoe).
+# upstream serves as Thaw 2 from its tap (the cask pins depends_on :tahoe).
 "thaw-app/tap/thaw@2" = { description = "Menu bar manager", name = "Thaw 2", url = "https://github.com/thaw-app/Thaw" }
 tinymediamanager = { description = "Media file organizer", name = "tinyMediaManager", url = "https://www.tinymediamanager.org" }
 tor-browser = { description = "Privacy browser", name = "Tor Browser", url = "https://www.torproject.org" }
