@@ -1100,29 +1100,41 @@ ship_row() {
 }
 
 # bats test_tags=slow
-@test "the ship skill names both app ports and both daemon-start refusals" {
-  local file="$BATS_TEST_TMPDIR/ship-apps.md" paseo bb
-  render_with_data "$REPO_ROOT/home/private_dot_config/exact_agents/exact_skills/ship/SKILL.md.tmpl" "$file"
+# The skill itself names no ports any more: the one rendered file carries them,
+# and each adapter owns its daemon-start refusal and its schema route.
+# bats test_tags=slow
+@test "the ship skill's rendered config names both app ports and each adapter refuses with its start command" {
+  local ship="$REPO_ROOT/home/private_dot_config/exact_agents/exact_skills/ship" file="$BATS_TEST_TMPDIR/ship-config.env" paseo bb
+  render_with_data "$ship/config.env.tmpl" "$file"
   paseo="$(chezmoi --source "$REPO_ROOT" data | jq -r '.ai.apps.paseo.port')"
   bb="$(chezmoi --source "$REPO_ROOT" data | jq -r '.ai.apps.bb.port')"
   [ "$paseo" != null ] && [ "$bb" != null ] || fail "ai/apps.toml names no app ports"
-  grep -Fq "127.0.0.1:$paseo" "$file" || fail "the skill does not name Paseo's port $paseo"
-  grep -Fq "127.0.0.1:$bb" "$file" || fail "the skill does not name bb's port $bb"
+  grep -Fq "SHIP_PASEO_PORT:=$paseo" "$file" || fail "the rendered config.env does not name Paseo's port $paseo: $(cat "$file")"
+  grep -Fq "SHIP_BB_PORT:=$bb" "$file" || fail "the rendered config.env does not name bb's port $bb: $(cat "$file")"
+
   # Each no-daemon refusal prints a start command: Paseo's is confirmed against its
   # CLI, bb's is whatever `bb --help` names rather than a guessed verb.
-  awk '/refuse/ && /paseo daemon start/ {p = 1} /refuse/ && /bb --help/ {b = 1} END {exit !(p && b)}' "$file" \
-    || fail "the refusal does not print both daemon-start commands: $(grep refuse "$file")"
+  grep -Fq 'paseo daemon start' "$ship/scripts/apps/executable_paseo.sh" \
+    || fail "the paseo adapter does not print Paseo's start command"
+  grep -Fq 'bb --help' "$ship/scripts/apps/executable_bb.sh" \
+    || fail "the bb adapter does not point at the verb bb --help names"
+
+  # Paseo takes the schema natively; bb has no such flag and folds it into the prompt.
+  grep -Fq -- '--output-schema' "$ship/scripts/apps/executable_paseo.sh" \
+    || fail "the paseo adapter does not attach the output schema"
+  grep -Fq 'Reply with exactly this JSON' "$ship/scripts/apps/executable_bb.sh" \
+    || fail "the bb adapter does not fold the schema into the prompt"
 }
 
-@test "the ship prompt carries each role's route flags, the verdict schema, the gate, the repair branch and the draft PR" {
+@test "the ship prompt carries the ship-app route flags, the verdict schema, the gate, the repair branch and the draft PR" {
   local file="$BATS_TEST_TMPDIR/ship-route.md" tmpl="$REPO_ROOT/home/private_dot_config/exact_agents/exact_skills/ship/SKILL.md.tmpl" limit
   # A pi-only host whose derived baseline is `fast`: every row is a pi mapping, so
-  # each names the model id and the thinking level its start command passes.
+  # each names the model id and the thinking level the spawn passes.
   render_with_data "$tmpl" "$file" \
     '{"host":{"ai_accounts":["github-copilot","cursor"]},"toolchains":{"pi":true,"claude":false,"agy":false}}'
 
   # A pi row splits into the flags it becomes: provider-qualified model id,
-  # thinking level. The start command passes both, so a row is never optional.
+  # thinking level. The spawn passes both, so a row is never optional.
   [ "$(ship_row "$file" orchestrator 3)" = github-copilot/gpt-6.2-sol ] \
     || fail "the orchestrator row is not the pi mapping's model id: $(grep '^| `orchestrator`' "$file")"
   [ "$(ship_row "$file" orchestrator 4)" = high ] \
@@ -1131,26 +1143,24 @@ ship_row() {
     || fail "the reviewer row is not the pi mapping's model id: $(grep '^| `reviewer`' "$file")"
   [ "$(ship_row "$file" reviewer 4)" = high ] \
     || fail "the reviewer row is not the pi mapping's thinking level: $(grep '^| `reviewer`' "$file")"
-  grep -qF -- '--model <model> --thinking <thinking>' "$file" \
-    || fail "the start command passes neither the model nor the thinking: $(grep -n 'paseo run' "$file")"
+
+  # The start is one dispatcher call carrying the row's flags and its own branch.
+  grep -qF -- 'ship-app spawn --role <role> --harness <harness> --model <model> --effort <effort>' "$file" \
+    || fail "the spawn does not carry the route flags: $(grep -n 'ship-app spawn' "$file")"
+  grep -qF -- '--branch ship/<ticket>' "$file" || fail "the spawn does not name the ticket's branch"
 
   # The verdicts arrive in the schema rather than in prose.
-  grep -qF -- "--output-schema" "$file" || fail "no thread gets an output schema"
-  grep -qF 'start a checker or reviewer thread' "$file" \
-    || fail "the schema is not attached to both verdict threads: $(grep -n 'output-schema' "$file")"
+  grep -qF -- '--schema-file' "$file" || fail "no thread gets an output schema"
   grep -qF 'treat it as a block' "$file" \
     || fail "an ignored schema is not treated as a block"
 
   # The orchestrator gates, repairs on a branch of its own and PRs.
   grep -qF '( cd <gate worktree> && <gate command> ); status=$?' "$file" \
     || fail "the orchestrator does not run the gate and keep its status"
-  grep -qF 'git worktree remove --force <gate worktree>' "$file" \
-    || fail "the gate worktree is not removed"
   grep -qF 'git worktree remove <path>' "$file" || fail "the verdict worktrees are not removed"
-  grep -qF -- '--label ship-run=<run id> --label role=<role>' "$file" \
-    || fail "a started thread carries no run and role label"
-  grep -qF 'paseo wait <id> --timeout <seconds>' "$file" || fail "the wait takes no remaining budget"
-  grep -qF 'paseo delete <id>' "$file" || fail "a run's threads are never deleted"
+  # The forced removal is gone: what will not come off cleanly is reported, never forced.
+  ! grep -qF 'git worktree remove --force <gate worktree>' "$file" \
+    || fail "the gate worktree removal is forced again: $(grep -n 'remove --force' "$file")"
   grep -qF 'ship/<ticket>-r1' "$file" || fail 'a repair does not branch ship/<ticket>-r1'
   grep -qF 'git merge --abort' "$file" || fail "a merge conflict leaves the tree dirty"
   grep -qF 'gh pr create --draft --base <base> --head <branch>' "$file" \
@@ -1158,7 +1168,20 @@ ship_row() {
   grep -qF 'never pushes, rewrites history' "$file" \
     || fail "the worker prompt disagrees with the worker brief on pushing and history"
   grep -qF 'gh auth status' "$file" || fail "preflight does not check gh auth"
-  grep -qF -- '--env SHIP_APP=paseo' "$file" || fail "a started thread does not carry SHIP_APP"
+
+  # The waits, the read-backs and the cleanup ride the dispatcher, never an app CLI.
+  grep -qF 'ship-app wait <id> --timeout <seconds>' "$file" || fail "the wait takes no remaining budget"
+  grep -qF 'ship-app delete <id>' "$file" || fail "a run's threads are never deleted"
+  ! grep -qE 'paseo (run|wait|logs|stop|delete|ls|inspect|daemon|status)' "$file" \
+    || fail "the skill still runs a paseo command: $(grep -n 'paseo ' "$file")"
+  ! grep -qF 'bb thread' "$file" || fail "the skill still runs a bb command: $(grep -n 'bb thread' "$file")"
+  ! grep -qF 'bb --help' "$file" || fail "the skill still fills a table from bb --help: $(grep -n 'bb --help' "$file")"
+
+  # The git steps stay in the forms the sandbox guard allows: nothing bypasses the
+  # hooks and nothing discards work.
+  ! grep -qF 'core.hooksPath' "$file" || fail "a git step bypasses the hooks: $(grep -n 'core.hooksPath' "$file")"
+  ! grep -qF 'branch -D' "$file" || fail "a git step discards a branch: $(grep -n 'branch -D' "$file")"
+  ! grep -qF 'worktree prune' "$file" || fail "a git step prunes worktrees behind the report: $(grep -n 'worktree prune' "$file")"
 
   # A local tracker is uncommitted, so its text travels in the prompt: the ticket
   # and its criteria to the worker and the checker, the spec to the reviewer.
@@ -1193,7 +1216,7 @@ ship_row() {
   # re-runs a ticket's own test before accepting that ticket's pass.
   grep -qF 'read back which model it actually ran' "$file" \
     || fail "a started thread's model is not read back"
-  grep -qF 'paseo logs <id> --tail 40' "$file" || fail "the model read-back has no fallback verb"
+  grep -qF 'ship-app model <id>' "$file" || fail "the model read-back has no verb"
   grep -qF 'Silent model substitution' "$file" || fail "the model read-back does not say why"
   grep -qF "re-run that ticket's own test command" "$file" \
     || fail "a worker's pass is accepted without re-running its test"
