@@ -1929,8 +1929,8 @@ with open(sys.argv[2], "w") as f:
 # bats test_tags=slow
 @test "every agent profile carries both control-app ports, from ai/apps.toml" {
   local agent out ports data
-  ports="$(chezmoi --source "$REPO_ROOT" data | jq -c '[.ai.apps.paseo.port, .ai.apps.bb.port]')"
-  [ "$ports" != "[null,null]" ] || fail "ai/apps.toml names no app ports"
+  ports="$(chezmoi --source "$REPO_ROOT" data | jq -c '[.ai.apps.paseo.port, .ai.apps.bb.port, .ai.apps.bb.host_daemon_port]')"
+  ! jq -e 'index(null)' <<<"$ports" >/dev/null || fail "ai/apps.toml is missing an app port: $ports"
   data='{"host":{"arch":"arm64","distro":{"family":"darwin","id":"darwin"},"ai_accounts":[]}}'
   for agent in claude pi agy; do
     out="$BATS_TEST_TMPDIR/app-ports-${agent}.json"
@@ -1940,6 +1940,26 @@ with open(sys.argv[2], "w") as f:
       | all($want[]; . as $p | $got | index($p) != null)
       and ($got | index(7437) != null) and ($got | index(8321) != null)' "$out" >/dev/null \
       || fail "$agent cannot reach a control app or lost a sandbox port: $(jq -c '.network.open_port' "$out"), want $ports"
+  done
+}
+
+@test "agents read chezmoi config, Homebrew and rustup, never the age key, on any OS" {
+  local agent out family data
+  for family in darwin:darwin linux:ubuntu; do
+    data="{\"host\":{\"arch\":\"arm64\",\"distro\":{\"family\":\"${family%%:*}\",\"id\":\"${family##*:}\"},\"ai_accounts\":[]}}"
+    for agent in claude pi agy; do
+      out="$BATS_TEST_TMPDIR/shared-read-${agent}-${family%%:*}.json"
+      render_with_data "$REPO_ROOT/home/private_dot_config/nono/exact_profiles/${agent}.json.tmpl" "$out" "$data"
+      jq -e --arg home "$HOME" --arg fam "${family%%:*}" '.filesystem as $f
+        | ($f.read | index("/usr/local/Homebrew") != null)
+        and ($f.read | index($home + "/.local/share/rustup") != null)
+        and ($f.read | index($home + "/.local/share/cargo/bin") != null)
+        and (if $fam == "darwin"
+          then ($f.read | index($home + "/.config/chezmoi") != null)
+            and ($f.deny | index($home + "/.config/chezmoi/key.txt") != null)
+          else ([$f.read[]?, $f.read_file[]?] | index($home + "/.config/chezmoi") == null) end)' "$out" >/dev/null \
+        || fail "$agent on ${family%%:*} grants the wrong shared reads: $(jq -c '.filesystem | {read, deny}' "$out")"
+    done
   done
 }
 

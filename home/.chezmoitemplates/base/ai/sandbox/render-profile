@@ -15,6 +15,14 @@
 {{-   if and (or (eq $k "deny") (eq $k "unix_socket_dir")) (ne $root.host.distro.family "darwin") -}}{{- continue -}}{{- end -}}
 {{-   $paths := list -}}
 {{-   range $p := concat (index $s $k | default list) (index $a $k | default list) -}}
+{{- /* Landlock has no deny, so off macOS a grant above a denied path would expose it. */ -}}
+{{-     $covers := false -}}
+{{-     if ne $root.host.distro.family "darwin" -}}
+{{-       range $d := concat (index $s "deny" | default list) (index $a "deny" | default list) -}}
+{{-         if hasPrefix (printf "%s/" (trimSuffix "/" $p)) $d -}}{{- $covers = true -}}{{- end -}}
+{{-       end -}}
+{{-     end -}}
+{{-     if $covers -}}{{- continue -}}{{- end -}}
 {{-     $paths = append $paths (ternary (printf "%s/%s" $home (trimPrefix "~/" $p)) $p (hasPrefix "~/" $p)) -}}
 {{-   end -}}
 {{-   if and (eq $k "read") (eq $root.host.distro.family "darwin") (has "macports" (get $root.host.distro "layers" | default list)) -}}

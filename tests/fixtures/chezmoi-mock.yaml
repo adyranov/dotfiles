@@ -1,0 +1,47 @@
+data:
+  brew:
+    path: "/home/linuxbrew/.linuxbrew/bin/brew"
+  personal:
+    email: "change.me@example.com"
+    name: "Change Me"
+  gpg:
+    sign: ""
+    encrypt: ""
+  host:
+    arch: "amd64"
+    distro:
+      family: "linux"
+      id: "ubuntu"
+      layers:
+        - "ubuntu"
+    home: "${HOME}"
+    source: "${SOURCE}/home"
+    type: "desktop"
+    ai_accounts: []
+    personal_apps: false
+    interactive: false
+    restricted: false
+    corporate_ca: false
+    llm_engine: "llamacpp"
+  profile:
+    name: "minimal"
+    dir: "${SOURCE}/home/.profiles/minimal"
+  secrets:
+    age: false
+  toolchains:
+    agy: true
+    ai: true
+    bb: true
+    claude: true
+    cloud: true
+    docker: true
+    extra: true
+    golang: true
+    iac: true
+    java: true
+    kubernetes: true
+    node: true
+    paseo: true
+    pi: true
+    python: true
+    rust: true

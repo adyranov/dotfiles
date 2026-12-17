@@ -46,6 +46,7 @@ deny_vars = [
 deny = [
   "~/.cache/carapace",
   "~/.config/Bitwarden CLI",
+  "~/.config/chezmoi/key.txt",
   "~/.config/bws",
   "~/.config/proton-pass-cli",
   "~/.local/share/bash",
@@ -57,8 +58,21 @@ deny = [
 ]
 # Built-in nono profiles every agent profile extends after its pack.
 extends = ["mise-dev"]
-# Shared directories every agent may read: git's empty init.templateDir.
-read = ["~/.config/git/hooks-template"]
+# Shared directories every agent may read: git's empty init.templateDir; chezmoi's
+# config, without its age key, so `chezmoi data` and the render tests run; and the
+# rustup toolchain mise's rust install symlinks into, which mise otherwise sees as
+# missing and tries to reinstall on every `mise run`. Intel Homebrew's own tree,
+# which `brew` links to: without it chezmoi's pre-read hook finds no brew. The
+# rendered shell config and the ~/.agents link, which the applied-state tests read.
+read = [
+  "/usr/local/Homebrew",
+  "~/.agents",
+  "~/.config/chezmoi",
+  "~/.config/git/hooks-template",
+  "~/.config/shell",
+  "~/.local/share/cargo/bin",
+  "~/.local/share/rustup"
+]
 # A host is reachable only through a control master the operator opened outside the
 # sandbox, so this grants those hosts and nothing else; base section, every profile gets it.
 unix_socket_dir = ["~/.local/share/ssh/agent-join"]
@@ -88,10 +102,10 @@ read_file = [
   "~/.gitconfig"
 ]
 # Localhost TCP ports reachable past the proxy: the Paseo daemon, the engram
-# daemon, the local model gateway and the bb server. The two app ports are the
-# literals in ai/apps.toml, repeated here because a .chezmoidata file cannot read
-# that one; a render test fails if the two sources drift.
-open_port = [6767, 7437, 8321, 38886]
+# daemon, the local model gateway, the bb server and bb's host daemon. The app
+# ports are the literals in ai/apps.toml, repeated here because a .chezmoidata
+# file cannot read that one; a render test fails if the two sources drift.
+open_port = [6767, 7437, 8321, 38886, 38887]
 
 # Per-agent overlay: the upstream pack plus read/write paths for the dirs this
 # repo relocates (XDG config dirs, engram, codegraph). A

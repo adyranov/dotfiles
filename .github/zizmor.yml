@@ -17,9 +17,9 @@ rules:
       - security-scan.yaml:3:1
   self-repository:
     ignore:
-      - ci.yaml:183:3
-      - ci.yaml:192:3
-      - ci.yaml:208:3
+      - ci.yaml:139:11
+      - ci.yaml:152:11
+      - ci.yaml:164:11
   template-injection:
     ignore:
       - ci-docker.yaml:44:9
