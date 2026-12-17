@@ -1987,20 +1987,15 @@ with open(sys.argv[2], "w") as f:
   done
   ! grep -qE '^\.codex' "$ignore" || fail "the ignore list manages a ~/.codex codex never gets"
 
-  # agy rides on the personal Mac and the everything host: the work Mac's
-  # Antigravity is employer-managed, and minimal stays minimal. codex rides the
-  # everything host only until a host with the binary confirms the wiring.
+  # agy and codex ride on the personal Mac and the everything host: the work
+  # Mac's Antigravity is employer-managed, and minimal stays minimal.
   for profile in cedar:true full:true birch:false minimal:false; do
     rendered="$(PROFILE="${profile%%:*}" DOTFILES_MACHINE_ID="unregistered-machine" config_render)" \
       || fail "the ${profile%%:*} config render failed"
-    [ "$(printf '%s\n' "$rendered" | yq -r '.data.toolchains.agy')" = "${profile##*:}" ] \
-      || fail "the ${profile%%:*} profile renders agy wrong: $(printf '%s\n' "$rendered" | yq -r '.data.toolchains.agy')"
-  done
-  for profile in cedar:false full:true birch:false minimal:false; do
-    rendered="$(PROFILE="${profile%%:*}" DOTFILES_MACHINE_ID="unregistered-machine" config_render)" \
-      || fail "the ${profile%%:*} config render failed"
-    [ "$(printf '%s\n' "$rendered" | yq -r '.data.toolchains.codex')" = "${profile##*:}" ] \
-      || fail "the ${profile%%:*} profile renders codex wrong: $(printf '%s\n' "$rendered" | yq -r '.data.toolchains.codex')"
+    for tc in agy codex; do
+      [ "$(printf '%s\n' "$rendered" | yq -r ".data.toolchains.$tc")" = "${profile##*:}" ] \
+        || fail "the ${profile%%:*} profile renders $tc wrong: $(printf '%s\n' "$rendered" | yq -r ".data.toolchains.$tc")"
+    done
   done
 }
 
