@@ -1480,3 +1480,44 @@ agent_ssh_run() {
   [ "$status" -eq 0 ] || fail "--list on a missing directory exited $status: $stderr"
   [ -z "$output" ] || fail "--list printed a missing directory: $output"
 }
+
+@test "the codex guard checks a patch's Move to target and fails closed on unreadable payloads" {
+  require_cmd node
+  require_cmd dcg ai
+  local guard="$REPO_ROOT/home/private_dot_config/exact_dcg/codex-guard.mjs"
+  local hook="$REPO_ROOT/home/private_dot_config/exact_dcg/executable_codex-hook.sh"
+
+  # A move's target is a write: it goes through the same write-axis floors as
+  # an Update or Add header.
+  local move_cfg move_hook
+  move_cfg='{"tool_name":"apply_patch","tool_input":{"command":"*** Begin Patch\n*** Update File: tmp.txt\n*** Move to: ~/.config/codex/config.toml\n*** End Patch"},"cwd":"/tmp"}'
+  move_hook='{"tool_name":"apply_patch","tool_input":{"command":"*** Begin Patch\n*** Update File: tmp.txt\n*** Move to: .git/hooks/pre-commit\n*** End Patch"},"cwd":"/tmp"}'
+  run bash -c 'printf %s "$1" | "$2" "$3"' _ "$move_cfg" "$BASH" "$hook"
+  [ "$status" -eq 0 ] || fail "the move-to-config patch exited $status (want 0): $output"
+  printf '%s' "$output" | jq -e '.decision == "block"' >/dev/null \
+    || fail "the guard allowed a move onto codex's config.toml: $output"
+  run bash -c 'printf %s "$1" | "$2" "$3"' _ "$move_hook" "$BASH" "$hook"
+  [ "$status" -eq 0 ] || fail "the move-to-hook patch exited $status (want 0): $output"
+  printf '%s' "$output" | jq -e '.decision == "block"' >/dev/null \
+    || fail "the guard allowed a move onto git's hooks dir: $output"
+
+  # Fail closed: an unreadable Bash payload never reaches dcg (which answers
+  # allow for a non-string), and a tool_name the matcher should not have routed
+  # here blocks instead of exiting 0 silently.
+  local bad_command='{"tool_name":"Bash","tool_input":{"command":{"rm":"-rf ~"}},"cwd":"/tmp"}'
+  local no_command='{"tool_name":"Bash","cwd":"/tmp"}'
+  local unknown_tool='{"tool_name":"WebSearch","tool_input":{"query":"x"}}'
+  local payload
+  for payload in "$bad_command" "$no_command" "$unknown_tool"; do
+    run bash -c 'printf %s "$1" | "$2" "$3"' _ "$payload" "$BASH" "$hook"
+    [ "$status" -eq 0 ] || fail "an unreadable payload exited $status (want 0): $output"
+    printf '%s' "$output" | jq -e '.decision == "block"' >/dev/null \
+      || fail "the guard allowed an unreadable payload ($payload): $output"
+  done
+
+  # The benign call still answers nothing.
+  local benign='{"tool_name":"Bash","tool_input":{"command":["ls","-la"]},"cwd":"/tmp"}'
+  run bash -c 'printf %s "$1" | "$2" "$3"' _ "$benign" "$BASH" "$hook"
+  [ "$status" -eq 0 ] || fail "a benign command exited $status (want 0): $output"
+  [ -z "$output" ] || fail "the guard answered a benign command: $output"
+}

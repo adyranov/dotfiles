@@ -421,10 +421,23 @@ claude)
           __val="${__front#--settings=}"
         fi
         command -v jq >/dev/null 2>&1 || die "merging a caller's --settings with the guardrails requires jq"
-        if [ -f "$__val" ]; then
-          __extra=$(printf '%s' "$__extra" | jq -c --slurpfile v "$__val" '. + $v') || die "--settings file is not JSON: $__val"
+        # The managed manifest carries the forbiddenKeys list; the guardrail
+        # overlay's own key names are stripped too, whatever the manifest says.
+        __manifest="$CONFIG_HOME/dcg/claude-managed.json"
+        if [ -f "$__manifest" ]; then
+          __strip=$(jq -c '(.forbiddenKeys // []) + ["hooks", "permissions", "mcpServers", "env", "sandbox"]' "$__manifest") ||
+            die "unreadable forbiddenKeys manifest: $__manifest"
         else
-          __extra=$(printf '%s' "$__extra" | jq -c --argjson v "$__val" '. + [$v]') || die "--settings value is not JSON"
+          __strip='["apiKeyHelper","awsAuthRefresh","awsCredentialExport","disabledMcpjsonServers","enableAllProjectMcpServers","enabledMcpjsonServers","fileSuggestion","gcpAuthRefresh","otelHeadersHelper","proxyAuthHelper","subagentStatusLine","hooks","permissions","mcpServers","env","sandbox"]'
+        fi
+        # del() needs a static path, so the strip rides a reduce chain over each
+        # element of the array --slurpfile/--argjson wrap the caller value in.
+        if [ -f "$__val" ]; then
+          __extra=$(printf '%s' "$__extra" | jq -c --slurpfile v "$__val" --argjson k "$__strip" \
+            '(. + $v) | .[] |= (reduce $k[] as $x (.; del(.[$x])))') || die "--settings file is not JSON: $__val"
+        else
+          __extra=$(printf '%s' "$__extra" | jq -c --argjson v "$__val" --argjson k "$__strip" \
+            '(. + [$v]) | .[] |= (reduce $k[] as $x (.; del(.[$x])))') || die "--settings value is not JSON"
         fi
         ;;
       *)

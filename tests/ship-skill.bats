@@ -189,3 +189,38 @@ ship_log_has() { grep -qF -e "$1" "$BATS_TEST_TMPDIR/app.log" 2>/dev/null; }
   [ "$status" -eq 0 ] || fail "model failed: $output"
   [ "$output" = "bb-model-9" ] || fail "the model read-back is not the thread's: $output"
 }
+
+@test "the bb adapter maps harness names to bb provider ids" {
+  ship_stub_bin
+  local prompt="$BATS_TEST_TMPDIR/prompt.txt"
+  ship_write "$prompt" 'brief and ticket'
+
+  export SHIP_APP=bb SHIP_STUB_BB_UP=0
+  ship_app spawn --role worker --harness agy --base feat/x --branch ship/05 \
+    --title ship-05 --prompt-file "$prompt"
+  [ "$status" -eq 0 ] || fail "the agy spawn failed: $output"
+  ship_log_has "--provider acp-antigravity" \
+    || fail "agy was not mapped to acp-antigravity: $(cat "$BATS_TEST_TMPDIR/app.log")"
+
+  ship_clear_log
+  ship_app spawn --role worker --harness claude --base feat/x --branch ship/06 \
+    --title ship-06 --prompt-file "$prompt"
+  [ "$status" -eq 0 ] || fail "the claude spawn failed: $output"
+  ship_log_has "--provider claude-code" \
+    || fail "claude was not mapped to claude-code: $(cat "$BATS_TEST_TMPDIR/app.log")"
+
+  # pi and codex share their harness name with bb's provider id.
+  ship_clear_log
+  ship_app spawn --role worker --harness codex --base feat/x --branch ship/07 \
+    --title ship-07 --prompt-file "$prompt"
+  [ "$status" -eq 0 ] || fail "the codex spawn failed: $output"
+  ship_log_has "--provider codex" || fail "codex was not passed through: $(cat "$BATS_TEST_TMPDIR/app.log")"
+
+  # An unknown harness fails with a clear message, never a raw provider id.
+  ship_clear_log
+  ship_app spawn --role worker --harness grok --base feat/x --branch ship/08 \
+    --title ship-08 --prompt-file "$prompt"
+  [ "$status" -ne 0 ] || fail "an unknown harness was spawned: $output"
+  [[ "$output" == *"unknown harness"* ]] || fail "the refusal does not name the harness: $output"
+  ! ship_log_has "thread spawn" || fail "the unknown harness still spawned a thread: $(cat "$BATS_TEST_TMPDIR/app.log")"
+}
