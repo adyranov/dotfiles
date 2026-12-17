@@ -6,18 +6,18 @@ load 'helper'
 # Render the config template non-interactively; the ephemeral banner goes to
 # stderr, so stdout is the YAML chezmoi would write. $1 is the source root
 # (default: repo's).
-# The empty profile override makes it the fresh-machine path on any host, since an
-# applied config wins over --config, XDG_CONFIG_HOME and $HOME.
+# The empty profile override makes it the fresh-machine path on any host: an applied
+# config would otherwise win, and --config keeps this render off the operator's.
 config_render() {
   local src="${1:-$REPO_ROOT/home}" xdg="$BATS_TEST_TMPDIR/xdg"
   mkdir -p "$xdg/chezmoi"
-  XDG_CONFIG_HOME="$xdg" chezmoi --source "$src" execute-template --init \
+  XDG_CONFIG_HOME="$xdg" chezmoi --config "$(render_config)" --source "$src" execute-template --init \
     --override-data '{"profile":{"name":""}}' -f "$src/.chezmoi.yaml.tmpl" </dev/null
 }
 
 # The host key helper, given the machine id in DOTFILES_MACHINE_ID.
 host_key() {
-  chezmoi --source "$REPO_ROOT" execute-template --init \
+  chezmoi --config "$(render_config)" --source "$REPO_ROOT" execute-template --init \
     '{{ includeTemplate "base/helpers/host-id" (dict "root" .) }}'
 }
 
@@ -66,8 +66,27 @@ registered_src() {
   [ -z "$hits" ] || fail "a removed selector is still referenced: $(printf '%s\n' "$hits" | head -3)"
 }
 
+# A chezmoi call is the word at the start of a command slot, so this matches
+# `chezmoi init` and `run chezmoi data` but not a fixture's $bin/chezmoi stub,
+# `command -v chezmoi`, or a message that names the tool. The slots are character
+# classes rather than \b: BSD grep does not compile \b in an ERE, and a pattern it
+# cannot compile matches nothing, which would let this guard pass forever.
+chezmoi_calls() {
+  grep -nE '^[[:space:]]*(([|;&(]|[[:alnum:]_]+=[^[:space:]]*)[[:space:]]*)*(chezmoi|run[[:space:]]+chezmoi)([[:space:]]|$)' "$@" \
+    | grep -vE '^[^:]+:[0-9]+:[[:space:]]*#'
+}
+
+@test "every test chezmoi invocation names a config file" {
+  local hits
+  # A call without --config reads the operator's ~/.config/chezmoi, runs its hooks
+  # and fetches its externals, so the suite would stop being about this source tree.
+  hits="$(chezmoi_calls "$REPO_ROOT"/tests/*.bats "$REPO_ROOT"/tests/helper.bash \
+    | grep -v -- '--config[= ]' || true)"
+  [ -z "$hits" ] || fail "a chezmoi invocation carries no --config: $hits"
+}
+
 @test "chezmoi config template renders cleanly non-interactively" {
-  run chezmoi --source "$REPO_ROOT" execute-template --init -f "$REPO_ROOT/home/.chezmoi.yaml.tmpl" </dev/null
+  run chezmoi --config "$(render_config)" --source "$REPO_ROOT" execute-template --init -f "$REPO_ROOT/home/.chezmoi.yaml.tmpl" </dev/null
   [ "$status" -eq 0 ] || fail "config template failed: $output"
   printf '%s\n' "$output" | sed -n '/^hooks:/,$p' | yq -e '.data.host.distro.id and .data.toolchains' >/dev/null \
     || fail "the rendered chezmoi.yaml failed YAML validation"
@@ -228,14 +247,16 @@ print("birch", "true", str(p["corporate_ca"]).lower(), ",".join(p["ai_accounts"]
 # a silent downgrade to minimal deletes the age identity and the profile's files.
 # bats test_tags=slow
 @test "re-init keeps a configured profile and falls back to minimal" {
-  local src config rendered
+  local src config rendered dest
   src="$(config_src)"
   unset PROFILE
+  dest="$(chezmoi_dest)"
   config="$BATS_TEST_TMPDIR/config-full"
   mkdir -p "$config/chezmoi"
   printf 'data:\n  profile:\n    name: "full"\n' >"$config/chezmoi/chezmoi.yaml"
-  XDG_CONFIG_HOME="$config" DOTFILES_MACHINE_ID="unregistered-machine" \
-    chezmoi init --source "$src" </dev/null || fail "re-init with a current profile failed"
+  DOTFILES_MACHINE_ID="unregistered-machine" \
+    chezmoi init --config "$config/chezmoi/chezmoi.yaml" --destination "$dest" --source "$src" \
+    </dev/null || fail "re-init with a current profile failed"
   rendered="$(cat "$config/chezmoi/chezmoi.yaml")"
   printf '%s\n' "$rendered" | yq -e '
     .data.profile.name == "full"
@@ -245,8 +266,9 @@ print("birch", "true", str(p["corporate_ca"]).lower(), ",".join(p["ai_accounts"]
   config="$BATS_TEST_TMPDIR/config-minimal"
   mkdir -p "$config/chezmoi"
   printf 'data:\n  personal:\n    name: "Fixture"\n' >"$config/chezmoi/chezmoi.yaml"
-  XDG_CONFIG_HOME="$config" DOTFILES_MACHINE_ID="unregistered-machine" \
-    chezmoi init --source "$src" </dev/null || fail "re-init without a current profile failed"
+  DOTFILES_MACHINE_ID="unregistered-machine" \
+    chezmoi init --config "$config/chezmoi/chezmoi.yaml" --destination "$dest" --source "$src" \
+    </dev/null || fail "re-init without a current profile failed"
   rendered="$(cat "$config/chezmoi/chezmoi.yaml")"
   printf '%s\n' "$rendered" | yq -e '.data.profile.name == "minimal"' >/dev/null \
     || fail "a machine with no current profile did not fall back to minimal: $rendered"
@@ -275,7 +297,7 @@ print("birch", "true", str(p["corporate_ca"]).lower(), ",".join(p["ai_accounts"]
   mkdir -p "$src/.profiles/no-recipient"
   printf 'toolchains = ["core"]\n' >"$src/.profiles/no-recipient/profile.toml"
   printf 'not a real key\n' >"$src/.profiles/no-recipient/key.txt.age"
-  run bash -c 'PROFILE=no-recipient DOTFILES_MACHINE_ID=unregistered-machine chezmoi --source "$1" execute-template --init -f "$1/.chezmoi.yaml.tmpl" </dev/null' _ "$src"
+  run bash -c 'PROFILE=no-recipient DOTFILES_MACHINE_ID=unregistered-machine chezmoi --config "$2" --source "$1" execute-template --init -f "$1/.chezmoi.yaml.tmpl" </dev/null' _ "$src" "$(render_config)"
   [ "$status" -ne 0 ] || fail "a key with no age_recipient must fail the render: $output"
   [[ "$output" == *"no-recipient"*"age_recipient"* ]] || fail "the failure must name the profile: $output"
 }
@@ -301,7 +323,7 @@ print("birch", "true", str(p["corporate_ca"]).lower(), ",".join(p["ai_accounts"]
 }
 
 @test "an unknown profile or AI account fails the render with its name" {
-  run bash -c 'PROFILE=nope DOTFILES_MACHINE_ID=unregistered-machine chezmoi --source "$1" execute-template --init -f "$1/home/.chezmoi.yaml.tmpl" </dev/null' _ "$REPO_ROOT"
+  run bash -c 'PROFILE=nope DOTFILES_MACHINE_ID=unregistered-machine chezmoi --config "$2" --source "$1" execute-template --init -f "$1/home/.chezmoi.yaml.tmpl" </dev/null' _ "$REPO_ROOT" "$(render_config)"
   [ "$status" -ne 0 ] || fail "an unknown profile must fail the render"
   [[ "$output" == *"Unknown profile: nope"* ]] || fail "the failure must name the profile: $output"
 
@@ -310,7 +332,7 @@ print("birch", "true", str(p["corporate_ca"]).lower(), ",".join(p["ai_accounts"]
   rm "$src/.profiles"
   mkdir -p "$src/.profiles/bad-account"
   printf 'ai_accounts = ["nope-not-an-account"]\n' >"$src/.profiles/bad-account/profile.toml"
-  run bash -c 'PROFILE=bad-account DOTFILES_MACHINE_ID=unregistered-machine chezmoi --source "$1" execute-template --init -f "$1/.chezmoi.yaml.tmpl" </dev/null' _ "$src"
+  run bash -c 'PROFILE=bad-account DOTFILES_MACHINE_ID=unregistered-machine chezmoi --config "$2" --source "$1" execute-template --init -f "$1/.chezmoi.yaml.tmpl" </dev/null' _ "$src" "$(render_config)"
   [ "$status" -ne 0 ] || fail "an unknown AI account must fail the render"
   [[ "$output" == *"Unknown AI account: nope-not-an-account"* ]] || fail "the failure must name the account: $output"
 }
@@ -321,7 +343,7 @@ print("birch", "true", str(p["corporate_ca"]).lower(), ",".join(p["ai_accounts"]
   rm "$src/.profiles"
   mkdir -p "$src/.profiles/typo"
   printf 'toolchains = ["core"]\nrole_harness = { default = ["pi"] }\n' >"$src/.profiles/typo/profile.toml"
-  run bash -c 'PROFILE=typo DOTFILES_MACHINE_ID=unregistered-machine chezmoi --source "$1" execute-template --init -f "$1/.chezmoi.yaml.tmpl" </dev/null' _ "$src"
+  run bash -c 'PROFILE=typo DOTFILES_MACHINE_ID=unregistered-machine chezmoi --config "$2" --source "$1" execute-template --init -f "$1/.chezmoi.yaml.tmpl" </dev/null' _ "$src" "$(render_config)"
   [ "$status" -ne 0 ] || fail "a misspelled profile key must fail the render: $output"
   [[ "$output" == *'profile.toml (typo): unknown key "role_harness"'* ]] \
     || fail "the failure must name the profile and the key: $output"
@@ -415,7 +437,7 @@ PY
   # The rendered hooks block really runs on managed, and its OS init step installs
   # tooling, so drop it with the cacheDir and list targets against a scratch home.
   printf '%s\n' "$rendered" | sed '/^cacheDir:/d;/^hooks:$/,/\.init\.sh"$/d' >"$cfg"
-  run chezmoi --config "$cfg" --destination "$BATS_TEST_TMPDIR/home" managed
+  run chezmoi --config "$cfg" --source "$REPO_ROOT" --destination "$BATS_TEST_TMPDIR/home" managed --exclude=externals
   [ "$status" -eq 0 ] || fail "chezmoi managed failed against the rendered config: $output"
   ! printf '%s\n' "$output" | grep -q '\.age$' \
     || fail "an age-off machine manages an encrypted target: $(printf '%s\n' "$output" | grep '\.age$' | head -1)"
@@ -430,9 +452,12 @@ managed_targets() {
   # The rendered hooks block really runs on managed and its OS init step installs
   # tooling, so it goes with the cacheDir. The agent trees are gated per harness.
   # The config does not depend on the override, so repeat walks in one test share it.
+  # Externals stay out: a bare walk refreshes every .chezmoiexternal archive over
+  # the network to list the targets they contribute, which no target-state assertion
+  # here reads.
   [ -s "$cfg" ] || config_render | sed '/^cacheDir:/d;/^hooks:$/,/\.init\.sh"$/d' >"$cfg"
   chezmoi --config "$cfg" --source "$REPO_ROOT" --destination "$BATS_TEST_TMPDIR/targets-home" \
-    --override-data "$override" managed "${@:2}"
+    --override-data "$override" managed --exclude=externals "${@:2}"
 }
 
 # bats test_tags=slow
@@ -519,7 +544,7 @@ sys.exit(pathlib.Path(sys.argv[1]).read_bytes() != pathlib.Path(sys.argv[2]).rea
 
   # $1 profile dir, $2 age on/off — the rendered before_ script for that profile.
   render_script() {
-    chezmoi --source "$REPO_ROOT" execute-template \
+    chezmoi --config "$(render_config)" --source "$REPO_ROOT" execute-template \
       --override-data "$(jq -cn --arg d "$1" --arg h "$home" --argjson on "$2" \
         '{secrets:{age:$on},profile:{dir:$d,name:"fixture"},host:{home:$h}}')" \
       -f "$script"
@@ -1096,8 +1121,8 @@ ship_row() {
 @test "the ship skill's rendered config names both app ports and each adapter refuses with its start command" {
   local ship="$REPO_ROOT/home/private_dot_config/exact_agents/exact_skills/ship" file="$BATS_TEST_TMPDIR/ship-config.env" paseo bb
   render_with_data "$ship/config.env.tmpl" "$file"
-  paseo="$(chezmoi --source "$REPO_ROOT" data | jq -r '.ai.apps.paseo.port')"
-  bb="$(chezmoi --source "$REPO_ROOT" data | jq -r '.ai.apps.bb.port')"
+  paseo="$(chezmoi_data -r '.ai.apps.paseo.port')"
+  bb="$(chezmoi_data -r '.ai.apps.bb.port')"
   [ "$paseo" != null ] && [ "$bb" != null ] || fail "ai/apps.toml names no app ports"
   grep -Fq "SHIP_PASEO_PORT:=$paseo" "$file" || fail "the rendered config.env does not name Paseo's port $paseo: $(cat "$file")"
   grep -Fq "SHIP_BB_PORT:=$bb" "$file" || fail "the rendered config.env does not name bb's port $bb: $(cat "$file")"
@@ -1436,7 +1461,7 @@ EOF
   mkdir -p "$out"
   rendered="$(PROFILE=full DOTFILES_MACHINE_ID="unregistered-machine" config_render)" || fail "the config render failed"
   printf '%s\n' "$rendered" | yq -o=json '.data' >"$out/data.json"
-  arch="$(chezmoi --source "$REPO_ROOT" execute-template '{{ .chezmoi.arch }}')"
+  arch="$(chezmoi --config "$(render_config)" --source "$REPO_ROOT" execute-template '{{ .chezmoi.arch }}')"
 
   # Detection, not a host entry: the rendered distro is one single table entry,
   # and only an Intel Mac layers the macports entry.
@@ -1491,7 +1516,7 @@ PY
   printf '[defaults]\ntoolchains = []\n\n[hosts]\n' >"$src/.chezmoidata/hosts.toml"
   printf '[distros]\norder = []\n' >"$src/.chezmoidata/distros.toml"
   run env DOTFILES_MACHINE_ID="unregistered-machine" bash -c \
-    'chezmoi --source "$1" execute-template --init -f "$1/.chezmoi.yaml.tmpl" </dev/null' _ "$src"
+    'chezmoi --config "$2" --source "$1" execute-template --init -f "$1/.chezmoi.yaml.tmpl" </dev/null' _ "$src" "$(render_config)"
   [ "$status" -ne 0 ] || fail "a machine outside the distro table must fail init: $output"
   [[ "$output" == *"Unsupported distribution: "* ]] || fail "the failure must carry the unsupported-distribution message: $output"
 }
@@ -1666,9 +1691,12 @@ PY
 
 # bats test_tags=slow
 @test "pi extensions and presets.json are managed files" {
-  toolchain_enabled pi || skip "pi toolchain disabled"
+  # No toolchain gate: the target state is a property of the source, not of the
+  # applied machine, so the walk carries its own override through managed_targets
+  # and runs on any host.
   local managed f
-  managed="$(chezmoi --source "$REPO_ROOT" managed)"
+  managed="$(managed_targets '{"toolchains":{"pi":true,"ai":true}}')" \
+    || fail "chezmoi managed failed: $managed"
   for f in .config/pi/agent/extensions/lean-footer/index.ts .config/pi/agent/extensions/lean-preset/index.ts \
     .config/pi/agent/extensions/lean-usage/index.ts .config/pi/agent/presets.json; do
     printf '%s\n' "$managed" | grep -Fqx "$f" || fail "a pi file is not managed: $f"
@@ -1988,7 +2016,7 @@ JSON
   for spec in 'true|nolabs-ai/claude nolabs-ai/pi' 'false|nolabs-ai/pi'; do
     host="{\"host\":{\"type\":\"personal\"},\"toolchains\":{\"agy\":true,\"ai\":true,\"claude\":${spec%%|*},\"pi\":true}}"
     want="${spec#*|}"
-    chezmoi --source "$REPO_ROOT" --override-data "$host" data >"$data_json" \
+    chezmoi --config "$(render_config)" --source "$REPO_ROOT" --override-data "$host" data >"$data_json" \
       || fail "the fixture data did not render"
     printf '#!/bin/sh\ncat "%s"\n' "$data_json" >"$bin/chezmoi"
     chmod +x "$bin/chezmoi"
@@ -2071,7 +2099,7 @@ with open(sys.argv[2], "w") as f:
 # bats test_tags=slow
 @test "every agent profile carries both control-app ports, from ai/apps.toml" {
   local agent out ports data
-  ports="$(chezmoi --source "$REPO_ROOT" data | jq -c '[.ai.apps.paseo.port, .ai.apps.bb.port, .ai.apps.bb.host_daemon_port]')"
+  ports="$(chezmoi_data -c '[.ai.apps.paseo.port, .ai.apps.bb.port, .ai.apps.bb.host_daemon_port]')"
   ! jq -e 'index(null)' <<<"$ports" >/dev/null || fail "ai/apps.toml is missing an app port: $ports"
   data='{"host":{"arch":"arm64","distro":{"family":"darwin","id":"darwin"},"ai_accounts":[]}}'
   for agent in claude pi agy codex; do
@@ -2146,7 +2174,7 @@ with open(sys.argv[2], "w") as f:
   local tmpl="$REPO_ROOT/home/private_dot_local/share/paseo/modify_config.json"
   local clean="$BATS_TEST_TMPDIR/paseo-clean.json" merged="$BATS_TEST_TMPDIR/paseo-merged.json"
   local port listen
-  port="$(chezmoi --source "$REPO_ROOT" data | jq -r '.ai.apps.paseo.port')"
+  port="$(chezmoi_data -r '.ai.apps.paseo.port')"
   listen="127.0.0.1:$port"
   render_modify_with_stdin "$tmpl" '' "$clean" || fail "the empty-config render failed"
   render_modify_with_stdin "$tmpl" '{
@@ -2182,7 +2210,7 @@ with open(sys.argv[2], "w") as f:
 
 @test "bb loads the shared skills, binds loopback and hands claude to the launcher" {
   local out="$BATS_TEST_TMPDIR/bb-config.json" env="$BATS_TEST_TMPDIR/bb-env.json" port
-  port="$(chezmoi --source "$REPO_ROOT" data | jq -r '.ai.apps.bb.port')"
+  port="$(chezmoi_data -r '.ai.apps.bb.port')"
   render_modify_with_stdin "$REPO_ROOT/home/private_dot_local/share/bb/modify_config.json" '{
     "sharedSkillRoots": { "user": ["/hand/added"], "project": [".hand/added"] },
     "customModels": [{ "providerId": "claude-code", "model": "claude-x" }]
