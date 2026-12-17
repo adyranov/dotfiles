@@ -6,6 +6,28 @@ experimental = true
 # the pin to wait. Upgrades stay explicit: `mise run update`.
 minimum_release_age = "3d"
 
+[tasks.bench-shell]
+description = "Measure interactive zsh startup (median) with hyperfine"
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+
+if ! command -v hyperfine >/dev/null 2>&1; then
+  echo "bench-shell: hyperfine is required (mise install hyperfine)" >&2
+  exit 1
+fi
+
+results="$(mktemp)"
+trap 'rm -f "$results"' EXIT
+
+hyperfine --shell=none --warmup 3 --runs 20 --ignore-failure \
+  --command-name 'zsh -i' "zsh -i -c exit" \
+  --export-json "$results" >/dev/null
+
+median="$(jq -r '.results[0].summary.time_wall_clock.median // .results[0].median' "$results")"
+awk -v m="$median" 'BEGIN { printf "zsh startup median: %.1f ms\n", m * 1000 }'
+'''
+
 [tasks.check]
 description = "Run lint and test suites (read-only)"
 run = "mise run lint && mise run test"
