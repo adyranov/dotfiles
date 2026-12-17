@@ -40,15 +40,25 @@ bats_require_minimum_version 1.5.0
     assert [ -f "$HOME/.config/dcg/codex-hook.sh" ]
   fi
 
-  local cmd decision
-  for cmd in "rm -rf ~" "kubectl delete pod x" "git worktree remove --force wt"; do
-    decision="$(jq -cn --arg c "$cmd" '{tool_name:"Bash",tool_input:{command:$c}}' | env DCG_FAIL_CLOSED=1 dcg hook --robot --batch | head -n 1 | jq -r '.decision // "none"')"
-    [ "$decision" = "deny" ] || fail "expected dcg to deny '$cmd', got $decision"
-  done
-  for cmd in "ls -la" 'git commit -m "fix rebase handling"' 'gh pr create --title "delete dead code"' "git worktree remove wt"; do
-    decision="$(jq -cn --arg c "$cmd" '{tool_name:"Bash",tool_input:{command:$c}}' | env DCG_FAIL_CLOSED=1 dcg hook --robot --batch | head -n 1 | jq -r '.decision // "none"')"
-    [ "$decision" = "allow" ] || fail "expected dcg to allow '$cmd', got $decision"
-  done
+  # One dcg process for every verdict: --batch answers one JSON line per input
+  # line, in order, so each command keeps its own assertion.
+  local -a cmds=(
+    "rm -rf ~" "kubectl delete pod x" "git worktree remove --force wt"
+    "ls -la" 'git commit -m "fix rebase handling"' 'gh pr create --title "delete dead code"' "git worktree remove wt"
+  )
+  local -a want=(deny deny deny allow allow allow allow)
+  local cmd verdicts verdict i=0
+  verdicts="$(
+    for cmd in "${cmds[@]}"; do
+      jq -cn --arg c "$cmd" '{tool_name:"Bash",tool_input:{command:$c}}'
+    done | env DCG_FAIL_CLOSED=1 dcg hook --robot --batch | jq -r '.decision // "none"'
+  )"
+  while IFS= read -r verdict; do
+    [ "$verdict" = "${want[$i]}" ] ||
+      fail "expected dcg to ${want[$i]} '${cmds[$i]}', got $verdict"
+    i=$((i + 1))
+  done <<<"$verdicts"
+  [ "$i" -eq "${#cmds[@]}" ] || fail "dcg answered $i of ${#cmds[@]} commands"
 }
 
 # bats test_tags=slow
