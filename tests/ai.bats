@@ -669,6 +669,8 @@ bats_require_minimum_version 1.5.0
 # a fake HOME. $BATS_TEST_TMPDIR/{bin,xdg,home} hold them.
 launcher_fixture() {
   local stub="$BATS_TEST_TMPDIR/bin" fake_cfg="$BATS_TEST_TMPDIR/xdg" fake_home="$BATS_TEST_TMPDIR/home"
+  # A suite run from inside a bb thread must not hand the launcher that thread's storage.
+  unset BB_THREAD_STORAGE
   mkdir -p "$stub" "$fake_cfg/dcg" "$fake_cfg/claude" "$fake_home"
   printf '// core\n' >"$fake_cfg/dcg/guard-core.mjs"
   printf '// pi\n' >"$fake_cfg/dcg/pi-guard.ts"
@@ -729,6 +731,18 @@ PYEOF
     "$REPO_ROOT/home/private_dot_local/exact_bin/executable_agent" pi -- hello
   [ "$status" -eq 0 ] || fail "the bridged launch with a session dir failed: $output"
   [[ "$output" == *"--allow $dir/sessions"* ]] || fail "the session directory was not granted: $output"
+
+  # bb itself passes the directory as an argument and sets no env var; the launcher
+  # creates it, since nono drops a grant whose path does not exist.
+  run env -u AGENT_SANDBOX PATH="$BATS_TEST_TMPDIR/bin:$PATH" HOME="$BATS_TEST_TMPDIR/home" \
+    XDG_CONFIG_HOME="$BATS_TEST_TMPDIR/xdg" XDG_STATE_HOME="$BATS_TEST_TMPDIR/home/.local/state" \
+    XDG_DATA_HOME="$BATS_TEST_TMPDIR/home/.local/share" ENGRAM_PORT=59437 \
+    BB_PI_BRIDGE_CHANNEL="$sock" BB_THREAD_STORAGE="$dir/thread-storage" \
+    "$REPO_ROOT/home/private_dot_local/exact_bin/executable_agent" pi --mode rpc --session-dir "$dir/arg-sessions" -- hello
+  [ "$status" -eq 0 ] || fail "the bridged launch with --session-dir failed: $output"
+  [[ "$output" == *"--allow $dir/arg-sessions"* ]] || fail "the --session-dir argument was not granted: $output"
+  [ -d "$dir/arg-sessions" ] || fail "the --session-dir target was not created before the sandbox started"
+  [[ "$output" == *"--allow $dir/thread-storage"* ]] || fail "the thread's bb storage was not granted: $output"
 
   # `*_TOKEN` strips the bridge token from the child env, so the launcher injects this
   # one value as a credential rather than widening the deny list.

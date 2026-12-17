@@ -434,8 +434,15 @@ sandbox_exec() {
   # The bridge keeps each thread's transcript in the session directory and the
   # extension settles a run against it; without write access there the run has no
   # settlement identity.
-  [ -z "${BB_PI_BRIDGE_SESSION_DIR:-}" ] || [ ! -d "${BB_PI_BRIDGE_SESSION_DIR}" ] ||
-    set -- --allow "$BB_PI_BRIDGE_SESSION_DIR" "$@"
+  # bb gives each thread its own scratch directory and points the agent at it.
+  [ -z "${BB_THREAD_STORAGE:-}" ] || {
+    mkdir -p "$BB_THREAD_STORAGE"
+    set -- --allow "$BB_THREAD_STORAGE" "$@"
+  }
+  [ -z "$bridge_session_dir" ] || {
+    mkdir -p "$bridge_session_dir"
+    set -- --allow "$bridge_session_dir" "$@"
+  }
   # The bridge authenticates with a per-session token, and `*_TOKEN` strips it from the
   # child env. Mapping it as a credential keeps the glob intact and injects this one
   # value; a plain terminal launch has no token, so nothing is mapped.
@@ -481,5 +488,14 @@ mkdir -p "${NONO_LOG%/*}"
 if [ "$AGENT_NAME" = pi ]; then
   mkdir -p "$HOME/.local/state/pi/sessions"
 fi
+
+# bb's pi bridge names its session directory with `--session-dir`; the env var is
+# only bb's own override and is unset by default.
+bridge_session_dir="${BB_PI_BRIDGE_SESSION_DIR:-}"
+__prev=''
+for __arg in "$@"; do
+  [ "$__prev" != --session-dir ] || bridge_session_dir="$__arg"
+  __prev="$__arg"
+done
 
 sandbox_exec --log-file "$NONO_LOG" -- "$BINARY_NAME" "$@"
