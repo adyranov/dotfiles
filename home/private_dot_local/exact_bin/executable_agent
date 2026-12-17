@@ -399,9 +399,46 @@ claude)
     # guardrails with the sandbox off. Plain claude and --no-sandbox take the
     # base file, whose sandbox block stays on.
     if [ "$no_sandbox" = false ] && command -v nono >/dev/null 2>&1; then
-      set -- --settings "$CONFIG_HOME/dcg/claude-settings-nono.json" "$@"
+      __overlay="$CONFIG_HOME/dcg/claude-settings-nono.json"
     else
-      set -- --settings "$CONFIG_HOME/dcg/claude-settings.json" "$@"
+      __overlay="$CONFIG_HOME/dcg/claude-settings.json"
+    fi
+    # A caller's own --settings (bb's SDK appends one) would replace the
+    # overlay, so every caller value is folded into one document with the
+    # overlay merged last: the guardrails win any key they share.
+    __extra='[]'
+    __pushed=0
+    while [ $# -gt "$__pushed" ]; do
+      __front="$1"
+      shift
+      case "$__front" in
+      --settings | --settings=*)
+        if [ "$__front" = --settings ]; then
+          [ $# -gt 0 ] || die "--settings needs a value"
+          __val="$1"
+          shift
+        else
+          __val="${__front#--settings=}"
+        fi
+        command -v jq >/dev/null 2>&1 || die "merging a caller's --settings with the guardrails requires jq"
+        if [ -f "$__val" ]; then
+          __extra=$(printf '%s' "$__extra" | jq -c --slurpfile v "$__val" '. + $v') || die "--settings file is not JSON: $__val"
+        else
+          __extra=$(printf '%s' "$__extra" | jq -c --argjson v "$__val" '. + [$v]') || die "--settings value is not JSON"
+        fi
+        ;;
+      *)
+        __pushed=$((__pushed + 1))
+        set -- "$@" "$__front"
+        ;;
+      esac
+    done
+    if [ "$__extra" = '[]' ]; then
+      set -- --settings "$__overlay" "$@"
+    else
+      __merged=$(printf '%s' "$__extra" | jq -c --slurpfile o "$__overlay" 'reduce (. + $o)[] as $s ({}; . * $s)') ||
+        die "could not merge --settings with $__overlay"
+      set -- --settings "$__merged" "$@"
     fi
     ;;
   esac

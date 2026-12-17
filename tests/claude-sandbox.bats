@@ -68,6 +68,22 @@ settings_flag_count() {
   [ "$(settings_flag_count "$output")" -eq 1 ] || fail "the non-nono launch got more than one --settings: $output"
 }
 
+@test "a caller's own --settings is folded into the one overlay, and the overlay wins shared keys" {
+  claude_sandbox_fixture
+  # bb's SDK appends a --settings of its own; claude would keep only that one.
+  launch_claude --model x --settings '{"fastMode":false,"sandbox":{"enabled":true}}' -- hello
+  [ "$status" -eq 0 ] || fail "the launch with a caller --settings failed: $output"
+  [ "$(settings_flag_count "$output")" -eq 1 ] || fail "claude got more than one --settings: $output"
+  local json
+  json="$(printf '%s\n' "$output" | sed -nE 's/.*--settings (\{.*\}) --model.*/\1/p')"
+  printf '%s' "$json" | jq -e '.fastMode == false and .sandbox.enabled == false and .sandbox.failIfUnavailable == false' >/dev/null \
+    || fail "the merged settings lost the caller's key or let it override the overlay: $output"
+  [[ "$output" == *"--model x -- hello"* ]] || fail "the caller's other args were not kept in order: $output"
+
+  launch_claude --settings='not json' -- hello
+  [ "$status" -ne 0 ] || fail "an unparsable caller --settings was accepted: $output"
+}
+
 @test "agent claude under nono refuses a missing nono settings variant on a managed host" {
   claude_sandbox_fixture
   printf '{}\n' >"$BATS_TEST_TMPDIR/xdg/dcg/claude-managed.json"
