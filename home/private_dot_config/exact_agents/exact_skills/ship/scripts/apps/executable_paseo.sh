@@ -1,0 +1,154 @@
+#!/usr/bin/env sh
+# The Paseo adapter for the ship-app contract (../../references/app-contract.md).
+set -eu
+
+# shellcheck disable=SC1007
+here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+# config.env is the one rendered file; env vars win over it, it wins over the
+# built-in defaults below.
+# shellcheck source=/dev/null
+[ -f "$here/../../config.env" ] && . "$here/../../config.env"
+
+PASEO_BIN=${PASEO_BIN:-paseo}
+
+detect() {
+  if "$PASEO_BIN" status >/dev/null 2>&1; then
+    return 0
+  fi
+  printf "paseo: no daemon answers; start one with: paseo daemon start\n" >&2
+  return 1
+}
+
+spawn() {
+  role=""
+  harness=""
+  model=""
+  effort=""
+  base=""
+  branch=""
+  title=""
+  prompt_file=""
+  schema_file=""
+  while [ $# -gt 0 ]; do
+    case $1 in
+    --role)
+      role=$2
+      shift 2
+      ;;
+    --harness)
+      harness=$2
+      shift 2
+      ;;
+    --model)
+      model=$2
+      shift 2
+      ;;
+    --effort)
+      effort=$2
+      shift 2
+      ;;
+    --base)
+      base=$2
+      shift 2
+      ;;
+    --branch)
+      branch=$2
+      shift 2
+      ;;
+    --title)
+      title=$2
+      shift 2
+      ;;
+    --prompt-file)
+      prompt_file=$2
+      shift 2
+      ;;
+    --schema-file)
+      schema_file=$2
+      shift 2
+      ;;
+    *)
+      printf 'paseo: unknown spawn option %s\n' "$1" >&2
+      return 2
+      ;;
+    esac
+  done
+  [ -n "$harness" ] && [ -n "$prompt_file" ] && [ -n "$branch" ] && [ -n "$base" ] || {
+    printf 'paseo: spawn needs at least --harness, --base, --branch and --prompt-file\n' >&2
+    return 2
+  }
+  [ -f "$prompt_file" ] || {
+    printf 'paseo: no prompt file at %s\n' "$prompt_file" >&2
+    return 2
+  }
+  # An agy thread runs agy's default model: it takes neither model nor effort.
+  [ "$harness" = agy ] && {
+    model=""
+    effort=""
+  }
+  # A bare branch resolves remote-first; the local integration HEAD is the base.
+  case $base in refs/*) base_ref=$base ;; *) base_ref=refs/heads/$base ;; esac
+
+  set -- run --no-wait -q --title "$title" --provider "$harness"
+  [ -z "$model" ] || set -- "$@" --model "$model"
+  [ -z "$effort" ] || set -- "$@" --thinking "$effort"
+  set -- "$@" --env "SHIP_APP=paseo" --label "role=$role"
+  [ -z "${SHIP_RUN_ID:-}" ] || set -- "$@" --label "ship-run=$SHIP_RUN_ID"
+  set -- "$@" --new-workspace worktree --worktree-mode branch-off \
+    --base "$base_ref" --new-branch "$branch"
+  [ -z "$schema_file" ] || set -- "$@" --output-schema "$schema_file"
+  set -- "$@" "$(cat "$prompt_file")"
+  "$PASEO_BIN" "$@"
+}
+
+model() {
+  id=$1
+  m=$("$PASEO_BIN" inspect --json "$id" 2>/dev/null |
+    jq -r '.model // .agent.model // empty' 2>/dev/null) || m=""
+  if [ -n "$m" ]; then
+    printf '%s\n' "$m"
+    return 0
+  fi
+  # inspect carries no model field on every release seen so far: the log names it.
+  "$PASEO_BIN" logs "$id" --tail 40 2>/dev/null | grep -i -m1 model
+}
+
+wait() {
+  id=$1
+  shift
+  timeout=""
+  while [ $# -gt 0 ]; do
+    case $1 in
+    --timeout)
+      timeout=$2
+      shift 2
+      ;;
+    *) shift ;;
+    esac
+  done
+  if [ -n "$timeout" ]; then
+    "$PASEO_BIN" wait "$id" --timeout "$timeout"
+  else
+    "$PASEO_BIN" wait "$id"
+  fi
+}
+
+output() {
+  "$PASEO_BIN" logs "$1" --tail 200
+}
+
+stop() {
+  "$PASEO_BIN" stop "$1"
+}
+
+delete() {
+  "$PASEO_BIN" delete "$1"
+}
+
+verb=${1:-}
+[ -n "$verb" ] || {
+  printf 'usage: paseo.sh <detect|spawn|model|wait|output|stop|delete> ...\n' >&2
+  exit 2
+}
+shift
+"$verb" "$@"

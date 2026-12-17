@@ -1,0 +1,101 @@
+#!/usr/bin/env sh
+# ship-app — the ship skill's only door to a control app. One dispatcher, one
+# contract (../references/app-contract.md): the skill never names an app's CLI.
+set -eu
+
+# shellcheck disable=SC1007
+here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+apps_dir="$here/apps"
+
+die() {
+  printf 'ship-app: %s\n' "$*" >&2
+  exit 1
+}
+
+# The applied tree drops the executable_ prefix the source tree keeps, so an
+# adapter resolves under either name.
+adapter_for() {
+  for cand in "$apps_dir/$1.sh" "$apps_dir/executable_$1.sh"; do
+    [ -f "$cand" ] || continue
+    printf '%s\n' "$cand"
+    return 0
+  done
+  return 1
+}
+
+adapter_names() {
+  for f in "$apps_dir"/*.sh; do
+    [ -f "$f" ] || continue
+    name=${f##*/}
+    name=${name#executable_}
+    printf '%s\n' "${name%.sh}"
+  done | sort -u
+}
+
+# The env marker naming this session's app; both families marked at once is
+# ambiguous, not a preference.
+marked_app() {
+  marked=""
+  [ -z "${PASEO_AGENT_ID:-}" ] || marked=paseo
+  if [ -n "${BB_PROJECT_ID:-}" ] || [ -n "${BB_CLI:-}" ]; then
+    [ -z "$marked" ] || return 1
+    marked=bb
+  fi
+  [ -n "$marked" ] || return 1
+  printf '%s\n' "$marked"
+}
+
+choose_app() {
+  if [ -n "${SHIP_APP:-}" ]; then
+    adapter_for "$SHIP_APP" >/dev/null || die "SHIP_APP=$SHIP_APP names no adapter under $apps_dir"
+    printf '%s\n' "$SHIP_APP"
+    return 0
+  fi
+  if marked=$(marked_app); then
+    adapter_for "$marked" >/dev/null || die "the session marker names $marked, which has no adapter"
+    printf '%s\n' "$marked"
+    return 0
+  fi
+  live=""
+  n=0
+  hints=""
+  for app in $(adapter_names); do
+    a=$(adapter_for "$app") || continue
+    if err=$("$a" detect 2>&1 >/dev/null); then
+      n=$((n + 1))
+      live="$live$app "
+    else
+      hints="$hints$app: ${err:-reports no diagnostics}\n"
+    fi
+  done
+  if [ "$n" -eq 1 ]; then
+    # shellcheck disable=SC2086 # deliberately word-split: one app name
+    set -- $live
+    printf '%s\n' "$1"
+    return 0
+  fi
+  if [ "$n" -gt 1 ]; then
+    choice=""
+    for app in $live; do
+      choice="$choice${choice:+ or }SHIP_APP=$app"
+    done
+    die "control apps answer ($live) and no marker is set; set $choice"
+  fi
+  printf 'ship-app: no control app answers; start one and retry:\n' >&2
+  # shellcheck disable=SC2059 # hints carry the adapters' own newlines
+  printf "$hints" >&2
+  exit 1
+}
+
+verb=${1:-}
+[ -n "$verb" ] || die "usage: ship-app <detect|spawn|model|wait|output|stop|delete> ..."
+shift
+
+case $verb in
+detect | spawn | model | wait | output | stop | delete) ;;
+*) die "unknown verb '$verb'" ;;
+esac
+
+app=$(choose_app) || exit 1
+adapter=$(adapter_for "$app") || die "no adapter for $app"
+exec "$adapter" "$verb" "$@"
