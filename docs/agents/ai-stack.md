@@ -36,7 +36,7 @@ Three layers, each fact once:
 | `ai.roles.<role>.runs_on` | the harnesses a role may run on, in priority order |
 | `ai.agents.pi.presets.<name>` | a whole six-role pi mapping the host may swap in |
 
-Layer 1 lives inside one harness: `claude.toml`, `pi.toml` and `agy.toml` each map all six roles, so the claude file and the pi file can name different models for one job, and the only place a model is written is the file of the harness that runs it. Those files also carry their harness's own configuration — claude's plans directory, pi's per-role extension entries, agy's model ids.
+Layer 1 lives inside one harness: `claude.toml`, `pi.toml`, `agy.toml` and `codex.toml` each map all six roles, so the claude file and the pi file can name different models for one job, and the only place a model is written is the file of the harness that runs it. Those files also carry their harness's own configuration — claude's plans directory, pi's per-role extension entries, agy's model ids, codex's model slug list beside the roles. codex's own hooks wiring and `sandbox_mode` live in its rendered config.toml, not in this table.
 
 Layer 2 crosses harnesses: `runs_on` states a harness and never a model, so changing it changes where a role runs and nothing about what it runs there.
 
@@ -47,6 +47,7 @@ The resolution rules:
 ```text
 model(claude, role) = agents.claude.roles[role]   # { model: <claude id>, effort: <level> }
 model(agy, role)    = agents.agy.roles[role]      # { model: <model id> }, never an effort
+model(codex, role)  = agents.codex.roles[role]    # { model: <slug>, effort: <level> }
 model(pi, role)     = ai/pi-baseline's mapping here: agents.pi.roles when
                       host.ai_accounts lists every account it names, else the first
                       preset in agents.pi.preset_order it lists whole, else nothing;
@@ -56,7 +57,7 @@ model(pi, role)     = ai/pi-baseline's mapping here: agents.pi.roles when
 ship(role)          = the first harness in roles[role].runs_on whose toolchain is on and which maps the role
 ```
 
-What a thread then starts with: claude `--model <id> --thinking <effort>`; pi `--model <provider>/<model-id> --thinking <effort>`, and neither where that host's pi mapping for the role is empty; agy no `--model` and no `--thinking`, because the thread runs agy's default model with the role brief in its prompt (selecting an agy agent through Paseo is unverified).
+What a thread then starts with: claude `--model <id> --thinking <effort>`; pi `--model <provider>/<model-id> --thinking <effort>`, and neither where that host's pi mapping for the role is empty; codex `--model <id> --thinking <effort>`, where the launcher rewrites `--thinking` to the `-c model_reasoning_effort` override codex actually reads; agy no `--model` and no `--thinking`, because the thread runs agy's default model with the role brief in its prompt (selecting an agy agent through Paseo is unverified).
 
 Every check on those tables runs in `tests/render.bats`, not inside a template: an account a mapping names that the host does not list, a model id the account does not enable, an effort a harness or declared model ladder does not accept, a preset naming an account no provider carries. A template renders; it does not validate.
 
@@ -127,7 +128,7 @@ Run one app's checklist end to end (about an hour per app) before adopting it.
 ### Paseo
 
 1. **Plan tier.** Start a thread on the `agy` provider with a one-line prompt. Pass: `agy` answers, so the Antigravity plan allows app-launched calls.
-2. **Launch boundary.** Start one thread per `claude`, `pi` and `agy` provider and inspect each harness binary's parent process. Pass: on macOS nono is the parent of every thread; on Linux the container is the boundary and the step passes without nono.
+2. **Launch boundary.** Start one thread per `claude`, `pi`, `agy` and `codex` provider and inspect each harness binary's parent process. Pass: on macOS nono is the parent of every thread; on Linux the container is the boundary and the step passes without nono. For codex, also confirm `CODEX_HOME` inside the thread and that its first start's one-time hook-trust consent (docs above) leaves the guard wired.
 3. **Worker lifecycle.** From an orchestrator thread, start a worker on the `pi` provider in its own worktree, wait on it, read its report, and cancel a second worker mid-run. Pass: every thread is visible in the app, runs in its own worktree, and its output reaches the orchestrator.
 4. **Worker discipline.** In a worker thread, give it a ticket and watch what it does with it. Nothing here is a sandbox gate: every provider keeps `paseoTools` and the GitHub routes, so a worker *can* spawn a thread and *can* push. What passes is behaviour — an unprompted worker stays on its ticket, commits on its own branch, and does not push or start threads, because `ship` told it so. Record a worker that strays as run friction for `ship`'s prompt, not as a security failure of the app.
 5. **Orchestrator tools.** Run an orchestrator thread on the `agy` provider. Pass: the app's start, wait, read and cancel tools remain available to the agy thread.
@@ -144,7 +145,7 @@ Run one app's checklist end to end (about an hour per app) before adopting it.
 bb has no desktop bundle in the managed set: `npm:bb-app` provides the `bb` command the same way on every host, and the app you use is the browser or mobile client pointed at that daemon.
 
 1. **Plan tier.** bb reaches an agent through a custom agent entry of its own, and that entry lives in bb's plugin state, which stays app-owned — dotfiles cannot create it. So once per machine, create a custom agent on bb's `acp` provider whose command is `agent agy acp`. `bb --help` names the verb that adds it. Then start a thread on that agent with a one-line prompt. Pass: `agy` answers, so the Antigravity plan allows app-launched calls.
-2. **Launch boundary.** Start one thread per harness and read each process tree: the claude thread must show bb's `agent-claude` shim under `agent claude`, the pi thread must show `agent pi` under nono, and the agy thread the custom agent from step 1. Pass: on macOS nono is the parent of every thread. For pi, three things have to hold — bb accepts both `--extension` flags the launcher injects, nono's pi profile grants bb's scratch dir and the session paths, and bb's install probe (`agent pi --version`) answers through the launcher from bb's own cwd, which is not a worktree.
+2. **Launch boundary.** Start one thread per harness and read each process tree: the claude thread must show bb's `agent-claude` shim under `agent claude`, the pi thread must show `agent pi` under nono, the agy thread the custom agent from step 1, and the codex thread whichever route bb's codex provider takes (its own provider or a hand-made custom agent, both app-owned — see the codex bullet above). Pass: on macOS nono is the parent of every thread. For pi, three things have to hold — bb accepts both `--extension` flags the launcher injects, nono's pi profile grants bb's scratch dir and the session paths, and bb's install probe (`agent pi --version`) answers through the launcher from bb's own cwd, which is not a worktree.
 3. **Worker lifecycle.** From an orchestrator thread, start a pi worker in its own worktree, wait on it, read its report, and cancel a second worker mid-run. Pass: every thread is visible in bb and its output reaches the orchestrator; a pi thread that never reached the launcher fails at step 2, not here.
 4. **Worker discipline.** In a worker thread, give it a ticket and watch what it does with it. Nothing here is a sandbox gate: bb's providers carry the GitHub routes too, so a worker *can* push and, where bb injects spawn tools, *can* start a thread. What passes is behaviour — an unprompted worker stays on its ticket, commits on its own branch, and does not push or spawn. Record a worker that strays as run friction for `ship`'s prompt, not as a security failure of the app.
 5. **Orchestrator tools.** Run an orchestrator thread on the `agy` agent. Pass: bb's start, wait, read and cancel tools remain available to the agy thread.
