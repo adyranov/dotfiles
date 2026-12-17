@@ -13,7 +13,8 @@ load 'helper'
   # Render the config as managed_targets does, hooks and cacheDir stripped; the
   # unregistered machine id keeps the minimal age-off profile off the operator key.
   DOTFILES_MACHINE_ID="unregistered-machine" XDG_CONFIG_HOME="$BATS_TEST_TMPDIR/xdg" \
-    chezmoi --source "$REPO_ROOT/home" execute-template --init --override-data '{"profile":{"name":""}}' \
+    chezmoi --config "$(render_config)" --source "$REPO_ROOT/home" execute-template --init \
+    --override-data '{"profile":{"name":""}}' \
     -f "$REPO_ROOT/home/.chezmoi.yaml.tmpl" </dev/null 2>/dev/null |
     sed '/^cacheDir:/d;/^hooks:$/,/\.init\.sh"$/d' >"$cfg"
   [ -s "$cfg" ] || fail "the chezmoi config render came back empty"
