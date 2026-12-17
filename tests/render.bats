@@ -3038,7 +3038,7 @@ PY
   mkdir -p "$out"
   # The cooldown is data, not a literal: one value feeds mise, npm and pi.
   cooldown="$(python3 -c 'import sys,tomllib; print(tomllib.load(open(sys.argv[1],"rb"))["supply_chain"]["release_cooldown_days"])' "$REPO_ROOT/home/.chezmoidata/supply-chain.toml")"
-  render_with_data "$REPO_ROOT/home/private_dot_config/exact_mise/mise.toml.tmpl" "$out/mise.toml" '{"host":{"arch":"arm64","distro":{"family":"darwin","id":"darwin"},"interactive":true,"restricted":false,"source":"/home/testuser/.config/mise/mise.toml","type":"desktop"},"toolchains":{"ai":false,"kubernetes":false}}'
+  render_with_data "$REPO_ROOT/home/private_dot_config/exact_mise/mise.toml.tmpl" "$out/mise.toml" '{"host":{"arch":"arm64","distro":{"family":"darwin","id":"darwin"},"home":"/home/testuser","interactive":true,"restricted":false,"source":"/home/testuser/dotfiles/home","type":"desktop"},"toolchains":{"ai":false,"kubernetes":false}}'
   python3 -c 'import sys, tomllib; s = tomllib.load(open(sys.argv[1], "rb"))["settings"]; assert s["minimum_release_age"] == sys.argv[2] + "d", s' "$out/mise.toml" "$cooldown"
   render_with_data "$REPO_ROOT/home/private_dot_config/exact_npm/private_npmrc.tmpl" "$out/npmrc"
   grep -Fqx "min-release-age=$cooldown" "$out/npmrc" || fail "npmrc does not take the cooldown from the supply-chain data: $(cat "$out/npmrc")"
@@ -3125,6 +3125,22 @@ bad += [f"roles.{r}.skills: {s}" for r, rd in roles.items() for s in rd.get("ski
 if bad:
     sys.exit("\n".join(bad))
 PY
+}
+
+@test "mise's paranoid trust covers the checkout and the bb agent worktrees root, nothing wider" {
+  local out="$BATS_TEST_TMPDIR/mise-trust"
+  mkdir -p "$out"
+  render_with_data "$REPO_ROOT/home/private_dot_config/exact_mise/mise.toml.tmpl" "$out/mise.toml" '{"host":{"arch":"arm64","distro":{"family":"darwin","id":"darwin"},"home":"/home/testuser","interactive":true,"restricted":false,"source":"/home/testuser/dotfiles/home","type":"desktop"},"toolchains":{"ai":false,"kubernetes":false}}'
+  python3 -c '
+import sys, tomllib
+s = tomllib.load(open(sys.argv[1], "rb"))["settings"]
+assert s["paranoid"] is True, s
+# An exact list: a broader entry (home, TMPDIR) or a missing one both fail.
+assert s["trusted_config_paths"] == [
+    "/home/testuser/dotfiles",
+    "/home/testuser/.local/share/bb/plugins/environment-git-worktree/host-data/worktrees",
+], s
+' "$out/mise.toml"
 }
 
 @test "repo mise tasks are not shadowed by mise built-in commands or aliases" {
