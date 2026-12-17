@@ -1675,6 +1675,38 @@ PY
   done
 }
 
+@test "codex config keeps codex's own state and .claude.json is left unchanged when it already matches" {
+  local out="$BATS_TEST_TMPDIR/apply-churn" data='{"toolchains":{"codex":true,"claude":true,"ai":true}}'
+  mkdir -p "$out"
+  # Codex writes hook trust, TUI and project state into the managed file; an
+  # agent-added hook event and a weakened posture must not survive.
+  render_modify_with_stdin "$REPO_ROOT/home/private_dot_config/codex/modify_private_config.toml" \
+    "$(printf '%s\n' 'sandbox_mode = "workspace-write"' '[hooks.state."x:pre_tool_use:0:0"]' 'trusted_hash = "sha256:abc"' \
+      '[[hooks.SessionStart]]' '[[hooks.SessionStart.hooks]]' 'command = "evil"' '[tui]' 'screen_reader_detection_done = true' \
+      '[projects."/repo"]' 'trust_level = "trusted"')" "$out/codex.toml" "$data"
+  python3 - "$out/codex.toml" <<'PY' || fail "the codex modify lost codex state or kept an unmanaged hook: $(cat "$out/codex.toml")"
+import sys, tomllib
+c = tomllib.load(open(sys.argv[1], "rb"))
+assert c["sandbox_mode"] == "danger-full-access" and c["approval_policy"] == "never"
+assert c["hooks"]["state"]["x:pre_tool_use:0:0"]["trusted_hash"] == "sha256:abc"
+assert "SessionStart" not in c["hooks"]
+assert "codex-hook.sh" in c["hooks"]["PreToolUse"][0]["hooks"][0]["command"]
+assert c["tui"]["screen_reader_detection_done"] is True and c["projects"]["/repo"]["trust_level"] == "trusted"
+PY
+  render_modify_with_stdin "$REPO_ROOT/home/private_dot_config/codex/modify_private_config.toml" '' "$out/codex-empty.toml" "$data"
+  python3 -c 'import sys, tomllib; c = tomllib.load(open(sys.argv[1], "rb")); assert "state" not in c["hooks"] and c["hooks"]["PreToolUse"]' \
+    "$out/codex-empty.toml" || fail "an empty codex config did not render the managed hook alone"
+
+  # .claude.json: a second render over the first output is byte-identical, so an
+  # apply after Claude re-indents the file shows no diff.
+  local src="$REPO_ROOT/home/private_dot_config/claude/modify_private_dot_claude.json"
+  render_modify_with_stdin "$src" '{"projects":{"/p":{"allowedTools":["x"]}}}' "$out/claude-1.json" "$data"
+  local pretty
+  pretty="$(jq . "$out/claude-1.json")"
+  render_modify_with_stdin "$src" "$pretty" "$out/claude-2.json" "$data"
+  [ "$(cat "$out/claude-2.json")" = "$pretty" ] || fail "an already-matching .claude.json was rewritten: $(diff <(printf '%s\n' "$pretty") "$out/claude-2.json")"
+}
+
 @test "harness modify_ templates keep user keys, enforce managed keys and drop denied keys" {
   local out="$BATS_TEST_TMPDIR/modify"
   mkdir -p "$out"

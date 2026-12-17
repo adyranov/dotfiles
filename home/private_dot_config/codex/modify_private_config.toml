@@ -1,0 +1,24 @@
+{{- /* chezmoi:modify-template */ -}}
+{{- /* Codex's $CODEX_HOME/config.toml: dotfiles own the sandbox posture and the DCG
+      hook; codex owns its state in the same file (hook trust under hooks.state,
+      [tui], [projects]), which survives an apply.
+      Codex's own sandbox is off: macOS Seatbelt cannot nest inside nono, so nono
+      is the only sandbox and codex must not try to stack a second one.
+      approval_policy "never" keeps codex from prompting inside a thread. */ -}}
+{{- $cfg := dict -}}
+{{- if and (hasKey .chezmoi "stdin") (not (empty (trim .chezmoi.stdin))) -}}
+{{-   $cfg = fromToml .chezmoi.stdin -}}
+{{- end -}}
+{{- $_ := set $cfg "sandbox_mode" "danger-full-access" -}}
+{{- $_ := set $cfg "approval_policy" "never" -}}
+{{- /* The DCG wiring renders from the one partial under ai/dcg and replaces every
+      other hook event, so an agent-added hook does not survive an apply; only
+      codex's trust record under hooks.state is carried over. onFailure = "block"
+      keeps a crashing guard closed. */ -}}
+{{- $hooks := includeTemplate "ai/dcg/codex-hook.json" . | fromJson -}}
+{{- $old := get $cfg "hooks" -}}
+{{- if and (kindIs "map" $old) (hasKey $old "state") -}}
+{{-   $_ := set $hooks "state" (get $old "state") -}}
+{{- end -}}
+{{- $_ := set $cfg "hooks" $hooks -}}
+{{- $cfg | toToml -}}
