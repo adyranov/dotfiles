@@ -385,7 +385,24 @@ case "$AGENT_NAME" in
 claude)
   case "${1:-}" in
   auth | doctor | install | mcp | plugin | setup-token | update | upgrade | -v | --version) ;;
-  *) set -- --settings "$CONFIG_HOME/dcg/claude-settings.json" "$@" ;;
+  *)
+    # Claude's built-in sandbox cannot start inside nono, and a later --settings
+    # source wins over an earlier one, so a launch that will run under nono
+    # turns it off in an override after the guardrail file; plain claude and
+    # --no-sandbox keep the settings file as the only source.
+    if [ "$no_sandbox" = false ] && command -v nono >/dev/null 2>&1; then
+      # shellcheck disable=SC2016  # the JSON is deliberate: $defaults is Claude's own token
+      if [ "$UNAME_S" = Darwin ]; then
+        # The settings file's autoMode note names the built-in sandbox, which
+        # nono replaces as the boundary.
+        set -- --settings "$CONFIG_HOME/dcg/claude-settings.json" --settings '{"sandbox":{"enabled":false,"failIfUnavailable":false},"autoMode":{"allow":["$defaults"],"environment":["$defaults","Host containment: shell commands run under the nono sandbox on macOS"]}}' "$@"
+      else
+        set -- --settings "$CONFIG_HOME/dcg/claude-settings.json" --settings '{"sandbox":{"enabled":false,"failIfUnavailable":false}}' "$@"
+      fi
+    else
+      set -- --settings "$CONFIG_HOME/dcg/claude-settings.json" "$@"
+    fi
+    ;;
   esac
   ;;
 pi)
