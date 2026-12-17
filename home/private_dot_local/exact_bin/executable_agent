@@ -270,6 +270,13 @@ verify_guardrails() {
     __cfg="$AGENT_CONFIG_DIR/settings.json"
     [ -f "$__cfg" ] ||
       die "Guardrail config missing: $__cfg (run chezmoi apply -P ~/.config/claude/settings.json)"
+    # A managed host launching under nono must carry the nono settings variant:
+    # it is the only --settings source that launch passes.
+    if [ "$no_sandbox" = false ] && command -v nono >/dev/null 2>&1 &&
+      [ -r "$__dcg_dir/claude-managed.json" ]; then
+      [ -r "$__dcg_dir/claude-settings-nono.json" ] ||
+        die "Guardrail config missing: $__dcg_dir/claude-settings-nono.json (run chezmoi apply)"
+    fi
     command -v jq >/dev/null 2>&1 ||
       die "Guardrail check requires jq to inspect $__cfg (install jq or ensure it is on PATH)"
     __manifest="$__dcg_dir/claude-managed.json"
@@ -385,7 +392,18 @@ case "$AGENT_NAME" in
 claude)
   case "${1:-}" in
   auth | doctor | install | mcp | plugin | setup-token | update | upgrade | -v | --version) ;;
-  *) set -- --settings "$CONFIG_HOME/dcg/claude-settings.json" "$@" ;;
+  *)
+    # Claude's built-in sandbox cannot start inside nono, and claude keeps only
+    # the last --settings source (repeated flags do not merge), so a launch that
+    # will run under nono takes the nono variant of the overlay: the same
+    # guardrails with the sandbox off. Plain claude and --no-sandbox take the
+    # base file, whose sandbox block stays on.
+    if [ "$no_sandbox" = false ] && command -v nono >/dev/null 2>&1; then
+      set -- --settings "$CONFIG_HOME/dcg/claude-settings-nono.json" "$@"
+    else
+      set -- --settings "$CONFIG_HOME/dcg/claude-settings.json" "$@"
+    fi
+    ;;
   esac
   ;;
 pi)
