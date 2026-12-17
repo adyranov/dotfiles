@@ -5,6 +5,9 @@ load 'helper'
 
 # The packs source tree is exact_, so chezmoi manages ~/.config/dcg/packs
 # exactly: a pack that only exists in the destination is scheduled for removal.
+# A whole-tree chezmoi status: a per-tree subprocess scan that exceeds the fast
+# budget share, so it runs in the full suite only.
+# bats test_tags=slow
 @test "a stray pack under the destination packs directory is scheduled for removal" {
   require_cmd chezmoi
   local home="$BATS_TEST_TMPDIR/home" cfg="$BATS_TEST_TMPDIR/chezmoi.yaml"

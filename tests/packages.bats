@@ -323,6 +323,9 @@ print(json.dumps({name: True for name in defaults}))
 PY
 }
 
+# One chezmoi checker run per distro layer: a per-file subprocess loop that
+# exceeds the fast budget share, so it runs in the full suite only.
+# bats test_tags=slow
 @test "each OS layer resolves one installer per tool and one owner per binary" {
   local cfg checker enabled layer arch htype override
   command -v chezmoi >/dev/null 2>&1 || skip "chezmoi not installed"

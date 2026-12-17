@@ -1067,6 +1067,9 @@ ship_row() {
 # Each harness's file carries its host's own model: the claude file an opus id
 # and its effort, the pi file an account/model, agy a model id and no effort;
 # a host with no account states no model at all.
+# Each agent template is its own chezmoi render: a per-file subprocess loop that
+# exceeds the fast budget share, so it runs in the full suite only.
+# bats test_tags=slow
 @test "agent files render the model each host can run" {
   local out="$BATS_TEST_TMPDIR/agents" f name data settings case_name entry
   mkdir -p "$out/cedar"
@@ -2291,6 +2294,9 @@ with open(sys.argv[2], "w") as f:
   ' "$env" >/dev/null || fail "the bb env is wrong: $(jq -c 'del(.env.OPENAI_API_KEY)' "$env")"
 }
 
+# Four whole-tree chezmoi managed walks: per-tree subprocess scans that exceed
+# the fast budget share, so they run in the full suite only.
+# bats test_tags=slow
 @test "moved configs land on their XDG targets and legacy names stay symlinks only with their toolchain" {
   local on='{"toolchains":{"ai":true,"claude":true,"pi":true,"agy":true,"paseo":true,"bb":true}}'
   local off='{"toolchains":{"ai":true,"claude":true,"pi":true,"agy":false,"paseo":false,"bb":false}}'
@@ -2434,6 +2440,10 @@ with open(sys.argv[2], "w") as f:
   done
 }
 
+# One chezmoi render and one JSON validation per modify_ template: a per-file
+# subprocess loop that exceeds the fast budget share, so it runs in the full
+# suite only.
+# bats test_tags=slow
 @test "every modify_ template that merges into a stored document patches it in place" {
   local out="$BATS_TEST_TMPDIR/in-place" i src f input override a_off m_off
   local data='{"host":{"ai_accounts":["home-ai","deepseek","google","openai"]}}'
