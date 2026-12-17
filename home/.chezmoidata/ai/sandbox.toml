@@ -113,6 +113,22 @@ read_file = [
 # file cannot read that one; a render test fails if the two sources drift.
 open_port = [6767, 7437, 8321, 38886, 38887]
 
+# Shared per-agent base: every agent table inherits its read grants and denies
+# the config roots of the other harnesses. `deny_roots` is keyed by the harness
+# that owns each root, so an agent skips its own key and never denies its own
+# config root.
+[ai.sandbox.agent_base]
+read = [
+  "~/.config/agents",
+  "~/.config/dcg",
+  "~/Library/Application Support/dcg"
+]
+
+[ai.sandbox.agent_base.deny_roots]
+agy = ["~/.config/gemini"]
+claude = ["~/.claude", "~/.claude.json", "~/.config/claude"]
+pi = ["~/.config/pi", "~/.pi"]
+
 # Per-agent overlay: the upstream pack plus read/write paths for the dirs this
 # repo relocates (XDG config dirs, engram, codegraph). A
 # leading `~/` expands to the home directory at render.
@@ -121,8 +137,9 @@ open_port = [6767, 7437, 8321, 38886, 38887]
 # are granted (the macOS Application Support one is a no-op rule where it does
 # not exist).
 #
-# `deny` is the credential wall between harnesses: no agent reads another's
-# config root, so a session cannot lift the token or session another one stored.
+# `deny` adds to the credential wall between harnesses: no agent reads
+# another's config root, so a session cannot lift the token or session another
+# one stored. The other harnesses' roots come from agent_base.deny_roots.
 #
 # `pack` is both the ref `nono pull` fetches and the name the profile's `extends`
 # resolves, so it carries no version, and the pull loops take the list from this
@@ -141,11 +158,6 @@ allow = [
   "~/.config/gemini",
   "~/.gemini"
 ]
-deny = ["~/.claude", "~/.claude.json", "~/.config/claude", "~/.config/pi", "~/.pi"]
-# ~/.agents is the repo's symlink to ~/.config/agents, and the agent-skills
-# convention looks there; the link needs its own rule for the same reason as
-# ~/.gemini above.
-read = ["~/.agents", "~/.config/agents", "~/.config/dcg", "~/Library/Application Support/dcg"]
 # The token exchange for its Google sign-in, then the Code Assist channel it
 # queries for eligibility. The plain host is in the shared ai_providers group; the
 # daily channel is a sibling, not a subdomain, so it needs its own entry.
@@ -174,9 +186,8 @@ allow = [
 # Claude locks its config dir via a sibling file; the pack only grants the
 # default ~/.claude.lock, not the relocated ~/.config/claude.lock.
 allow_file = ["~/.config/claude.lock"]
-deny = ["~/.pi", "~/.config/pi", "~/.config/gemini"]
 pack = "nolabs-ai/claude"
-read = ["~/.config/agents", "~/.config/claude-powerline", "~/.config/dcg", "~/.config/ponytail", "~/.local/share/claude", "~/Library/Application Support/dcg"]
+read = ["~/.config/claude-powerline", "~/.config/ponytail", "~/.local/share/claude"]
 
 [ai.sandbox.agents.pi]
 allow = [
@@ -195,9 +206,9 @@ allow = [
 # actually work: hash the managed pi files into read-only ~/.config/dcg/ from an
 # after-apply script and have the launcher verify them before launch, the way the
 # guard-tamper check already does.
-deny = ["~/.claude", "~/.claude.json", "~/.config/claude", "~/.config/claude/.claude.json", "~/.config/gemini"]
+deny = ["~/.config/claude/.claude.json"]
 pack = "nolabs-ai/pi"
-read = ["~/.config/agents", "~/.config/dcg", "~/.config/ponytail", "~/Library/Application Support/dcg"]
+read = ["~/.config/ponytail"]
 
 # Egress allowlist, grouped for review; the render flattens every group. A
 # non-empty allowlist turns on proxy filtering: unlisted hosts are refused.
@@ -433,6 +444,12 @@ deny_read = [
   "~/Library/Safari"
 ]
 
+# Credential routes inject a bearer token by default; a route states only its
+# delta. A route with `inject_mode` (basic_auth) has no header format to inherit.
+[ai.sandbox.credential_defaults]
+credential_format = "Bearer {}"
+inject_header = "authorization"
+
 # Credential routes (nono network.custom_credentials, keys 1:1). The proxy
 # reads the real value from the launching environment (credential_key) and the
 # agent sees only a phantom in env_var. `agents` scopes each route. Only
@@ -450,10 +467,8 @@ upstream = "https://api.search.brave.com"
 
 [ai.sandbox.credentials.deepseek]
 agents = ["pi"]
-credential_format = "Bearer {}"
 credential_key = "env://DEEPSEEK_API_KEY"
 env_var = "DEEPSEEK_API_KEY"
-inject_header = "authorization"
 upstream = "https://api.deepseek.com"
 
 [ai.sandbox.credentials.exa]
@@ -469,10 +484,8 @@ upstream = "https://api.exa.ai"
 [ai.sandbox.credentials.github]
 # gh reads GH_TOKEN before GITHUB_TOKEN, so the phantom lands in GH_TOKEN.
 agents = ["agy", "claude", "pi"]
-credential_format = "Bearer {}"
 credential_key = "env://GITHUB_TOKEN"
 env_var = "GH_TOKEN"
-inject_header = "authorization"
 upstream = "https://api.github.com"
 
 [ai.sandbox.credentials.github_git]
@@ -501,18 +514,14 @@ path = "/*/*/git-receive-pack"
 # Zen and Go serve these models OpenAI-style: clients send Authorization: Bearer.
 # The agents are the pi opencode-zen/opencode-go model providers, not an OpenCode agent.
 agents = ["pi"]
-credential_format = "Bearer {}"
 credential_key = "env://OPENCODE_API_KEY"
 env_var = "OPENCODE_API_KEY"
-inject_header = "authorization"
 upstream = "https://opencode.ai"
 
 [ai.sandbox.credentials.openrouter]
 agents = ["pi"]
-credential_format = "Bearer {}"
 credential_key = "env://OPENROUTER_API_KEY"
 env_var = "OPENROUTER_API_KEY"
-inject_header = "authorization"
 upstream = "https://openrouter.ai"
 
 # TEMPORARY: the pi sandbox receives the real HOME_AI_API_KEY. deny_vars beats

@@ -9,16 +9,26 @@
       default profile instead. */ -}}
 {{- $extends := concat (list (index $a "pack" | default "default")) (index $s "extends" | default list) -}}
 {{- $home := trimSuffix "/" $root.chezmoi.homeDir -}}
+{{- $base := index $s "agent_base" | default dict -}}
+{{- /* Every agent denies the other harnesses' config roots, never its own key. */ -}}
+{{- $agentDeny := list -}}
+{{- range $owner, $list := (index $base "deny_roots" | default dict) -}}
+{{-   if ne $owner $agent -}}{{- $agentDeny = concat $agentDeny $list -}}{{- end -}}
+{{- end -}}
+{{- $agentDeny = concat $agentDeny (index $a "deny" | default list) -}}
+{{- $allDeny := concat (index $s "deny" | default list) $agentDeny -}}
 
 {{- $fs := dict -}}
 {{- range $k := list "allow" "read" "allow_file" "read_file" "deny" "unix_socket_dir" -}}
 {{-   if and (or (eq $k "deny") (eq $k "unix_socket_dir")) (ne $root.host.distro.family "darwin") -}}{{- continue -}}{{- end -}}
+{{-   $agentPaths := index $a $k | default list -}}
+{{-   if eq $k "deny" -}}{{- $agentPaths = $agentDeny -}}{{- end -}}
 {{-   $paths := list -}}
-{{-   range $p := concat (index $s $k | default list) (index $a $k | default list) -}}
+{{-   range $p := concat (index $base $k | default list) (index $s $k | default list) $agentPaths -}}
 {{- /* Landlock has no deny, so off macOS a grant above a denied path would expose it. */ -}}
 {{-     $covers := false -}}
 {{-     if ne $root.host.distro.family "darwin" -}}
-{{-       range $d := concat (index $s "deny" | default list) (index $a "deny" | default list) -}}
+{{-       range $d := $allDeny -}}
 {{-         if hasPrefix (printf "%s/" (trimSuffix "/" $p)) $d -}}{{- $covers = true -}}{{- end -}}
 {{-       end -}}
 {{-     end -}}
@@ -49,12 +59,20 @@
 {{- /* Localhost ports reachable past the proxy are literal in sandbox.toml. */ -}}
 {{- $ports := index $s "open_port" | default list -}}
 
+{{- $credDefaults := index $s "credential_defaults" | default dict -}}
 {{- $names := list -}}
 {{- $routes := dict -}}
 {{- range $name, $route := (index $s "credentials" | default dict) -}}
 {{-   if has $agent (index $route "agents" | default list) -}}
 {{-     $names = append $names $name -}}
-{{-     $_ := set $routes $name (omit $route "agents") -}}
+{{-     $rendered := omit $route "agents" -}}
+{{- /* A route injecting another way (inject_mode) inherits no header format. */ -}}
+{{-     if not (hasKey $rendered "inject_mode") -}}
+{{-       range $k, $v := $credDefaults -}}
+{{-         if not (hasKey $rendered $k) -}}{{- $_ := set $rendered $k $v -}}{{- end -}}
+{{-       end -}}
+{{-     end -}}
+{{-     $_ := set $routes $name $rendered -}}
 {{-   end -}}
 {{- end -}}
 
