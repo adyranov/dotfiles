@@ -35,6 +35,28 @@ render_config() {
   printf '%s' "$cfg"
 }
 
+# chezmoi data for this host, from the empty config: every call carries --config
+# so no suite can fall back to the operator's ~/.config/chezmoi/chezmoi.yaml.
+# A jq filter may follow and gets the whole data document; stdout is the jq output.
+chezmoi_data() {
+  local json
+  # A render that fails is not an empty document a caller reads as data.
+  json="$(chezmoi --config "$(render_config)" --source "$REPO_ROOT" data)" || return 1
+  if [ "$#" -eq 0 ]; then
+    printf '%s' "$json"
+  else
+    jq "$@" <<<"$json"
+  fi
+}
+
+# A scratch destination directory. chezmoi defaults it to $HOME, so an init or a
+# managed walk needs it named explicitly to stay off the operator's tree.
+chezmoi_dest() {
+  local dest="$BATS_TEST_TMPDIR/dest"
+  mkdir -p "$dest"
+  printf '%s' "$dest"
+}
+
 # The override is JSON or a path to a JSON file; it reaches chezmoi as a file
 # either way, so no fixture has to survive shell quoting.
 override_data_file() {
@@ -67,10 +89,17 @@ render_modify_with_stdin() {
   fi
 }
 
-# Return 0 if the named toolchain is enabled in chezmoi data, 1 otherwise.
+# Return 0 if the named toolchain is enabled on the applied machine, 1 otherwise.
+# The gate decides which applied config roots a caller checks, so it has to agree
+# with what that machine applied, which is not the data of this source tree: that
+# data carries no toolchains and a render's host key is not this machine's. Only
+# the applied config is read here — chezmoi data runs no script and fetches no
+# external — so this stays off the operator's hooks.
 toolchain_enabled() {
-  local name="$1"
-  [ "$(chezmoi --source "$REPO_ROOT" data | jq -r --arg t "$name" '.toolchains[$t] // false')" = "true" ]
+  local name="$1" cfg="${XDG_CONFIG_HOME:-$HOME/.config}/chezmoi/chezmoi.yaml" json
+  [ -r "$cfg" ] || return 1
+  json="$(chezmoi --config "$cfg" data)" || return 1
+  [ "$(jq -r --arg t "$name" '.toolchains[$t] // false' <<<"$json")" = "true" ]
 }
 
 # Require a CLI binary: fail in CI when its toolchain is enabled (or no toolchain

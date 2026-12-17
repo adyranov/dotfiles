@@ -95,7 +95,7 @@ SH
 
 # bats test_tags=slow
 @test "Nerd Font installs on a desktop host and never on an ephemeral one" {
-  run chezmoi --source "$REPO_ROOT" execute-template \
+  run chezmoi --config "$(render_config)" --source "$REPO_ROOT" execute-template \
     --override-data '{"host":{"arch":"arm64","distro":{"family":"darwin","id":"darwin","layers":["darwin"]},"interactive":true,"personal_apps":true,"type":"desktop"}}' \
     -f "$REPO_ROOT/home/private_dot_config/exact_brew/Brewfile.tmpl"
   [ "$status" -eq 0 ] || fail "desktop Brewfile render failed: $output"
@@ -103,7 +103,7 @@ SH
 
   # An interactive container still counts as ephemeral: the mode axis alone let
   # the font through, so the type axis has to decide.
-  run chezmoi --source "$REPO_ROOT" execute-template \
+  run chezmoi --config "$(render_config)" --source "$REPO_ROOT" execute-template \
     --override-data '{"host":{"arch":"amd64","distro":{"family":"linux","id":"archlinux","layers":["archlinux"]},"interactive":true,"personal_apps":true,"type":"ephemeral"}}' \
     -f "$REPO_ROOT/home/.chezmoiscripts/os/archlinux/run_onchange_before_20_install.sh.tmpl"
   [ "$status" -eq 0 ] || fail "ephemeral archlinux install render failed: $output"
@@ -138,7 +138,7 @@ SH
   # _agent and kubesess are gated in home/.chezmoiignore.tmpl on the agent and
   # kubernetes toolchains; off means the target is not applied.
   local data
-  data="$(chezmoi --source "$REPO_ROOT" data)"
+  data="$(chezmoi_data)"
   if [ "$(printf '%s' "$data" | jq -r '[.toolchains.pi, .toolchains.claude] | any')" = "true" ]; then
     assert [ -f "$HOME/.config/zsh/completions/_agent" ]
     zsh -fn "$HOME/.config/zsh/completions/_agent"
@@ -537,6 +537,6 @@ PY
 }
 
 @test "chezmoi data loads cleanly from source" {
-  run chezmoi --source "$REPO_ROOT" data
+  run chezmoi --config "$(render_config)" --source "$REPO_ROOT" data
   [ "$status" -eq 0 ] || fail "chezmoi data failed: $output"
 }
