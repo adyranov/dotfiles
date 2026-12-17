@@ -24,4 +24,12 @@
     execs `agent claude` — undocumented, and the reason the shim exists. */ -}}
 {{- $_ := set $env "BB_PI_BRIDGE_COMMAND" (printf "%s/.local/bin/agent" $home) -}}
 {{- $_ := set $env "BB_PI_BRIDGE_ARGS" "[\"pi\"]" -}}
+{{- /* bb's codex bridge spawns `BB_CODEX_BRIDGE_APP_SERVER_COMMAND` with the JSON
+    array from `..._ARGS`; its default subcommand is `app-server`, but supplying a
+    command without args starts the launcher with none, so both are set. Gated on
+    the codex toolchain: without the binary the launcher would only fail at launch. */ -}}
+{{- if dig "toolchains" "codex" false . -}}
+{{- $_ := set $env "BB_CODEX_BRIDGE_APP_SERVER_COMMAND" (printf "%s/.local/bin/agent" $home) -}}
+{{- $_ := set $env "BB_CODEX_BRIDGE_APP_SERVER_ARGS" "[\"codex\", \"app-server\"]" -}}
+{{- end -}}
 {{- dict "env" $env | toPrettyJson -}}

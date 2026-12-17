@@ -1,0 +1,33 @@
+{{- /* bb's built-in Antigravity provider runs a bare `agy acp`; a provider-acp
+  `customAgents` entry with id "antigravity" replaces it with the launcher, which
+  is what puts nono and the DCG guard in front. bb persists plugin settings in
+  its server database, not a file, so the entry is pushed with `bb plugin config`
+  and the CLI's own failure — it exits non-zero when the server is unreachable —
+  fails the apply loudly. */ -}}
+{{- if and (get .toolchains "bb" | default false) (get .toolchains "agy" | default false) -}}
+{{- $home := trimSuffix "/" .chezmoi.homeDir -}}
+{{- /* The shipped entry carries no modelCli, so none is declared here; dialect,
+  manual compaction and the full-access flag are restated because a custom entry
+  keeps only what it states (bb inherits just nativeSkillRoots from the shipped
+  one). The id must stay "antigravity": bb maps it to acp-antigravity and drops
+  the shipped agent with a matching id. */ -}}
+{{- $entry := dict
+      "id" "antigravity"
+      "displayName" "Antigravity"
+      "command" (printf "%s/.local/bin/agent" $home)
+      "args" (list "agy" "acp")
+      "dialect" "antigravity"
+      "supportsManualCompaction" true
+      "permissionCli" (dict "full" (list "--dangerously-skip-permissions") "insertAfterArgs" 1) -}}
+{{- includeTemplate "base/headers/script" (dict "root" .) -}}
+
+if ! command -v bb >/dev/null 2>&1; then
+  echo "bb not on PATH; cannot register the ACP custom agent (run chezmoi apply from a shell with the bb toolchain)" >&2
+  exit 1
+fi
+
+bb plugin config provider-acp set customAgents {{ $entry | toJson | shellQuote }} || {
+  echo "bb plugin config failed; start the bb server, then re-run chezmoi apply" >&2
+  exit 1
+}
+{{- end -}}
