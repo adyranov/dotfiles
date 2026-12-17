@@ -8,7 +8,7 @@ load 'helper'
 setup_file() {
   require_cmd dcg ai
   local cfg="$BATS_FILE_TMPDIR/dcg-config.toml"
-  python3 - "$REPO_ROOT/home/private_dot_config/exact_dcg/config.toml" "$REPO_ROOT/home/private_dot_config/exact_dcg/packs" "$cfg" <<'PY'
+  python3 - "$REPO_ROOT/home/private_dot_config/exact_dcg/config.toml" "$REPO_ROOT/home/private_dot_config/exact_dcg/exact_packs" "$cfg" <<'PY'
 import sys
 
 config, packs, out = sys.argv[1], sys.argv[2], sys.argv[3]
