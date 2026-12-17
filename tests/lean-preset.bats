@@ -9,7 +9,7 @@ load 'helper'
   require_cmd node
   local src="$REPO_ROOT/home/private_dot_config/exact_pi/exact_agent/extensions/lean-preset/index.ts"
   local agent="$BATS_TEST_TMPDIR/agent" bare="$BATS_TEST_TMPDIR/bare" empty="$BATS_TEST_TMPDIR/empty" broken="$BATS_TEST_TMPDIR/broken"
-  assert_file_exists "$src"
+  assert [ -f "$src" ]
   mkdir -p "$agent/extensions/lean-preset" "$bare/extensions/lean-preset" "$empty/extensions/lean-preset" "$broken/extensions/lean-preset"
   cp "$src" "$agent/extensions/lean-preset/index.ts"
   cp "$src" "$bare/extensions/lean-preset/index.ts"

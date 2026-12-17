@@ -61,7 +61,7 @@ SH
 # bats test_tags=slow
 @test "tmux config is framework-free and loads in an isolated server" {
   local conf="$REPO_ROOT/home/private_dot_config/exact_tmux/tmux.conf"
-  assert_file_exists "$conf"
+  assert [ -f "$conf" ]
   ! grep -rqiE --exclude-dir=.git 'gpakosz|tmux_conf_' "$REPO_ROOT/home" || fail "legacy tmux framework reference under home/"
 
   command -v tmux >/dev/null 2>&1 || skip "tmux not installed"
@@ -140,11 +140,11 @@ SH
   local data
   data="$(chezmoi --source "$REPO_ROOT" data)"
   if [ "$(printf '%s' "$data" | jq -r '[.toolchains.pi, .toolchains.claude] | any')" = "true" ]; then
-    assert_file_exists "$HOME/.config/zsh/completions/_agent"
+    assert [ -f "$HOME/.config/zsh/completions/_agent" ]
     zsh -fn "$HOME/.config/zsh/completions/_agent"
   fi
   if [ "$(printf '%s' "$data" | jq -r '.toolchains.kubernetes // false')" = "true" ]; then
-    assert_file_exists "$HOME/.config/shell/functions.d/kubesess"
+    assert [ -f "$HOME/.config/shell/functions.d/kubesess" ]
     bash -n "$HOME/.config/shell/functions.d/kubesess"
   fi
 }
@@ -425,7 +425,7 @@ SH
   }
 
   cache_case 1
-  assert_file_exists "$init_dir/direnv.zsh"
+  assert [ -f "$init_dir/direnv.zsh" ]
   # exports.sh sets the carapace env before any cached init, so the header is deterministic.
   [ "$(head -n 1 "$init_dir/direnv.zsh")" = "# cmd: direnv hook zsh bridges:zsh,fish,bash,inshellisense excludes:terragrunt,tofu bin: $fake_direnv" ] \
     || fail "unexpected direnv cache header: $(head -n 1 "$init_dir/direnv.zsh")"
@@ -460,10 +460,10 @@ SH
     printf '%s\n' "$clist" | jq -e --arg t "$tool" 'has($t)' >/dev/null || fail "carapace --list missing $tool"
   done
   for tool in chezmoi hf k9s kubecolor kubescape oc rclone sky stern yq; do
-    assert_file_exists "$HOME/.config/carapace/specs/${tool}.yaml"
+    assert [ -f "$HOME/.config/carapace/specs/${tool}.yaml" ]
   done
   for tool in doggo sops topgrade terragrunt tofu; do
-    assert_file_exists "$HOME/.config/zsh/completions/_${tool}"
+    assert [ -f "$HOME/.config/zsh/completions/_${tool}" ]
     zsh -fn "$HOME/.config/zsh/completions/_${tool}"
   done
   if [ -r "$HOME/.config/zsh/.zshrc" ]; then
