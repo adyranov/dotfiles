@@ -54,13 +54,14 @@ BB_ACP_SCRIPT="$REPO_ROOT/home/.chezmoiscripts/toolchains/ai/run_onchange_after_
   # The CLI exits non-zero when the bb server is unreachable, so the set must
   # fail the apply instead of passing through a swallowed status.
   grep -Fq "|| {" "$out" || fail "a failed bb plugin config would not fail the apply"
-  # The entry is the JSON bb validates: id antigravity replaces the shipped bare
-  # `agy acp` agent, and the command is the launcher, never the raw binary.
+  # The value is the JSON array bb validates: id antigravity replaces the shipped
+  # bare `agy acp` agent, and the command is the launcher, never the raw binary.
   local json
-  json="$(sed -nE "s/.*set customAgents '(.*)' \|\|.*/[\1]/p" "$out")"
+  json="$(sed -nE "s/.*set customAgents '(.*)' \|\|.*/\1/p" "$out")"
   [ -n "$json" ] || fail "no single-quoted customAgents JSON found: $(cat "$out")"
   printf '%s' "$json" | jq -e --arg home "$HOME" '
-    length == 1
+    type == "array"
+    and length == 1
     and .[0].id == "antigravity"
     and .[0].displayName == "Antigravity"
     and .[0].command == ($home + "/.local/bin/agent")

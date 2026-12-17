@@ -26,8 +26,8 @@ if ! command -v bb >/dev/null 2>&1; then
   exit 1
 fi
 
-bb plugin config provider-acp set customAgents {{ $entry | toJson | shellQuote }} || {
-  echo "bb plugin config failed; start the bb server, then re-run chezmoi apply" >&2
+bb plugin config provider-acp set customAgents {{ list $entry | toJson | shellQuote }} || {
+  echo "bb plugin config failed (see bb's error above; if the server is down, start it), then re-run chezmoi apply" >&2
   exit 1
 }
 {{- end -}}
