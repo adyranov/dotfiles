@@ -1017,85 +1017,76 @@ ship_row() {
   grep -qF 'always threads' "$file" || fail "writes and cold diffs are not always threads"
 }
 
-# Each harness's file carries that harness's own model: the claude file an opus
-# id and its effort, the pi file an account/model, agy a model id and no effort.
-@test "a cedar-like host renders each harness's own model into its agent files" {
-  local out="$BATS_TEST_TMPDIR/cedar-agents"
-  mkdir -p "$out"
-  local data='{"host":{"ai_accounts":["home-ai","deepseek","google","openai","opencode-go","opencode-zen","openrouter"]},"toolchains":{"claude":true,"pi":true,"agy":true}}'
+# Each harness's file carries its host's own model: the claude file an opus id
+# and its effort, the pi file an account/model, agy a model id and no effort;
+# a host with no account states no model at all.
+@test "agent files render the model each host can run" {
+  local out="$BATS_TEST_TMPDIR/agents" f name data settings case_name entry
+  mkdir -p "$out/cedar"
+  local accounts_data='{"host":{"ai_accounts":["home-ai","deepseek","google","openai","opencode-go","opencode-zen","openrouter"]},"toolchains":{"claude":true,"pi":true,"agy":true}}'
 
-  render_with_data "$REPO_ROOT/home/private_dot_config/exact_pi/exact_agent/exact_agents/worker.md.tmpl" "$out/worker.md" "$data"
-  grep -Fqx 'model: home-ai/coder' "$out/worker.md" \
-    || fail "the pi worker is not the default mapping's lane: $(grep '^model:' "$out/worker.md")"
-  grep -Fqx 'thinking: "medium"' "$out/worker.md" || fail "the pi worker lost its effort"
+  render_with_data "$REPO_ROOT/home/private_dot_config/exact_pi/exact_agent/exact_agents/worker.md.tmpl" "$out/cedar/worker.md" "$accounts_data"
+  grep -Fqx 'model: home-ai/coder' "$out/cedar/worker.md" \
+    || fail "the pi worker is not the default mapping's lane: $(grep '^model:' "$out/cedar/worker.md")"
+  grep -Fqx 'thinking: "medium"' "$out/cedar/worker.md" || fail "the pi worker lost its effort"
 
-  render_with_data "$REPO_ROOT/home/private_dot_config/claude/exact_agents/orchestrator.md.tmpl" "$out/orchestrator.md" "$data"
-  grep -Fqx 'model: claude-opus-5-5' "$out/orchestrator.md" \
-    || fail "the claude orchestrator is not its claude key: $(grep '^model:' "$out/orchestrator.md")"
-  grep -Fqx 'effort: medium' "$out/orchestrator.md" || fail "the claude orchestrator lost its effort"
+  render_with_data "$REPO_ROOT/home/private_dot_config/claude/exact_agents/orchestrator.md.tmpl" "$out/cedar/orchestrator.md" "$accounts_data"
+  grep -Fqx 'model: claude-opus-5-5' "$out/cedar/orchestrator.md" \
+    || fail "the claude orchestrator is not its claude key: $(grep '^model:' "$out/cedar/orchestrator.md")"
+  grep -Fqx 'effort: medium' "$out/cedar/orchestrator.md" || fail "the claude orchestrator lost its effort"
 
   # agy names a model id, never an effort, and only the orchestrator is a main agent.
-  render_with_data "$REPO_ROOT/home/private_dot_config/gemini/config/exact_agents/explorer.md.tmpl" "$out/agy-explorer.md" "$data"
-  grep -Fqx 'model: gemini-4-carbon-low' "$out/agy-explorer.md" \
-    || fail "the agy explorer is not its model id: $(grep '^model:' "$out/agy-explorer.md")"
-  grep -Fqx 'mainAgent: false' "$out/agy-explorer.md" || fail "the agy explorer claims to be a main agent"
-  ! grep -q '^effort:' "$out/agy-explorer.md" || fail "the agy explorer states an effort"
+  render_with_data "$REPO_ROOT/home/private_dot_config/gemini/config/exact_agents/explorer.md.tmpl" "$out/cedar/agy-explorer.md" "$accounts_data"
+  grep -Fqx 'model: gemini-4-carbon-low' "$out/cedar/agy-explorer.md" \
+    || fail "the agy explorer is not its model id: $(grep '^model:' "$out/cedar/agy-explorer.md")"
+  grep -Fqx 'mainAgent: false' "$out/cedar/agy-explorer.md" || fail "the agy explorer claims to be a main agent"
+  ! grep -q '^effort:' "$out/cedar/agy-explorer.md" || fail "the agy explorer states an effort"
   # tools is an allowlist, so a YAML list: one comma-joined string grants nothing.
-  grep -A1 -x 'tools:' "$out/agy-explorer.md" | grep -qx '  - read_file' \
-    || fail "the agy explorer's tools are not a YAML list: $(grep -A3 -x 'tools:' "$out/agy-explorer.md")"
-  render_with_data "$REPO_ROOT/home/private_dot_config/gemini/config/exact_agents/orchestrator.md.tmpl" "$out/agy-orchestrator.md" "$data"
-  grep -Fqx 'mainAgent: true' "$out/agy-orchestrator.md" || fail "the agy orchestrator is not the main agent"
-}
+  grep -A1 -x 'tools:' "$out/cedar/agy-explorer.md" | grep -qx '  - read_file' \
+    || fail "the agy explorer's tools are not a YAML list: $(grep -A3 -x 'tools:' "$out/cedar/agy-explorer.md")"
+  render_with_data "$REPO_ROOT/home/private_dot_config/gemini/config/exact_agents/orchestrator.md.tmpl" "$out/cedar/agy-orchestrator.md" "$accounts_data"
+  grep -Fqx 'mainAgent: true' "$out/cedar/agy-orchestrator.md" || fail "the agy orchestrator is not the main agent"
 
-# The host can run no harness and lists no account: every agent file still
-# renders, and states no model at all rather than a guess.
-@test "a minimal host renders every agent file with no model and an empty preset table" {
-  local out="$BATS_TEST_TMPDIR/minimal" f name
-  mkdir -p "$out"
-  local data='{"host":{"ai_accounts":[]},"toolchains":{"claude":false,"pi":false,"agy":false}}'
-  for f in "$REPO_ROOT/home/private_dot_config/claude/exact_agents"/*.md.tmpl \
-    "$REPO_ROOT/home/private_dot_config/exact_pi/exact_agent/exact_agents"/*.md.tmpl \
-    "$REPO_ROOT/home/private_dot_config/gemini/config/exact_agents"/*.md.tmpl; do
-    name="$out/$(basename "$(dirname "$f")")-$(basename "$f")"
-    render_with_data "$f" "$name" "$data" || fail "a minimal host failed to render $(basename "$f")"
-    ! grep -qE '^(model|thinking|effort):' "$name" || fail "a minimal host names a model: $(basename "$f")"
+  local -a cases=(
+    'minimal|{"host":{"ai_accounts":[]},"toolchains":{"claude":false,"pi":false,"agy":false}}'
+    'noaccounts|{"host":{"ai_accounts":[]},"toolchains":{"pi":true,"claude":false,"agy":false}}'
+  )
+  for entry in "${cases[@]}"; do
+    case_name="${entry%%|*}"
+    data="${entry#*|}"
+    mkdir -p "$out/$case_name"
+    if [ "$case_name" = minimal ]; then
+      for f in "$REPO_ROOT/home/private_dot_config/claude/exact_agents"/*.md.tmpl \
+        "$REPO_ROOT/home/private_dot_config/exact_pi/exact_agent/exact_agents"/*.md.tmpl \
+        "$REPO_ROOT/home/private_dot_config/gemini/config/exact_agents"/*.md.tmpl; do
+        name="$out/$case_name/$(basename "$(dirname "$f")")-$(basename "$f")"
+        render_with_data "$f" "$name" "$data" || fail "a minimal host failed to render $(basename "$f")"
+        ! grep -qE '^(model|thinking|effort):' "$name" || fail "a minimal host names a model: $(basename "$f")"
+      done
+      render_with_data "$REPO_ROOT/home/private_dot_config/exact_pi/exact_agent/presets.json.tmpl" "$out/$case_name/presets.json" "$data"
+      jq -e '. == {}' "$out/$case_name/presets.json" >/dev/null || fail "a minimal host renders a preset: $(jq -c . "$out/$case_name/presets.json")"
+    else
+      for f in "$REPO_ROOT/home/private_dot_config/exact_pi/exact_agent/exact_agents"/*.md.tmpl; do
+        name="$out/$case_name/$(basename "$f")"
+        render_with_data "$f" "$name" "$data"
+        ! grep -qE '^(model|thinking):' "$name" || fail "a pi file names a model on a host with no accounts: $(basename "$f")"
+      done
+      render_with_data "$REPO_ROOT/home/private_dot_config/claude/exact_agents/orchestrator.md.tmpl" "$out/$case_name/orchestrator.md" \
+        '{"host":{"ai_accounts":[]},"toolchains":{"pi":true,"claude":true,"agy":false}}'
+      grep -Fq -- '- **worker** (claude)' "$out/$case_name/orchestrator.md" \
+        || fail "the orchestrator roster did not fall back to claude when pi has no accounts: $(grep '\*\*worker\*\*' "$out/$case_name/orchestrator.md")"
+    fi
+
+    for settings in "$REPO_ROOT/home/private_dot_config/exact_pi/exact_agent/modify_settings.json" \
+      "$REPO_ROOT/home/private_dot_config/claude/modify_settings.json"; do
+      if [ "$case_name" = minimal ] || [[ "$settings" == *exact_pi/exact_agent* ]]; then
+        name="$out/$case_name/$(basename "$(dirname "$settings")")-settings.json"
+        render_modify_with_stdin "$settings" '' "$name" "$data" || fail "a host with no accounts failed to render $(basename "$settings")"
+        jq -e '(has("defaultProvider") or has("defaultModel") or has("defaultThinkingLevel")) | not' "$name" >/dev/null \
+          || fail "$(basename "$settings") states a default the host cannot run: $(jq -c '{defaultProvider,defaultModel,defaultThinkingLevel}' "$name")"
+      fi
+    done
   done
-
-  render_with_data "$REPO_ROOT/home/private_dot_config/exact_pi/exact_agent/presets.json.tmpl" "$out/presets.json" "$data"
-  jq -e '. == {}' "$out/presets.json" >/dev/null || fail "a minimal host renders a preset: $(jq -c . "$out/presets.json")"
-
-  # Both settings files still render, and neither states a default model.
-  local settings
-  for settings in "$REPO_ROOT/home/private_dot_config/exact_pi/exact_agent/modify_settings.json" \
-    "$REPO_ROOT/home/private_dot_config/claude/modify_settings.json"; do
-    name="$out/$(basename "$(dirname "$settings")")-settings.json"
-    render_modify_with_stdin "$settings" '' "$name" "$data" || fail "a minimal host failed to render $(basename "$settings")"
-    jq -e '(has("defaultProvider") or has("defaultModel") or has("defaultThinkingLevel")) | not' "$name" >/dev/null \
-      || fail "$(basename "$settings") states a default the host cannot run: $(jq -c '{defaultProvider,defaultModel,defaultThinkingLevel}' "$name")"
-  done
-}
-
-# A pi host that buys no account has no session default and no agent model, so pi
-# runs its own default instead of a model nobody serves here.
-@test "a pi host that lists no account renders no session default and no agent model" {
-  local out="$BATS_TEST_TMPDIR/pi-no-accounts" f name
-  mkdir -p "$out"
-  local data='{"host":{"ai_accounts":[]},"toolchains":{"pi":true,"claude":false,"agy":false}}'
-
-  render_modify_with_stdin "$REPO_ROOT/home/private_dot_config/exact_pi/exact_agent/modify_settings.json" '' "$out/settings.json" "$data"
-  jq -e '(has("defaultProvider") or has("defaultModel") or has("defaultThinkingLevel")) | not' "$out/settings.json" >/dev/null \
-    || fail "a host with no accounts set pi's session default: $(jq -c '{defaultProvider,defaultModel,defaultThinkingLevel}' "$out/settings.json")"
-
-  for f in "$REPO_ROOT/home/private_dot_config/exact_pi/exact_agent/exact_agents"/*.md.tmpl; do
-    name="$out/$(basename "$f")"
-    render_with_data "$f" "$name" "$data"
-    ! grep -qE '^(model|thinking):' "$name" || fail "a pi file names a model on a host with no accounts: $(basename "$f")"
-  done
-
-  render_with_data "$REPO_ROOT/home/private_dot_config/claude/exact_agents/orchestrator.md.tmpl" "$out/orchestrator.md" \
-    '{"host":{"ai_accounts":[]},"toolchains":{"pi":true,"claude":true,"agy":false}}'
-  grep -Fq -- '- **worker** (claude)' "$out/orchestrator.md" \
-    || fail "the orchestrator roster did not fall back to claude when pi has no accounts: $(grep '\*\*worker\*\*' "$out/orchestrator.md")"
 }
 
 # bats test_tags=slow
@@ -1987,16 +1978,19 @@ with open(sys.argv[2], "w") as f:
 }
 
 # bats test_tags=slow
-@test "the agy and codex toolchains gate their config roots and every profile still renders its host data" {
-  local ignore="$BATS_TEST_TMPDIR/ignore-agy" path profile rendered
+@test "every toolchain gates its config roots and each profile still renders its host data" {
+  local ignore="$BATS_TEST_TMPDIR/ignore-toolchains" path profile rendered agy_apps apps_on spec
   local host='"host":{"arch":"arm64","distro":{"family":"darwin","id":"darwin","layers":["darwin"]},"interactive":true,"restricted":false,"type":"desktop"},"secrets":{"age":true}'
   toolchains() {
-    printf '"toolchains":{"agy":%s,"codex":%s,"ai":true,"cloud":false,"docker":true,"golang":false,"iac":false,"java":false,"kubernetes":false,"node":true,"python":true,"rust":false,"extra":false,"pi":true,"claude":true}' "$1" "$2"
+    printf '"toolchains":{"agy":%s,"ai":true,"bb":%s,"claude":true,"cloud":false,"codex":%s,"docker":true,"extra":false,"golang":false,"iac":false,"java":false,"kubernetes":false,"node":true,"paseo":%s,"pi":true,"python":true,"rust":false}' "$1" "$2" "$3" "$4"
   }
 
-  render_with_data "$REPO_ROOT/home/.chezmoiignore.tmpl" "$ignore" "{$host,$(toolchains true true)}"
+  render_with_data "$REPO_ROOT/home/.chezmoiignore.tmpl" "$ignore" "{$host,$(toolchains true true true true)}"
   ! grep -qE '^(\.config/gemini|\.gemini|\.config/codex)' "$ignore" || fail "an enabled host ignores its own config root"
-  render_with_data "$REPO_ROOT/home/.chezmoiignore.tmpl" "$ignore" "{$host,$(toolchains false false)}"
+  ! grep -qE '^(\.local/share/paseo|\.paseo)' "$ignore" || fail "an app host ignores its own daemon directory"
+  ! grep -qE '^(\.local/share/bb|\.bb)' "$ignore" || fail "an app host ignores its own data directory"
+
+  render_with_data "$REPO_ROOT/home/.chezmoiignore.tmpl" "$ignore" "{$host,$(toolchains false false false false)}"
   # The XDG tree and the compatibility symlink at the legacy name go together:
   # ignoring one and not the other leaves a target behind on a host without agy.
   for path in .config/gemini .config/gemini/** .gemini; do
@@ -2008,15 +2002,28 @@ with open(sys.argv[2], "w") as f:
     grep -Fqx "$path" "$ignore" || fail "a host without the codex toolchain still manages $path"
   done
   ! grep -qE '^\.codex' "$ignore" || fail "the ignore list manages a ~/.codex codex never gets"
+  for path in .local/share/paseo .local/share/paseo/** .paseo .local/share/bb .local/share/bb/** .bb .local/bin/agent-claude; do
+    grep -Fqx "$path" "$ignore" \
+      || fail "a host without the app toolchains still manages $path: $(grep -E '^(\.local/share/(paseo|bb)|\.paseo|\.bb|\.local/bin)' "$ignore")"
+  done
 
-  # agy and codex ride on the personal Mac and the everything host: the work
-  # Mac's Antigravity is employer-managed, and minimal stays minimal.
-  for profile in cedar:true full:true birch:false minimal:false; do
-    rendered="$(PROFILE="${profile%%:*}" DOTFILES_MACHINE_ID="unregistered-machine" config_render)" \
-      || fail "the ${profile%%:*} config render failed"
+  # agy and codex ride on the personal Mac and the everything host, not the work
+  # Mac (Antigravity is employer-managed) or minimal; both apps ride every profile
+  # but the keyless ones: an ephemeral or CI host is not a control-app host.
+  for spec in cedar:true:true full:true:true birch:false:true minimal:false:false; do
+    profile="${spec%%:*}"
+    spec="${spec#*:}"
+    agy_apps="${spec%%:*}"
+    apps_on="${spec##*:}"
+    rendered="$(PROFILE="$profile" DOTFILES_MACHINE_ID="unregistered-machine" config_render)" \
+      || fail "the $profile config render failed"
     for tc in agy codex; do
-      [ "$(printf '%s\n' "$rendered" | yq -r ".data.toolchains.$tc")" = "${profile##*:}" ] \
-        || fail "the ${profile%%:*} profile renders $tc wrong: $(printf '%s\n' "$rendered" | yq -r ".data.toolchains.$tc")"
+      [ "$(printf '%s\n' "$rendered" | yq -r ".data.toolchains.$tc")" = "$agy_apps" ] \
+        || fail "the $profile profile renders $tc wrong: $(printf '%s\n' "$rendered" | yq -r ".data.toolchains.$tc")"
+    done
+    for app in paseo bb; do
+      [ "$(printf '%s\n' "$rendered" | yq -r ".data.toolchains.$app")" = "$apps_on" ] \
+        || fail "the $profile profile renders $app wrong"
     done
   done
 }
@@ -2167,71 +2174,34 @@ with open(sys.argv[2], "w") as f:
   ' "$env" >/dev/null || fail "the bb env is wrong: $(jq -c 'del(.env.OPENAI_API_KEY)' "$env")"
 }
 
-# bats test_tags=slow
-@test "the paseo and bb toolchains gate their config roots and bb's launch shim" {
-  local ignore="$BATS_TEST_TMPDIR/ignore-apps" profile rendered host
-  host='"host":{"arch":"arm64","distro":{"family":"darwin","id":"darwin","layers":["darwin"]},"interactive":true,"restricted":false,"type":"desktop"},"secrets":{"age":true}'
-  apps() {
-    printf '"toolchains":{"agy":true,"ai":true,"bb":%s,"claude":true,"cloud":false,"docker":true,"extra":false,"golang":false,"iac":false,"java":false,"kubernetes":false,"node":true,"paseo":%s,"python":true,"rust":false}' "$2" "$1"
-  }
-
-  render_with_data "$REPO_ROOT/home/.chezmoiignore.tmpl" "$ignore" "{$host,$(apps true true)}"
-  ! grep -qE '^(\.local/share/paseo|\.paseo)' "$ignore" || fail "an app host ignores its own daemon directory"
-  ! grep -qE '^(\.local/share/bb|\.bb)' "$ignore" || fail "an app host ignores its own data directory"
-
-  render_with_data "$REPO_ROOT/home/.chezmoiignore.tmpl" "$ignore" "{$host,$(apps false false)}"
-  for path in .local/share/paseo .local/share/paseo/** .paseo .local/share/bb .local/share/bb/** .bb .local/bin/agent-claude; do
-    grep -Fqx "$path" "$ignore" \
-      || fail "a host without the app toolchains still manages $path: $(grep -E '^(\.local/share/(paseo|bb)|\.paseo|\.bb|\.local/bin)' "$ignore")"
-  done
-
-  # Both apps ride every profile but the keyless ones: an ephemeral or CI host is
-  # not a control-app host.
-  for profile in birch:true cedar:true full:true minimal:false; do
-    rendered="$(PROFILE="${profile%%:*}" DOTFILES_MACHINE_ID="unregistered-machine" config_render)" \
-      || fail "the ${profile%%:*} config render failed"
-    for app in paseo bb; do
-      [ "$(printf '%s\n' "$rendered" | yq -r ".data.toolchains.$app")" = "${profile##*:}" ] \
-        || fail "the ${profile%%:*} profile renders $app wrong"
-    done
-  done
-}
-
-@test "the paseo, bb and agy legacy symlinks are managed only on a host with that toolchain" {
+@test "moved configs land on their XDG targets and legacy names stay symlinks only with their toolchain" {
   local on='{"toolchains":{"ai":true,"claude":true,"pi":true,"agy":true,"paseo":true,"bb":true}}'
   local off='{"toolchains":{"ai":true,"claude":true,"pi":true,"agy":false,"paseo":false,"bb":false}}'
-  local path targets
+  local path targets files links
 
   targets="$(managed_targets "$on")" || fail "chezmoi managed failed: $targets"
   for path in .paseo .bb .gemini; do
     grep -qxF "$path" <<<"$targets" || fail "an app host does not manage the $path symlink"
   done
-
-  targets="$(managed_targets "$off")" || fail "chezmoi managed failed on an app-less host: $targets"
-  for path in .paseo .bb .gemini .local/share/paseo .local/share/bb .config/gemini; do
-    if grep -qxF "$path" <<<"$targets"; then
-      fail "a host without the toolchain still manages $path"
-    fi
-  done
-}
-
-@test "each moved config lands on its XDG target and only the legacy name stays a symlink" {
-  local data='{"toolchains":{"ai":true,"claude":true,"pi":true,"agy":true,"paseo":true,"bb":true}}'
-  local path targets files links
-
-  targets="$(managed_targets "$data")" || fail "chezmoi managed failed: $targets"
   for path in .config/gemini/AGENTS.md .config/gemini/config/hooks.json \
     .local/share/paseo/config.json .local/share/bb/config.json .local/share/bb/env.json; do
     grep -qxF "$path" <<<"$targets" || fail "the target state does not carry $path"
   done
 
   # The legacy names are compatibility symlinks, never a second copy of the file.
-  links="$(managed_targets "$data" --include=symlinks)" || fail "chezmoi managed --include=symlinks failed: $links"
-  files="$(managed_targets "$data" --include=files)" || fail "chezmoi managed --include=files failed: $files"
+  links="$(managed_targets "$on" --include=symlinks)" || fail "chezmoi managed --include=symlinks failed: $links"
+  files="$(managed_targets "$on" --include=files)" || fail "chezmoi managed --include=files failed: $files"
   for path in .paseo .bb .gemini; do
     grep -qxF "$path" <<<"$links" || fail "the target state does not make $path a symlink"
     if grep -qxF "$path" <<<"$files"; then
       fail "$path is a managed file target; it must be the symlink into the XDG tree"
+    fi
+  done
+
+  targets="$(managed_targets "$off")" || fail "chezmoi managed failed on an app-less host: $targets"
+  for path in .paseo .bb .gemini .local/share/paseo .local/share/bb .config/gemini; do
+    if grep -qxF "$path" <<<"$targets"; then
+      fail "a host without the toolchain still manages $path"
     fi
   done
 }
@@ -2345,49 +2315,17 @@ with open(sys.argv[2], "w") as f:
   done
 }
 
-@test "the editor settings templates patch JSONC in place instead of reformatting it" {
-  local out="$BATS_TEST_TMPDIR/editors-patch" i src f a_off m_off
-  local -a srcs=(
-    "$REPO_ROOT/home/private_dot_config/Code/User/modify_settings.json"
-    "$REPO_ROOT/home/private_Library/private_Application Support/private_Code/private_User/modify_settings.json"
-  )
-  mkdir -p "$out"
-
-  for i in "${!srcs[@]}"; do
-    src="${srcs[$i]}"
-    f="$out/$i.jsonc"
-    render_modify_with_stdin "$src" '{
-  // keep me
-  "a": 1
-}' "$f"
-    grep -qF '// keep me' "$f" || fail "the comment was lost from $(basename "$src"): $(cat "$f")"
-    grep -qF '"a": 1' "$f" || fail "the user's key was lost from $(basename "$src")"
-    grep -qF '"editor.fontSize":14' "$f" || fail "the managed key was not inserted by $(basename "$src")"
-
-    a_off="$(grep -boF '"a": 1' "$f" | cut -d: -f1)"
-    m_off="$(grep -boF '"editor.fontSize":' "$f" | cut -d: -f1)"
-    [ "$a_off" -lt "$m_off" ] || fail "the managed key was inserted before the user's key by $(basename "$src")"
-
-    # Empty stdin has no comments, so it must be plain JSON.
-    f="$out/$i-empty.json"
-    render_modify_with_stdin "$src" '' "$f"
-    python3 -c 'import json,sys; json.load(sys.stdin)' <"$f" || fail "empty stdin did not render valid JSON in $(basename "$src")"
-    # Formatted, so the spacing is the formatter's; assert the value, not the bytes.
-    jq -e '."editor.fontSize" == 14' "$f" >/dev/null || fail "empty stdin gained no managed keys from $(basename "$src")"
-    # Only a fresh document is formatted, so a fresh one is never one minified line.
-    [ "$(wc -l <"$f")" -gt 1 ] || fail "empty stdin rendered one minified line in $(basename "$src"): $(cat "$f")"
-    [ "$(tail -c1 "$f" | od -An -c | tr -d ' ')" = '\n' ] || fail "empty stdin render lost its trailing newline in $(basename "$src")"
-  done
-}
-
-@test "every other modify_ template that merges into a stored document patches it in place" {
-  local out="$BATS_TEST_TMPDIR/in-place" i src f input
+@test "every modify_ template that merges into a stored document patches it in place" {
+  local out="$BATS_TEST_TMPDIR/in-place" i src f input override a_off m_off
   local data='{"host":{"ai_accounts":["home-ai","deepseek","google","openai"]}}'
   mkdir -p "$out"
   # One entry per template, each carrying the tail of a document a host would really
   # have: a key the managed merge must keep, and an operator comment, which is what a
-  # round trip through toPrettyJson destroys.
+  # round trip through toPrettyJson destroys. The first two are the Code editor
+  # settings templates, whose managed keys include editor.fontSize.
   local -a srcs=(
+    "$REPO_ROOT/home/private_dot_config/Code/User/modify_settings.json"
+    "$REPO_ROOT/home/private_Library/private_Application Support/private_Code/private_User/modify_settings.json"
     "$REPO_ROOT/home/private_dot_config/Cursor/User/modify_settings.json"
     "$REPO_ROOT/home/private_Library/private_Application Support/private_Cursor/private_User/modify_settings.json"
     "$REPO_ROOT/home/private_dot_config/claude/modify_settings.json"
@@ -2400,6 +2338,8 @@ with open(sys.argv[2], "w") as f:
     "$REPO_ROOT/home/private_dot_local/share/paseo/modify_config.json"
   )
   local -a tails=(
+    '"a": 1'
+    '"a": 1'
     '"my.userKey": 1'
     '"my.userKey": 1'
     '"userCustomFlag": true'
@@ -2415,43 +2355,52 @@ with open(sys.argv[2], "w") as f:
 
   for i in "${!srcs[@]}"; do
     src="${srcs[$i]}"
+    if [ "$i" -lt 2 ]; then override=''; else override="$data"; fi
     f="$out/$i.jsonc"
     printf -v input '{\n  // keep me\n%s\n}' "${tails[$i]}"
-    render_modify_with_stdin "$src" "$input" "$f" "$data" \
+    render_modify_with_stdin "$src" "$input" "$f" "$override" \
       || fail "$(basename "$src") failed on JSONC stdin: $(cat "$f")"
     grep -qF '// keep me' "$f" || fail "the comment was lost from $(basename "$src"): $(cat "$f")"
     # The comment is on its own line, so dropping those lines leaves the document.
     grep -v '^[[:space:]]*//' "$f" | python3 -c 'import json,sys; json.load(sys.stdin)' \
       || fail "$(basename "$src") rendered invalid JSON: $(cat "$f")"
+    if [ "$i" -lt 2 ]; then
+      grep -qF '"a": 1' "$f" || fail "the user's key was lost from $(basename "$src")"
+      grep -qF '"editor.fontSize":14' "$f" || fail "the managed key was not inserted by $(basename "$src")"
+      a_off="$(grep -boF '"a": 1' "$f" | cut -d: -f1)"
+      m_off="$(grep -boF '"editor.fontSize":' "$f" | cut -d: -f1)"
+      [ "$a_off" -lt "$m_off" ] || fail "the managed key was inserted before the user's key by $(basename "$src")"
+    fi
 
     f="$out/$i-empty.json"
-    render_modify_with_stdin "$src" '' "$f" "$data" || fail "$(basename "$src") failed on empty stdin"
+    render_modify_with_stdin "$src" '' "$f" "$override" || fail "$(basename "$src") failed on empty stdin"
     jq -e 'type == "object" and length > 0' "$f" >/dev/null \
       || fail "empty stdin gained no managed keys from $(basename "$src"): $(cat "$f")"
+    if [ "$i" -lt 2 ]; then
+      # Empty stdin has no comments, so it must be plain JSON with the editor defaults.
+      python3 -c 'import json,sys; json.load(sys.stdin)' <"$f" || fail "empty stdin did not render valid JSON in $(basename "$src")"
+      jq -e '."editor.fontSize" == 14' "$f" >/dev/null || fail "empty stdin gained no managed keys from $(basename "$src")"
+    fi
     # Only a fresh document is formatted, so a fresh one is never one minified line.
     [ "$(wc -l <"$f")" -gt 1 ] || fail "empty stdin rendered one minified line in $(basename "$src"): $(cat "$f")"
     [ "$(tail -c1 "$f" | od -An -c | tr -d ' ')" = '\n' ] || fail "empty stdin render lost its trailing newline in $(basename "$src")"
   done
-}
 
-@test "the modify_ templates that delete keys render when none of the denied keys is present" {
-  local out="$BATS_TEST_TMPDIR/guards" i src f
-  local data='{"host":{"ai_accounts":["home-ai","deepseek","google","openai"]}}'
-  mkdir -p "$out"
   # A JSONC remove of an absent path errors, so every removal is guarded. A document
   # holding none of the denied keys must render exactly the empty-stdin managed result.
-  local -a srcs=(
+  mkdir -p "$out/guards"
+  local -a guarded=(
     "$REPO_ROOT/home/private_dot_config/claude/modify_settings.json"
     "$REPO_ROOT/home/private_dot_config/exact_pi/exact_agent/modify_settings.json"
     "$REPO_ROOT/home/private_dot_config/exact_pi/exact_agent/modify_private_auth.json"
   )
-  for i in "${!srcs[@]}"; do
-    src="${srcs[$i]}"
-    f="$out/$i-absent.json"
+  for i in "${!guarded[@]}"; do
+    src="${guarded[$i]}"
+    f="$out/guards/$i-absent.json"
     render_modify_with_stdin "$src" '{"userKey": 1}' "$f" "$data" \
       || fail "$(basename "$src") failed on a document without any denied key: $(cat "$f")"
-    render_modify_with_stdin "$src" '' "$out/$i-empty.json" "$data" || fail "$(basename "$src") failed on empty stdin"
-    [ "$(jq -S 'del(.userKey)' "$f")" = "$(jq -S . "$out/$i-empty.json")" ] \
+    render_modify_with_stdin "$src" '' "$out/guards/$i-empty.json" "$data" || fail "$(basename "$src") failed on empty stdin"
+    [ "$(jq -S 'del(.userKey)' "$f")" = "$(jq -S . "$out/guards/$i-empty.json")" ] \
       || fail "$(basename "$src") did not produce the managed result from a document without any denied key"
   done
 }
@@ -2793,11 +2742,14 @@ EOF
   done
 }
 
+# Tool configs follow their toolchain flag: Claude's gopls plugin in both the
+# settings and the DCG manifest, and Colima's kubernetes runtime settings.
 # bats test_tags=slow
-@test "the Claude gopls plugin follows toolchains.golang in the settings and the manifest" {
-  local out="$BATS_TEST_TMPDIR/claude-go"
+@test "the Claude gopls plugin and Colima follow their toolchains" {
+  local out="$BATS_TEST_TMPDIR/toolchain-gated" flag
+  local colima="$REPO_ROOT/home/private_dot_config/exact_colima/exact__templates/default.yaml.tmpl"
   mkdir -p "$out"
-  local flag
+
   for flag in true false; do
     render_with_data "$REPO_ROOT/home/private_dot_config/claude/modify_settings.json" "$out/settings-$flag.json" "{\"toolchains\":{\"golang\":$flag}}"
     render_with_data "$REPO_ROOT/home/private_dot_config/exact_dcg/claude-managed.json.tmpl" "$out/manifest-$flag.json" "{\"toolchains\":{\"golang\":$flag}}"
@@ -2813,22 +2765,16 @@ EOF
         || fail "the DCG manifest enabled gopls without the golang toolchain"
     fi
   done
-}
 
-# bats test_tags=slow
-@test "Colima follows the kubernetes toolchain" {
-  local out="$BATS_TEST_TMPDIR/colima"
-  local tmpl="$REPO_ROOT/home/private_dot_config/exact_colima/exact__templates/default.yaml.tmpl"
-  mkdir -p "$out"
-  render_with_data "$tmpl" "$out/on.yaml" '{"host":{"arch":"arm64","distro":{"family":"darwin","id":"darwin"}},"toolchains":{"kubernetes":true}}'
+  render_with_data "$colima" "$out/on.yaml" '{"host":{"arch":"arm64","distro":{"family":"darwin","id":"darwin"}},"toolchains":{"kubernetes":true}}'
   yq -o=json "$out/on.yaml" | jq -e '.kubernetes.enabled == true and (.kubernetes.k3sArgs | length == 0)
     and .rosetta == true and .vmType == "vz"' >/dev/null || fail "a kubernetes host lost its k3s or vm settings"
-  render_with_data "$tmpl" "$out/off.yaml" '{"host":{"arch":"amd64","distro":{"family":"darwin","id":"darwin"}},"toolchains":{"kubernetes":false}}'
+  render_with_data "$colima" "$out/off.yaml" '{"host":{"arch":"amd64","distro":{"family":"darwin","id":"darwin"}},"toolchains":{"kubernetes":false}}'
   yq -o=json "$out/off.yaml" | jq -e '.kubernetes.enabled == false and .rosetta == false' >/dev/null \
     || fail "a host without the kubernetes toolchain enabled k3s"
   # A non-darwin host renders nothing: colima is a macOS runtime, and the ignore
   # file drops the whole directory there, so a lone trailing newline is fine.
-  render_with_data "$tmpl" "$out/linux.yaml" '{"host":{"arch":"amd64","distro":{"family":"linux","id":"ubuntu"}},"toolchains":{"kubernetes":false}}'
+  render_with_data "$colima" "$out/linux.yaml" '{"host":{"arch":"amd64","distro":{"family":"linux","id":"ubuntu"}},"toolchains":{"kubernetes":false}}'
   ! grep -q . "$out/linux.yaml" || fail "a Linux host rendered a colima template: $(cat "$out/linux.yaml")"
 }
 
@@ -2908,7 +2854,7 @@ render_profile_target() {
 }
 
 # bats test_tags=slow
-@test "a profile renders its own file variants and a profile without them renders none" {
+@test "profiles render their own file variants and keyless ones render none" {
   local out="$BATS_TEST_TMPDIR/variants"
   local buildkitd="$REPO_ROOT/home/private_dot_config/exact_docker/exact_buildkitd/buildkitd.toml.tmpl"
   local ssh="$REPO_ROOT/home/private_dot_config/exact_private_ssh/exact_config.d/profile.conf.tmpl"
@@ -2977,17 +2923,13 @@ PY
     || fail "the work profile's ssh config failed to render with age off"
   [ ! -s "$out/ssh-work-noage.conf" ] \
     || fail "an age-off host decrypted the profile's ssh config: $(cat "$out/ssh-work-noage.conf")"
-}
 
-# bats test_tags=slow
-@test "a keyless profile and a config from before profiles render no variants" {
   local out="$BATS_TEST_TMPDIR/keyless" cfg="$BATS_TEST_TMPDIR/keyless-chezmoi.yaml" tmpl name
   local buildkitd="$REPO_ROOT/home/private_dot_config/exact_docker/exact_buildkitd/buildkitd.toml.tmpl"
   local ssh="$REPO_ROOT/home/private_dot_config/exact_private_ssh/exact_config.d/profile.conf.tmpl"
   local env="$REPO_ROOT/home/private_dot_config/exact_shell/exact_exports.d/profile.sh.tmpl"
   local maven="$REPO_ROOT/home/private_dot_config/exact_maven/settings.xml.tmpl"
   mkdir -p "$out"
-  profile_fixture
   # A config rendered before profiles existed carries no .profile at all, so the
   # helper must fall through instead of failing the render.
   write_fixture_config "$cfg" arm64 '"darwin"'
@@ -3132,7 +3074,7 @@ PY
 
 @test "wildcard ssh defaults are named last so specific host blocks win" {
   local dir="$REPO_ROOT/home/private_dot_config/exact_private_ssh/exact_config.d"
-  assert_file_exists "$dir/z-defaults.conf"
+  assert [ -f "$dir/z-defaults.conf" ]
   [ ! -e "$dir/common.conf" ] || fail "common.conf is back, and it sorts before every Host block"
 
   # OpenSSH keeps the first value it obtains, so one file only may own `Host *`,

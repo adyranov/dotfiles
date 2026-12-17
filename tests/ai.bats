@@ -8,7 +8,7 @@ bats_require_minimum_version 1.5.0
 
 @test "shared AGENTS.md and skills symlinks resolve for all enabled agents" {
   toolchain_enabled ai || skip "ai toolchain disabled"
-  assert_file_exists "$HOME/.config/agents/AGENTS.md"
+  assert [ -f "$HOME/.config/agents/AGENTS.md" ]
   assert_symlink_resolves "$HOME/.agents" "$HOME/.config/agents"
 
   if toolchain_enabled claude; then
@@ -26,18 +26,18 @@ bats_require_minimum_version 1.5.0
 
 @test "all enabled agents ship read-only DCG guards and dcg denies destructive commands" {
   toolchain_enabled ai || skip "ai toolchain disabled"
-  assert_file_exists "$HOME/.config/dcg/guard-core.mjs"
+  assert [ -f "$HOME/.config/dcg/guard-core.mjs" ]
   require_cmd dcg ai
 
   if toolchain_enabled claude; then
-    assert_file_exists "$HOME/.config/dcg/claude-guard.mjs"
-    assert_file_exists "$HOME/.config/dcg/claude-settings.json"
-    assert_file_exists "$HOME/.config/dcg/claude-hook.sh"
+    assert [ -f "$HOME/.config/dcg/claude-guard.mjs" ]
+    assert [ -f "$HOME/.config/dcg/claude-settings.json" ]
+    assert [ -f "$HOME/.config/dcg/claude-hook.sh" ]
   fi
-  if toolchain_enabled pi; then assert_file_exists "$HOME/.config/dcg/pi-guard.ts"; fi
+  if toolchain_enabled pi; then assert [ -f "$HOME/.config/dcg/pi-guard.ts" ]; fi
   if toolchain_enabled codex; then
-    assert_file_exists "$HOME/.config/dcg/codex-guard.mjs"
-    assert_file_exists "$HOME/.config/dcg/codex-hook.sh"
+    assert [ -f "$HOME/.config/dcg/codex-guard.mjs" ]
+    assert [ -f "$HOME/.config/dcg/codex-hook.sh" ]
   fi
 
   local cmd decision
@@ -167,7 +167,7 @@ bats_require_minimum_version 1.5.0
   require_cmd node
   local src="$REPO_ROOT/home/private_dot_config/exact_dcg/executable_claude-hook.sh"
   local payload='{"tool_name":"Write","tool_input":{"file_path":"/tmp/dcg-selftest"},"cwd":"/tmp"}'
-  assert_file_exists "$src"
+  assert [ -f "$src" ]
 
   run bash -c 'printf %s "$1" | "$2"' _ "$payload" "$src"
   [ "$status" -eq 0 ] || fail "benign payload exited $status (want 0): $output"
@@ -236,7 +236,7 @@ bats_require_minimum_version 1.5.0
   local guard="$REPO_ROOT/home/private_dot_config/exact_dcg/agy-guard.mjs"
   local hook="$REPO_ROOT/home/private_dot_config/exact_dcg/executable_agy-hook.sh"
   node --check "$guard"
-  assert_file_exists "$hook"
+  assert [ -f "$hook" ]
 
   local destructive='{"toolCall":{"id":"1","name":"run_command","args":{"CommandLine":"rm -rf ~"}},"cwd":"/tmp","hookEventName":"PreToolUse"}'
   local benign='{"toolCall":{"id":"2","name":"run_command","args":{"CommandLine":"ls -la"}},"cwd":"/tmp","hookEventName":"PreToolUse"}'
@@ -396,7 +396,7 @@ bats_require_minimum_version 1.5.0
   local guard="$REPO_ROOT/home/private_dot_config/exact_dcg/codex-guard.mjs"
   local hook="$REPO_ROOT/home/private_dot_config/exact_dcg/executable_codex-hook.sh"
   node --check "$guard"
-  assert_file_exists "$hook"
+  assert [ -f "$hook" ]
 
   # codex serializes tool_input.command for both guarded tools: Bash a string
   # array, apply_patch the freeform patch text. A block verdict rides on stdout
@@ -683,7 +683,7 @@ bats_require_minimum_version 1.5.0
 @test "agent completion offers candidates for the remaining harnesses only" {
   require_cmd zsh
   local comp="$REPO_ROOT/home/private_dot_config/exact_zsh/exact_completions/_agent"
-  assert_file_exists "$comp"
+  assert [ -f "$comp" ]
 
   # Run the completion's level-1 branch with _values captured, so the assertion
   # lands on the candidate list the script offers and not on prose around it.
@@ -1112,7 +1112,7 @@ STUB
       pi) paths+=("$HOME/.config/dcg/pi-guard.ts") ;;
     esac
     for path in "${paths[@]}"; do
-      assert_file_exists "$path"
+      assert [ -f "$path" ]
       r_status="$(why "$agent" "$path" read)"
       w_status="$(why "$agent" "$path" write)"
       [ "$r_status" = "allowed" ] || fail "nono why ($agent read $path) = $r_status (want allowed)"
@@ -1171,7 +1171,7 @@ STUB
   tout="$(command -v gtimeout || command -v timeout || true)"
   [ -n "$tout" ] || skip "no timeout binary"
 
-  assert_file_exists "$HOME/.config/dcg/sandbox-ro-canary"
+  assert [ -f "$HOME/.config/dcg/sandbox-ro-canary" ]
   [ -f "$HOME/.ssh/config" ] || skip "~/.ssh/config absent; cannot verify SSH read denial"
   local runtime_dir="$BATS_TEST_TMPDIR/runtime"
   mkdir -p "$runtime_dir"

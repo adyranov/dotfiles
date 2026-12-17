@@ -3,21 +3,35 @@
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 export REPO_ROOT
 
-fail() {
-  printf '%s\n' "$*" >&2
-  return 1
+# Resolve a Bats library installed as a repo mise tool without hard-coding the
+# data dir, so CI and a custom MISE_DATA_DIR both find it.
+bats_lib_dir() {
+  local pkg="$1" root
+  root="$(mise where "npm:$pkg" 2>/dev/null)" || {
+    printf 'bats library %s is not installed: run mise install\n' "$pkg" >&2
+    return 1
+  }
+  if [ ! -f "$root/node_modules/$pkg/load.bash" ]; then
+    printf 'bats library %s is missing from %s: run mise install\n' "$pkg" "$root/node_modules" >&2
+    return 1
+  fi
+  printf '%s' "$root/node_modules"
 }
 
-assert_file_exists() {
-  [ -f "$1" ] || fail "expected file to exist: $1"
-}
+_bats_support="$(bats_lib_dir bats-support)" || exit 1
+_bats_assert="$(bats_lib_dir bats-assert)" || exit 1
+BATS_LIB_PATH="$_bats_support:$_bats_assert${BATS_LIB_PATH:+:$BATS_LIB_PATH}"
+export BATS_LIB_PATH
+unset _bats_support _bats_assert
+bats_load_library bats-support
+bats_load_library bats-assert
 
 assert_symlink_resolves() {
   local link="$1" expected="$2" actual
-  [ -L "$link" ] || fail "expected symlink: $link"
-  [ -e "$link" ] || fail "dangling symlink: $link"
+  assert [ -L "$link" ] || return 1
+  assert [ -e "$link" ] || return 1
   actual="$(readlink -f "$link")"
-  [ "$actual" = "$(readlink -f "$expected")" ] || fail "symlink $link -> $actual (want $expected)"
+  assert_equal "$actual" "$(readlink -f "$expected")"
 }
 
 # An empty config for the render helpers: --override-data merges into the
