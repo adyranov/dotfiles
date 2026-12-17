@@ -25,6 +25,12 @@ Test only behavior something else depends on (rendered tool configs, guard/sandb
 - Scoped runs (`mise run test -- tests/render.bats`, `--filter '<regex>'`, `--filter-tags <tag>`) drop `!slow` and use the 120 s cap.
 - Tag `slow` on anything that exceeds the fast budget (per-file subprocesses, applied packages, network, live sandboxes). `CHECK_DOTFILES_SUITE_TIMEOUT` overrides the cap (CI uses 240 s fast, 420 s host, 600 s WSL); an overrun is a suite bug.
 
+## Shell startup benchmark
+
+`mise run bench-shell` measures interactive zsh startup with `hyperfine` (`zsh -i -c exit`, so `.zshrc` and completion init are covered, 3 warmups and 20 runs) and prints the wall-clock median in milliseconds. It needs `hyperfine`, `jq`, and `zsh` on PATH, runs outside the test suites, and is meant to run in the user's normal terminal rather than an agent sandbox.
+
+Treat a median above ~50 ms as the threshold that justifies adding `zcompile` to the shell setup; below it, the compile step does not pay for itself.
+
 ## Rules
 
 - **Invariants only**: prefer concise invariants or one aggregate smoke over exhaustive checks; keep standalone cases for corner cases (manager routing, rejected Brewfile entries, render failures, parity).
