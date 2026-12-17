@@ -2262,6 +2262,8 @@ with open(sys.argv[2], "w") as f:
   jq -e '.sandbox.enabled == true and .sandbox.failIfUnavailable == true and .sandbox.autoAllowBashIfSandboxed == true
     and (.sandbox.filesystem.denyRead | map(endswith("/.ssh")) | any)
     and (.sandbox.filesystem.denyRead | map(endswith("/.config/age")) | any)
+    and (.sandbox.filesystem.denyRead | map(endswith("/.config/codex")) | any)
+    and (.sandbox.filesystem.denyRead | map(endswith("/.config/gemini")) | any)
     and (.sandbox.filesystem.denyRead | map(endswith("/Library/Keychains")) | any)
     and (.sandbox.filesystem.denyRead | map(endswith("/.config/gh/hosts.yml")) | any | not)
     and (.sandbox.network.allowedDomains | length > 10)

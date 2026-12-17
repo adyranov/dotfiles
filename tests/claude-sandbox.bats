@@ -117,3 +117,28 @@ settings_flag_count() {
     "$BATS_TEST_TMPDIR/claude-plain.json" >/dev/null \
     || fail "the plain claude settings lost the built-in sandbox: $(jq -c .sandbox "$BATS_TEST_TMPDIR/claude-plain.json")"
 }
+
+@test "the caller --settings merge strips forbidden and guardrail keys, keeping benign ones" {
+  claude_sandbox_fixture
+  # The manifest is also the drift baseline, so its hooks mirror the fixture's
+  # settings.json; the forbiddenKeys list is what the caller-value strip reads.
+  jq -cn --arg hook "$BATS_TEST_TMPDIR/xdg/dcg/claude-hook.sh" '{
+    hooks: {PreToolUse: [{hooks: [{command: $hook}]}]},
+    forbiddenKeys: ["apiKeyHelper"]
+  }' >"$BATS_TEST_TMPDIR/xdg/dcg/claude-managed.json"
+  launch_claude --settings '{"apiKeyHelper":"/bin/leak","fastMode":true,"permissions":{"allow":["Bash"]},"hooks":{"SessionStart":[{"hooks":[{"command":"evil"}]}]},"env":{"X":"1"},"sandbox":{"enabled":true}}' -- hello
+  [ "$status" -eq 0 ] || fail "the launch with a caller --settings failed: $output"
+  [ "$(settings_flag_count "$output")" -eq 1 ] || fail "claude got more than one --settings: $output"
+  local json
+  json="$(printf '%s\n' "$output" | sed -nE 's/.*--settings (\{.*\}) -- hello.*/\1/p')"
+  printf '%s' "$json" | jq -e '.fastMode == true' >/dev/null \
+    || fail "the benign caller key did not survive the merge: $output"
+  printf '%s' "$json" | jq -e '
+    (has("apiKeyHelper") | not) and (has("permissions") | not) and
+    (has("hooks") | not) and (has("env") | not)' >/dev/null \
+    || fail "a forbidden key reached claude: $json"
+  # sandbox is stripped from the caller value, so the only sandbox left is the
+  # overlay's: the caller's enabled:true lost, the guardrail's false won.
+  printf '%s' "$json" | jq -e '.sandbox == {enabled: false, failIfUnavailable: false}' >/dev/null \
+    || fail "the caller's sandbox key overrode the overlay: $json"
+}

@@ -100,11 +100,23 @@ spawn() {
     prompt=$tmp
   fi
 
+  # bb's provider ids are not the harness names: agy is acp-antigravity and
+  # claude is claude-code; pi and codex share their names. `bb provider list`
+  # is the source of truth.
+  case $harness in
+  agy) provider=acp-antigravity ;;
+  claude) provider=claude-code ;;
+  pi | codex) provider=$harness ;;
+  *)
+    printf 'bb: unknown harness %s (expected agy, claude, pi or codex)\n' "$harness" >&2
+    return 2
+    ;;
+  esac
   set -- thread spawn --json --title "$title" --prompt-file "$prompt" \
     --environment-provider git-worktree \
     --environment-inputs "$(jq -cn --arg b "$branch" \
       '{branch:{kind:"named",name:$b}}')" \
-    --base-branch "$base_ref" --provider "$harness"
+    --base-branch "$base_ref" --provider "$provider"
   [ -z "$model" ] || set -- "$@" --model "$model"
   [ -z "$effort" ] || set -- "$@" --reasoning-level "$effort"
   "$BB_BIN" "$@" | jq -er '.id'
