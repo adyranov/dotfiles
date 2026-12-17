@@ -1854,6 +1854,45 @@ JSON
     || fail "the pack pull loop does not skip the packless agent: $(grep 'for pack in' "$pack")"
 }
 
+@test "the sandbox base renders the claude, pi and agy nono profiles unchanged" {
+  local agent out data="$BATS_TEST_TMPDIR/nono-golden-host.json"
+  cat >"$data" <<'JSON'
+{
+  "host": {
+    "arch": "arm64",
+    "distro": {"family": "darwin", "id": "darwin", "layers": ["darwin", "macports"]},
+    "ai_accounts": ["home-ai", "deepseek", "google", "openai", "opencode-go", "opencode-zen", "openrouter"]
+  }
+}
+JSON
+  for agent in claude pi agy; do
+    out="$BATS_TEST_TMPDIR/nono-golden-${agent}.json"
+    render_with_data "$REPO_ROOT/home/private_dot_config/nono/exact_profiles/${agent}.json.tmpl" "$out" "$data"
+    sed -e "s|$HOME|@HOME@|g" -e '${/^$/d;}' "$out" >"$out.norm"
+    diff -u "$REPO_ROOT/tests/fixtures/nono/${agent}.json" "$out.norm" \
+      || fail "the $agent nono profile changed from its shared-base snapshot"
+  done
+}
+
+@test "a new agent table inherits the sandbox base and credential defaults" {
+  local out="$BATS_TEST_TMPDIR/nono-probe.json"
+  local data='{"ai":{"sandbox":{"agent_base":{"deny_roots":{"probe":["~/.config/probe"]}},"agents":{"probe":{}},"credentials":{"probe":{"agents":["probe"],"credential_key":"env://PROBE_KEY","env_var":"PROBE_KEY","upstream":"https://api.example.com"}}}},"host":{"arch":"arm64","distro":{"family":"darwin","id":"darwin"},"ai_accounts":[]}}'
+  chezmoi --config "$(render_config)" --source "$REPO_ROOT" --override-data "$data" execute-template \
+    <<<'{{ includeTemplate "base/ai/sandbox/render-profile" (dict "root" . "agent" "probe") }}' >"$out" \
+    || fail "the probe profile failed to render"
+  jq -e --arg home "$HOME" '
+    .meta.name == "probe"
+    and ((.filesystem.read // []) | (index($home + "/.config/agents") != null)
+      and (index($home + "/.config/dcg") != null)
+      and (index($home + "/Library/Application Support/dcg") != null))
+    and ((.filesystem.deny // []) | index($home + "/.config/probe") == null)
+    and ((.filesystem.deny // []) | index($home + "/.claude") != null)
+    and .network.custom_credentials.probe.credential_format == "Bearer {}"
+    and .network.custom_credentials.probe.inject_header == "authorization"
+  ' "$out" >/dev/null \
+    || fail "a new agent table did not inherit the sandbox base: $(jq -c '{filesystem, probe: .network.custom_credentials.probe}' "$out")"
+}
+
 # bats test_tags=slow
 @test "the apply-time pull and mise update derive one pack list from sandbox.toml" {
   local pack="$BATS_TEST_TMPDIR/pack-agree.sh" bin="$BATS_TEST_TMPDIR/pack-bin" data_json="$BATS_TEST_TMPDIR/pack-data.json"
