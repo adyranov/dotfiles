@@ -3,28 +3,20 @@
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 export REPO_ROOT
 
-# Resolve a Bats library installed as a repo mise tool without hard-coding the
-# data dir, so CI and a custom MISE_DATA_DIR both find it.
-bats_lib_dir() {
-  local pkg="$1" root
-  root="$(mise where "npm:$pkg" 2>/dev/null)" || {
-    printf 'bats library %s is not installed: run mise install\n' "$pkg" >&2
-    return 1
-  }
-  if [ ! -f "$root/node_modules/$pkg/load.bash" ]; then
-    printf 'bats library %s is missing from %s: run mise install\n' "$pkg" "$root/node_modules" >&2
-    return 1
-  fi
-  printf '%s' "$root/node_modules"
+fail() {
+  printf '%s\n' "$*" >&2
+  return 1
 }
 
-_bats_support="$(bats_lib_dir bats-support)" || exit 1
-_bats_assert="$(bats_lib_dir bats-assert)" || exit 1
-BATS_LIB_PATH="$_bats_support:$_bats_assert${BATS_LIB_PATH:+:$BATS_LIB_PATH}"
-export BATS_LIB_PATH
-unset _bats_support _bats_assert
-bats_load_library bats-support
-bats_load_library bats-assert
+# A plain function, not bats-assert: every test re-sources this file, and
+# loading that library per test cost the fast tier its time budget.
+assert() {
+  "$@" || fail "assertion failed: $*"
+}
+
+assert_equal() {
+  [ "$1" = "$2" ] || fail "expected '$2', got '$1'"
+}
 
 assert_symlink_resolves() {
   local link="$1" expected="$2" actual
