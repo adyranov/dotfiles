@@ -22,11 +22,19 @@
 {{-   range $name, $proj := get $plain "projects" -}}
 {{-     if kindIs "map" $proj -}}
 {{-       $path := printf "/projects/%s" ($name | replace "~" "~0" | replace "/" "~1") -}}
-{{-       $jsonc = addValueAtPathJsonc (printf "%s/mcpServers" $path) (dict) $jsonc -}}
-{{-       $jsonc = addValueAtPathJsonc (printf "%s/enabledMcpjsonServers" $path) (list) $jsonc -}}
-{{-       $jsonc = addValueAtPathJsonc (printf "%s/allowedTools" $path) (list) $jsonc -}}
+{{-       range $key, $empty := dict "mcpServers" (dict) "enabledMcpjsonServers" (list) "allowedTools" (list) -}}
+{{-         if ne (toJson (get $proj $key)) (toJson $empty) -}}
+{{-           $jsonc = addValueAtPathJsonc (printf "%s/%s" $path $key) $empty $jsonc -}}
+{{-         end -}}
+{{-       end -}}
 {{-     end -}}
 {{-   end -}}
 {{- end -}}
-{{- $jsonc = addValueAtPathJsonc "/mcpServers" $mcpServers $jsonc -}}
+{{- /* A value that already matches is left alone: hujson writes a set value on one
+      compact line, which Claude re-indents on its next save, so re-setting it on
+      every apply would show a diff forever. toJson sorts keys, so the comparison
+      ignores key order. */ -}}
+{{- if ne (toJson (get $plain "mcpServers")) (toJson $mcpServers) -}}
+{{-   $jsonc = addValueAtPathJsonc "/mcpServers" $mcpServers $jsonc -}}
+{{- end -}}
 {{- if $fresh -}}{{- fromJsonc (printf "%v" $jsonc) | toPrettyJson -}}{{- else -}}{{- $jsonc -}}{{- end -}}
