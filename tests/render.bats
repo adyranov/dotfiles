@@ -92,6 +92,20 @@ chezmoi_calls() {
     || fail "the rendered chezmoi.yaml failed YAML validation"
 }
 
+@test "the config-template lint hook ignores the operator's chezmoi config" {
+  local entry xdg
+  # The entry is read from the hook definition so the test tracks the real command.
+  entry="$(yq -r '.repos[] | select(.repo == "local") | .hooks[] | select(.id == "chezmoi-init-template") | .entry' "$REPO_ROOT/.pre-commit-config.yaml")"
+  [ -n "$entry" ] || fail "the chezmoi-init-template hook entry was not found"
+  # A poisoned operator config: were the hook to read it, its failing
+  # read-source-state pre hook would fail the render.
+  xdg="$BATS_TEST_TMPDIR/xdg"
+  mkdir -p "$xdg/chezmoi"
+  printf 'hooks:\n  read-source-state:\n    pre:\n      command: "false"\n' | tee "$xdg/chezmoi/chezmoi.yaml" >/dev/null
+  run env XDG_CONFIG_HOME="$xdg" bash -c "cd \"$REPO_ROOT\" && $entry"
+  [ "$status" -eq 0 ] || fail "the hook entry read the poisoned operator config: $output"
+}
+
 @test "host type comes from the container and WSL facts, and is one of the three kinds" {
   # Whole-host data is the only observability for chassis detection, so the entry
   # point is asserted: a free-float render still classifies this host.
