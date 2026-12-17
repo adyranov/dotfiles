@@ -4,9 +4,8 @@
 # employer name. A machine with no entry picks its profile at init or from PROFILE.
 
 # Every toolchain a profile may name: the rest render false, so a template reads
-# .toolchains.<name> without a default. Only cedar and full list agy: birch's
-# Antigravity is employer-managed and minimal stays minimal. codex rides full
-# only until a host with the binary confirms the wiring end to end.
+# .toolchains.<name> without a default. Only cedar and full list agy and codex:
+# birch's Antigravity is employer-managed and minimal stays minimal.
 # The control apps ride every profile but minimal: an ephemeral or CI host is not
 # a control-app host.
 [defaults]
