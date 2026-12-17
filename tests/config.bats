@@ -121,8 +121,9 @@ SH
   sh -n "$HOME/.config/shell/interactive.sh"
   sh -n "$HOME/.config/shell/aliases.sh"
   sh -n "$HOME/.config/shell/functions.sh"
-  bash -n "$HOME/.bashrc"
-  bash -n "$HOME/.bash_profile"
+  # nono's built-in policy denies the home-root stubs to agents.
+  [ ! -r "$HOME/.bashrc" ] || bash -n "$HOME/.bashrc"
+  [ ! -r "$HOME/.bash_profile" ] || bash -n "$HOME/.bash_profile"
   bash -n "$HOME/.config/bash/bashrc"
   zsh -fn "$HOME/.config/zsh/.zshenv"
   zsh -fn "$HOME/.config/zsh/.zshrc"
