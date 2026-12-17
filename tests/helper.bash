@@ -89,17 +89,26 @@ render_modify_with_stdin() {
   fi
 }
 
+# Data of the applied machine: chezmoi's config it wrote on the last apply.
+# A chezmoi call against that file would run its hooks, so the data section is
+# read with yq and filtered with jq; a missing file fails cleanly. $1 is a jq
+# filter over the data document.
+applied_data() {
+  local cfg="${XDG_CONFIG_HOME:-$HOME/.config}/chezmoi/chezmoi.yaml" data
+  [ -r "$cfg" ] || {
+    printf '%s\n' "applied_data: no applied chezmoi config at $cfg" >&2
+    return 1
+  }
+  data="$(yq -o=json '.data // {}' "$cfg")" || return 1
+  jq "$@" <<<"$data"
+}
+
 # Return 0 if the named toolchain is enabled on the applied machine, 1 otherwise.
 # The gate decides which applied config roots a caller checks, so it has to agree
 # with what that machine applied, which is not the data of this source tree: that
-# data carries no toolchains and a render's host key is not this machine's. Only
-# the applied config is read here — chezmoi data runs no script and fetches no
-# external — so this stays off the operator's hooks.
+# data carries no toolchains and a render's host key is not this machine's.
 toolchain_enabled() {
-  local name="$1" cfg="${XDG_CONFIG_HOME:-$HOME/.config}/chezmoi/chezmoi.yaml" json
-  [ -r "$cfg" ] || return 1
-  json="$(chezmoi --config "$cfg" data)" || return 1
-  [ "$(jq -r --arg t "$name" '.toolchains[$t] // false' <<<"$json")" = "true" ]
+  [ "$(applied_data -c '.toolchains' | jq -r --arg t "$1" '.[$t] // false')" = "true" ]
 }
 
 # Require a CLI binary: fail in CI when its toolchain is enabled (or no toolchain

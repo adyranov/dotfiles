@@ -1691,9 +1691,12 @@ PY
 
 # bats test_tags=slow
 @test "pi extensions and presets.json are managed files" {
-  toolchain_enabled pi || skip "pi toolchain disabled"
+  # No toolchain gate: the target state is a property of the source, not of the
+  # applied machine, so the walk carries its own override through managed_targets
+  # and runs on any host.
   local managed f
-  managed="$(chezmoi --config "$(render_config)" --source "$REPO_ROOT" --destination "$(chezmoi_dest)" managed --exclude=externals)"
+  managed="$(managed_targets '{"toolchains":{"pi":true,"ai":true}}')" \
+    || fail "chezmoi managed failed: $managed"
   for f in .config/pi/agent/extensions/lean-footer/index.ts .config/pi/agent/extensions/lean-preset/index.ts \
     .config/pi/agent/extensions/lean-usage/index.ts .config/pi/agent/presets.json; do
     printf '%s\n' "$managed" | grep -Fqx "$f" || fail "a pi file is not managed: $f"

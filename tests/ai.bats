@@ -1085,7 +1085,7 @@ STUB
 # bats test_tags=slow
 @test "nono why denies writes to the host-executed caches and reads of shell history" {
   toolchain_enabled ai || skip "ai toolchain disabled"
-  [ "$(chezmoi_data -r '.host.type // ""')" != "ephemeral" ] || skip "ephemeral container host"
+  [ "$(applied_data -r '.host.type // ""')" != "ephemeral" ] || skip "ephemeral container host"
   require_cmd nono ai
   [ -d "$HOME/.config/nono/profiles" ] || fail "the ai toolchain is enabled and nono installed, but ~/.config/nono/profiles is missing"
   local f
@@ -1160,7 +1160,7 @@ STUB
 # bats test_tags=slow
 @test "the live nono sandbox hides ~/.ssh and blocks writes to the dcg canary" {
   toolchain_enabled ai || skip "ai toolchain disabled"
-  [ "$(chezmoi_data -r '.host.type // ""')" != "ephemeral" ] || skip "ephemeral container host"
+  [ "$(applied_data -r '.host.type // ""')" != "ephemeral" ] || skip "ephemeral container host"
   require_cmd nono ai
   [ -z "${AGENT_SANDBOX:-}" ] || skip "nested sandbox: the live nono probe is host-authoritative"
   if [ ! -d "$HOME/.config/nono/packages/nolabs-ai/pi" ]; then
@@ -1223,7 +1223,7 @@ STUB
 # bats test_tags=slow
 @test "nono pi profile grants state-dir session writes and neither ~/.claude nor a retired path" {
   toolchain_enabled ai || skip "ai toolchain disabled"
-  [ "$(chezmoi_data -r '.host.type // ""')" != "ephemeral" ] || skip "ephemeral container host"
+  [ "$(applied_data -r '.host.type // ""')" != "ephemeral" ] || skip "ephemeral container host"
   require_cmd nono ai
   [ -z "${AGENT_SANDBOX:-}" ] || skip "nested sandbox: the live nono probe is host-authoritative"
   if [ ! -d "$HOME/.config/nono/packages/nolabs-ai/pi" ]; then
@@ -1255,7 +1255,7 @@ STUB
 @test "the applied pi config is still writable inside its own sandbox" {
   # No ai-toolchain gate, unlike the probes above: what this reads is the applied
   # nono profile and the applied config, and both are guarded below.
-  [ "$(chezmoi_data -r '.host.type // ""')" != "ephemeral" ] || skip "ephemeral container host"
+  [ "$(applied_data -r '.host.type // ""')" != "ephemeral" ] || skip "ephemeral container host"
   require_cmd nono ai
   [ -z "${AGENT_SANDBOX:-}" ] || skip "nested sandbox: the live nono probe is host-authoritative"
   [ -e "$HOME/.config/pi/agent/presets.json" ] || skip "pi config not applied"

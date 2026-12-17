@@ -136,9 +136,10 @@ SH
   [ "$zconf_count" -gt 0 ] || fail "no zsh conf.d modules found"
 
   # _agent and kubesess are gated in home/.chezmoiignore.tmpl on the agent and
-  # kubernetes toolchains; off means the target is not applied.
+  # kubernetes toolchains; off means the target is not applied. The applied
+  # config decides, and source data carries no toolchains.
   local data
-  data="$(chezmoi_data)"
+  data="$(applied_data '.' || true)"
   if [ "$(printf '%s' "$data" | jq -r '[.toolchains.pi, .toolchains.claude] | any')" = "true" ]; then
     assert [ -f "$HOME/.config/zsh/completions/_agent" ]
     zsh -fn "$HOME/.config/zsh/completions/_agent"
