@@ -1013,9 +1013,9 @@ ship_row() {
   local data='{"host":{"ai_accounts":["home-ai","deepseek","google","openai","opencode-go","opencode-zen","openrouter"]},"toolchains":{"claude":true,"pi":true,"agy":true}}'
 
   render_with_data "$REPO_ROOT/home/private_dot_config/exact_pi/exact_agent/exact_agents/worker.md.tmpl" "$out/worker.md" "$data"
-  grep -Fqx 'model: opencode-go/deepseek-v4.1-flash' "$out/worker.md" \
+  grep -Fqx 'model: home-ai/coder' "$out/worker.md" \
     || fail "the pi worker is not the default mapping's lane: $(grep '^model:' "$out/worker.md")"
-  grep -Fqx 'thinking: "high"' "$out/worker.md" || fail "the pi worker lost its effort"
+  grep -Fqx 'thinking: "medium"' "$out/worker.md" || fail "the pi worker lost its effort"
 
   render_with_data "$REPO_ROOT/home/private_dot_config/claude/exact_agents/orchestrator.md.tmpl" "$out/orchestrator.md" "$data"
   grep -Fqx 'model: claude-opus-5-5' "$out/orchestrator.md" \
