@@ -122,8 +122,17 @@ chezmoi_calls() {
 
 @test "the host-id task prints an entry a machine can be registered with" {
   local entry profile
-  entry="$(PROFILE=birch DOTFILES_MACHINE_ID="fixture-machine" bash "$REPO_ROOT/.mise/tasks/host-id")" \
-    || fail "the host-id task failed"
+  # The task calls chezmoi without --config, so the environment must not steer
+  # it: CHEZMOI_CONFIG_FILE (set inside a chezmoi shell) or XDG_CONFIG_HOME
+  # would load the operator's applied config, whose read-source-state hook
+  # runs the main checkout's scripts, which the agent sandbox denies.
+  local conf_home="$BATS_TEST_TMPDIR/host-id-home"
+  mkdir -p "$conf_home/config"
+  host_id() {
+    env -u CHEZMOI_CONFIG_FILE HOME="$conf_home" XDG_CONFIG_HOME="$conf_home/config" \
+      DOTFILES_MACHINE_ID="fixture-machine" PROFILE="$1" bash "$REPO_ROOT/.mise/tasks/host-id"
+  }
+  entry="$(host_id birch)" || fail "the host-id task failed"
   # The entry is what the user pastes into hosts.toml: it must parse as TOML,
   # hold the two fields a machine entry holds, and name a profile that resolves.
   profile="$(printf '%s\n' "$entry" | sed -n '/^\[hosts\./,$p' | python3 -c '
@@ -139,8 +148,7 @@ print(entry["profile"])')" || fail "the printed entry is not a hosts.toml entry:
     || fail "the printed entry names a profile that does not exist: $profile"
 
   # A name with no profile folder still registers a machine that resolves.
-  entry="$(PROFILE=nope DOTFILES_MACHINE_ID="fixture-machine" bash "$REPO_ROOT/.mise/tasks/host-id")" \
-    || fail "the host-id task failed on an unknown profile"
+  entry="$(host_id nope)" || fail "the host-id task failed on an unknown profile"
   printf '%s\n' "$entry" | grep -Fqx 'profile = "minimal"' \
     || fail "an unknown profile printed no resolvable entry: $entry"
 }
