@@ -1,0 +1,33 @@
+# codex states model and effort separately, claude-style: `--model <id>` and
+# `model_reasoning_effort` in $CODEX_HOME/config.toml. `models` is the slug set
+# codex's bundled catalog carries (codex-rs models-manager models.json on the
+# 0.2x line, checked against the source, not a live `codex` run); a role's model
+# must be one of them.
+[ai.agents.codex]
+models = [
+  "gpt-5.5",
+  "gpt-5.6-luna",
+  "gpt-5.6-sol",
+  "gpt-5.6-terra",
+  "gpt-6-luna",
+  "gpt-6-sol",
+  "gpt-6.1-sol",
+  "gpt-6.1-terra",
+  "gpt-6-astra",
+  "gpt-6.2-astra",
+  "gpt-6.2-sol",
+  "gpt-6.3-astra"
+]
+
+# The Claude ids mirror the claude harness mapping's tiers, so a role keeps its
+# behaviour when runs_on switches harness: the frontier model orchestrates, the
+# mid tier checks, reviews and works, the light tier reads. The codex account
+# serves OpenAI models only, so a Claude id has no codex counterpart and each
+# tier takes the OpenAI model at the same rank.
+[ai.agents.codex.roles]
+checker = { model = "gpt-6.2-sol", effort = "high" }
+explorer = { model = "gpt-6-luna", effort = "low" }
+orchestrator = { model = "gpt-6.3-astra", effort = "medium" }
+researcher = { model = "gpt-6-luna", effort = "low" }
+reviewer = { model = "gpt-6.2-sol", effort = "high" }
+worker = { model = "gpt-6.2-sol", effort = "high" }

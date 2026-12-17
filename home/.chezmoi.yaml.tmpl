@@ -118,7 +118,7 @@
 {{- range $t := $selected -}}
   {{- $_ := set $enabled $t true -}}
 {{- end -}}
-{{- range $agent := list "pi" "claude" "agy" -}}
+{{- range $agent := list "pi" "claude" "agy" "codex" -}}
   {{- if get $enabled $agent -}}{{- $_ := set $enabled "ai" true -}}{{- end -}}
 {{- end -}}
 {{- if get $enabled "kubernetes" -}}{{- $_ := set $enabled "docker" true -}}{{- end -}}

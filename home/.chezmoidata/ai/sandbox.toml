@@ -127,6 +127,7 @@ read = [
 [ai.sandbox.agent_base.deny_roots]
 agy = ["~/.config/gemini"]
 claude = ["~/.claude", "~/.claude.json", "~/.config/claude"]
+codex = ["~/.config/codex"]
 pi = ["~/.config/pi", "~/.pi"]
 
 # Per-agent overlay: the upstream pack plus read/write paths for the dirs this
@@ -188,6 +189,19 @@ allow = [
 allow_file = ["~/.config/claude.lock"]
 pack = "nolabs-ai/claude"
 read = ["~/.config/claude-powerline", "~/.config/ponytail", "~/.local/share/claude"]
+
+# codex carries no pack either: no nolabs-ai codex pack is published, so its
+# profile extends the built-in default profile alone (agy's shape). Its own
+# sandbox is off (sandbox_mode = "danger-full-access" in its config.toml), so
+# nono is the only sandbox and the profile carries codex's whole filesystem and
+# egress need: its config root, writable, holds auth.json, the session rollouts
+# and the log dir, and CODEX_HOME points there, so nothing else is granted.
+[ai.sandbox.agents.codex]
+allow = ["~/.config/codex"]
+# The ChatGPT-plan backend the codex CLI talks to (chatgpt.com/backend-api in
+# its source). auth.openai.com rides the shared *.openai.com grant; a host is
+# named exactly because it is one service, not a namespace.
+allow_domain = ["chatgpt.com"]
 
 [ai.sandbox.agents.pi]
 allow = [
@@ -483,7 +497,7 @@ upstream = "https://api.exa.ai"
 
 [ai.sandbox.credentials.github]
 # gh reads GH_TOKEN before GITHUB_TOKEN, so the phantom lands in GH_TOKEN.
-agents = ["agy", "claude", "pi"]
+agents = ["agy", "claude", "codex", "pi"]
 credential_key = "env://GITHUB_TOKEN"
 env_var = "GH_TOKEN"
 upstream = "https://api.github.com"
@@ -493,7 +507,7 @@ upstream = "https://api.github.com"
 # x-access-token:<token>, so the launcher derives GITHUB_GIT_CREDENTIAL.
 # In the sandbox git gets the phantom GH_TOKEN via the `!gh auth git-credential`
 # helper. Branch protection comes from GitHub rulesets, not this proxy.
-agents = ["agy", "claude", "pi"]
+agents = ["agy", "claude", "codex", "pi"]
 credential_key = "env://GITHUB_GIT_CREDENTIAL"
 inject_mode = "basic_auth"
 upstream = "https://github.com"

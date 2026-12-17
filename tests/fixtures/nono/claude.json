@@ -49,6 +49,7 @@
       "@HOME@/.config/Bitwarden CLI",
       "@HOME@/.config/bws",
       "@HOME@/.config/chezmoi/key.txt",
+      "@HOME@/.config/codex",
       "@HOME@/.config/gemini",
       "@HOME@/.config/pi",
       "@HOME@/.config/proton-pass-cli",

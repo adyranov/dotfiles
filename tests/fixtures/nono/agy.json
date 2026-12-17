@@ -45,6 +45,7 @@
       "@HOME@/.config/bws",
       "@HOME@/.config/chezmoi/key.txt",
       "@HOME@/.config/claude",
+      "@HOME@/.config/codex",
       "@HOME@/.config/pi",
       "@HOME@/.config/proton-pass-cli",
       "@HOME@/.local/share/bash",

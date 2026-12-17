@@ -773,9 +773,10 @@ ai = pathlib.Path(sys.argv[1])
 roles = set(tomllib.loads((ai / "roles.toml").read_text())["ai"]["roles"])
 claude = tomllib.loads((ai / "agents/claude.toml").read_text())["ai"]["agents"]["claude"]
 agy = tomllib.loads((ai / "agents/agy.toml").read_text())["ai"]["agents"]["agy"]
+codex = tomllib.loads((ai / "agents/codex.toml").read_text())["ai"]["agents"]["codex"]
 pi = tomllib.loads((ai / "agents/pi.toml").read_text())["ai"]["agents"]["pi"]
 
-mappings = {"claude.roles": claude["roles"], "agy.roles": agy["roles"], "pi.roles": pi["roles"]}
+mappings = {"claude.roles": claude["roles"], "agy.roles": agy["roles"], "codex.roles": codex["roles"], "pi.roles": pi["roles"]}
 mappings.update({f"pi.presets.{n}": m for n, m in pi.get("presets", {}).items()})
 problems = []
 if not pi.get("presets"):
@@ -838,9 +839,13 @@ import pathlib, sys, tomllib
 
 EFFORTS = {"off", "minimal", "low", "medium", "high", "xhigh", "max"}
 CLAUDE_EFFORTS = {"low", "medium", "high", "xhigh", "max"}
+# codex's reasoning-effort ladder is the one its bundled catalog offers; its
+# models are the slugs that catalog carries.
+CODEX_EFFORTS = {"minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent"}
 ai = pathlib.Path(sys.argv[1])
 claude = tomllib.loads((ai / "agents/claude.toml").read_text())["ai"]["agents"]["claude"]
 agy = tomllib.loads((ai / "agents/agy.toml").read_text())["ai"]["agents"]["agy"]
+codex = tomllib.loads((ai / "agents/codex.toml").read_text())["ai"]["agents"]["codex"]
 pi = tomllib.loads((ai / "agents/pi.toml").read_text())["ai"]["agents"]["pi"]
 models = tomllib.loads((ai / "models.toml").read_text())["ai"]
 model_efforts = {
@@ -871,6 +876,14 @@ for role, spec in agy["roles"].items():
         problems.append(f"agy.roles.{role}: {spec.get('model')!r} is not in ai.agents.agy.models")
     if "effort" in spec:
         problems.append(f"agy.roles.{role}: agy takes no per-agent effort")
+codex_models = set(codex.get("models", []))
+if not codex_models:
+    problems.append("ai.agents.codex.models is empty: list the slugs codex's bundled catalog carries")
+for role, spec in codex["roles"].items():
+    if spec.get("model") not in codex_models:
+        problems.append(f"codex.roles.{role}: {spec.get('model')!r} is not in ai.agents.codex.models")
+    if spec.get("effort") not in CODEX_EFFORTS:
+        problems.append(f"codex.roles.{role}: effort {spec.get('effort')!r} is not one of {sorted(CODEX_EFFORTS)}")
 if problems:
     sys.exit("\n".join(problems))
 PY
@@ -882,7 +895,7 @@ PY
   python3 - "$REPO_ROOT/home/.chezmoidata/ai/roles.toml" <<'PY' || fail "a role's runs_on names a harness this repo does not ship"
 import sys, tomllib
 
-HARNESSES = {"claude", "pi", "agy"}
+HARNESSES = {"claude", "pi", "agy", "codex"}
 roles = tomllib.loads(open(sys.argv[1]).read())["ai"]["roles"]
 problems = []
 for role, rd in roles.items():
@@ -1835,7 +1848,7 @@ JSON
     || fail "the rendered pi profile filesystem.allow lacks $HOME/.local/state/pi"
 }
 
-@test "the agy nono profile extends the built-in default profile and pulls no pack" {
+@test "the agy and codex nono profiles extend the built-in default profile and pull no pack" {
   local out="$BATS_TEST_TMPDIR/nono-agy.json" pack="$BATS_TEST_TMPDIR/pack-pull.sh"
   local data='{"host":{"arch":"arm64","distro":{"family":"darwin","id":"darwin"},"ai_accounts":["home-ai"]}}'
   render_with_data "$REPO_ROOT/home/private_dot_config/nono/exact_profiles/agy.json.tmpl" "$out" "$data"
@@ -1847,14 +1860,27 @@ JSON
   jq -e '(.filesystem.allow // []) | map(endswith("/.config/gemini")) | any' "$out" >/dev/null \
     || fail "the agy profile cannot write its own config root"
 
-  # The agent carries no pack string at all, so the pull loop must not name one for it.
+  # codex carries no pack either, and its profile writes its own config root and
+  # nothing else: CODEX_HOME keeps every codex path under it.
+  render_with_data "$REPO_ROOT/home/private_dot_config/nono/exact_profiles/codex.json.tmpl" "$out" "$data"
+  jq -e '.meta.name == "codex"
+    and ((.extends | index("default")) != null)
+    and ([.extends[] | select(startswith("nolabs-ai/"))] | length == 0)' "$out" >/dev/null \
+    || fail "the codex profile does not extend the built-in default profile alone: $(jq -c .extends "$out")"
+  jq -e '(.filesystem.allow // []) | map(endswith("/.config/codex")) | any' "$out" >/dev/null \
+    || fail "the codex profile cannot write its own config root"
+  jq -e '(.network.allow_domain // []) | index("chatgpt.com") != null' "$out" >/dev/null \
+    || fail "the codex profile lacks the ChatGPT backend host"
+
+  # Both agents carry no pack string at all, so the pull loop must not name one
+  # for either.
   render_with_data "$REPO_ROOT/home/.chezmoiscripts/toolchains/ai/run_onchange_after_84_pull-nono-packs.sh.tmpl" "$pack" \
-    '{"host":{"type":"personal"},"toolchains":{"agy":true,"ai":true,"claude":true,"pi":true}}'
+    '{"host":{"type":"personal"},"toolchains":{"agy":true,"ai":true,"claude":true,"codex":true,"pi":true}}'
   grep -Fqx 'for pack in nolabs-ai/claude nolabs-ai/pi; do' "$pack" \
     || fail "the pack pull loop does not skip the packless agent: $(grep 'for pack in' "$pack")"
 }
 
-@test "the sandbox base renders the claude, pi and agy nono profiles unchanged" {
+@test "the sandbox base renders the claude, pi, agy and codex nono profiles unchanged" {
   local agent out data="$BATS_TEST_TMPDIR/nono-golden-host.json"
   cat >"$data" <<'JSON'
 {
@@ -1865,7 +1891,7 @@ JSON
   }
 }
 JSON
-  for agent in claude pi agy; do
+  for agent in claude pi agy codex; do
     out="$BATS_TEST_TMPDIR/nono-golden-${agent}.json"
     render_with_data "$REPO_ROOT/home/private_dot_config/nono/exact_profiles/${agent}.json.tmpl" "$out" "$data"
     sed -e "s|$HOME|@HOME@|g" -e '${/^$/d;}' "$out" >"$out.norm"
@@ -1939,29 +1965,42 @@ with open(sys.argv[2], "w") as f:
 }
 
 # bats test_tags=slow
-@test "the agy toolchain gates ~/.config/gemini and every profile still renders its host data" {
+@test "the agy and codex toolchains gate their config roots and every profile still renders its host data" {
   local ignore="$BATS_TEST_TMPDIR/ignore-agy" path profile rendered
   local host='"host":{"arch":"arm64","distro":{"family":"darwin","id":"darwin","layers":["darwin"]},"interactive":true,"restricted":false,"type":"desktop"},"secrets":{"age":true}'
   toolchains() {
-    printf '"toolchains":{"agy":%s,"ai":true,"cloud":false,"docker":true,"golang":false,"iac":false,"java":false,"kubernetes":false,"node":true,"python":true,"rust":false,"extra":false,"pi":true,"claude":true}' "$1"
+    printf '"toolchains":{"agy":%s,"codex":%s,"ai":true,"cloud":false,"docker":true,"golang":false,"iac":false,"java":false,"kubernetes":false,"node":true,"python":true,"rust":false,"extra":false,"pi":true,"claude":true}' "$1" "$2"
   }
 
-  render_with_data "$REPO_ROOT/home/.chezmoiignore.tmpl" "$ignore" "{$host,$(toolchains true)}"
-  ! grep -qE '^(\.config/gemini|\.gemini)' "$ignore" || fail "the agy host ignores its own config root"
-  render_with_data "$REPO_ROOT/home/.chezmoiignore.tmpl" "$ignore" "{$host,$(toolchains false)}"
+  render_with_data "$REPO_ROOT/home/.chezmoiignore.tmpl" "$ignore" "{$host,$(toolchains true true)}"
+  ! grep -qE '^(\.config/gemini|\.gemini|\.config/codex)' "$ignore" || fail "an enabled host ignores its own config root"
+  render_with_data "$REPO_ROOT/home/.chezmoiignore.tmpl" "$ignore" "{$host,$(toolchains false false)}"
   # The XDG tree and the compatibility symlink at the legacy name go together:
   # ignoring one and not the other leaves a target behind on a host without agy.
   for path in .config/gemini .config/gemini/** .gemini; do
     grep -Fqx "$path" "$ignore" || fail "a host without the agy toolchain still manages $path"
   done
+  # codex has no legacy name: CODEX_HOME points at the XDG tree, so only the tree
+  # itself is ever gated.
+  for path in .config/codex .config/codex/**; do
+    grep -Fqx "$path" "$ignore" || fail "a host without the codex toolchain still manages $path"
+  done
+  ! grep -qE '^\.codex' "$ignore" || fail "the ignore list manages a ~/.codex codex never gets"
 
   # agy rides on the personal Mac and the everything host: the work Mac's
-  # Antigravity is employer-managed, and minimal stays minimal.
+  # Antigravity is employer-managed, and minimal stays minimal. codex rides the
+  # everything host only until a host with the binary confirms the wiring.
   for profile in cedar:true full:true birch:false minimal:false; do
     rendered="$(PROFILE="${profile%%:*}" DOTFILES_MACHINE_ID="unregistered-machine" config_render)" \
       || fail "the ${profile%%:*} config render failed"
     [ "$(printf '%s\n' "$rendered" | yq -r '.data.toolchains.agy')" = "${profile##*:}" ] \
       || fail "the ${profile%%:*} profile renders agy wrong: $(printf '%s\n' "$rendered" | yq -r '.data.toolchains.agy')"
+  done
+  for profile in cedar:false full:true birch:false minimal:false; do
+    rendered="$(PROFILE="${profile%%:*}" DOTFILES_MACHINE_ID="unregistered-machine" config_render)" \
+      || fail "the ${profile%%:*} config render failed"
+    [ "$(printf '%s\n' "$rendered" | yq -r '.data.toolchains.codex')" = "${profile##*:}" ] \
+      || fail "the ${profile%%:*} profile renders codex wrong: $(printf '%s\n' "$rendered" | yq -r '.data.toolchains.codex')"
   done
 }
 
@@ -1971,7 +2010,7 @@ with open(sys.argv[2], "w") as f:
   ports="$(chezmoi --source "$REPO_ROOT" data | jq -c '[.ai.apps.paseo.port, .ai.apps.bb.port, .ai.apps.bb.host_daemon_port]')"
   ! jq -e 'index(null)' <<<"$ports" >/dev/null || fail "ai/apps.toml is missing an app port: $ports"
   data='{"host":{"arch":"arm64","distro":{"family":"darwin","id":"darwin"},"ai_accounts":[]}}'
-  for agent in claude pi agy; do
+  for agent in claude pi agy codex; do
     out="$BATS_TEST_TMPDIR/app-ports-${agent}.json"
     render_with_data "$REPO_ROOT/home/private_dot_config/nono/exact_profiles/${agent}.json.tmpl" "$out" "$data"
     # Any thread may be the one driving the app, so no profile subtracts a port.
@@ -1986,7 +2025,7 @@ with open(sys.argv[2], "w") as f:
   local agent out family data
   for family in darwin:darwin linux:ubuntu; do
     data="{\"host\":{\"arch\":\"arm64\",\"distro\":{\"family\":\"${family%%:*}\",\"id\":\"${family##*:}\"},\"ai_accounts\":[]}}"
-    for agent in claude pi agy; do
+    for agent in claude pi agy codex; do
       out="$BATS_TEST_TMPDIR/shared-read-${agent}-${family%%:*}.json"
       render_with_data "$REPO_ROOT/home/private_dot_config/nono/exact_profiles/${agent}.json.tmpl" "$out" "$data"
       jq -e --arg home "$HOME" --arg fam "${family%%:*}" '.filesystem as $f
@@ -2008,28 +2047,33 @@ with open(sys.argv[2], "w") as f:
     || fail "the paseo render failed: $(cat "$out")"
   jq -e --arg launcher "$HOME/.local/bin/agent" '
     [.agents.providers | to_entries[] | select(.value.command)] as $managed
-    | ($managed | length) == 3
-      and (($managed | map(.key) | sort) == ["agy", "claude", "pi"])
+    | ($managed | length) == 4
+      and (($managed | map(.key) | sort) == ["agy", "claude", "codex", "pi"])
       # Every launch path is the launcher plus a harness the launcher accepts, so
       # paseo cannot start a binary that skips nono.
       and (all($managed[]; .value.command[0] == $launcher))
-      and (all($managed[]; .value.command[1] | IN("pi", "claude", "cc", "agy")))
+      and (all($managed[]; .value.command[1] | IN("pi", "claude", "cc", "agy", "codex")))
       # The harness is the provider: no id is a thread variant of another.
       and (all($managed[]; .key | endswith("-thread") | not))
       # paseoTools does not inherit through `extends`, so each provider states it.
       and (all($managed[]; .value.paseoTools.enabled == true))
       # The Paseo schema (0.19.3) enforces two rules on `extends`: it names a known
       # id, and an id that is not built in declares its own command and label.
-      and (([.agents.providers[] | select(has("extends")) | .extends] - ["claude", "pi", "acp"]) | length == 0)
-      and (all(.agents.providers[] | select(.extends == "acp"); .command != null and .label != null))
+      and (([.agents.providers[] | select(has("extends")) | .extends] - ["claude", "pi", "acp", "codex"]) | length == 0)
+      and (all(.agents.providers[] | select(.extends == "acp" or .extends == "codex"); .command != null and .label != null))
   ' "$out" >/dev/null \
     || fail "the paseo provider table is wrong: $(jq -c '.agents.providers' "$out")"
-  # Every built-in id this repo does not wrap is off.
+  # codex is the built-in id the repo now wraps: it launches through the launcher,
+  # and every other built-in id stays off.
+  jq -e --arg launcher "$HOME/.local/bin/agent" '.agents.providers.codex
+    | .enabled == true and .extends == "codex"
+    and .command == [$launcher, "codex"]' "$out" >/dev/null \
+    || fail "the codex paseo provider is not the wrapped built-in: $(jq -c '.agents.providers.codex' "$out")"
   jq -e '.agents.providers as $p
-    | all("codex", "copilot", "opencode", "omp"; $p[.].enabled == false)' "$out" >/dev/null \
+    | all("copilot", "opencode", "omp"; $p[.].enabled == false)' "$out" >/dev/null \
     || fail "a built-in paseo provider stayed on: $(jq -c '[.agents.providers | to_entries[] | select(.value.enabled | not) | .key]' "$out")"
   # One launch bundle per provider, and each names its own id.
-  jq -e '(.daemon.agentProfiles | length) == 3
+  jq -e '(.daemon.agentProfiles | length) == 4
     and (all(.daemon.agentProfiles[]; has("id") and has("name") and has("notes") and (.provider == .id)))' "$out" >/dev/null \
     || fail "the paseo agentProfiles are wrong: $(jq -c '.daemon.agentProfiles' "$out")"
 }

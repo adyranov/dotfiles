@@ -101,7 +101,7 @@ Inside a Paseo thread, drive the run with Paseo's injected MCP tools — spawn, 
 | list live threads | `paseo ls --json` |
 | delete a thread | `paseo delete <id>` |
 
-`<harness>`, `<model>` and `<thinking>` come from the role's row above. An agy thread takes `--provider agy` alone (agy threads take no `--model` or `--thinking` flags). Confirm a verb with `paseo <verb> --help` before driving a new release.
+`<harness>`, `<model>` and `<thinking>` come from the role's row above. An agy thread takes `--provider agy` alone (agy threads take no `--model` or `--thinking` flags). A codex thread takes the row's `--model` and `--thinking` both: codex has no `--thinking` flag of its own, and the launcher rewrites it to the reasoning-effort config override before codex starts. Confirm a verb with `paseo <verb> --help` before driving a new release.
 
 A route is a request, not a result: Silent model substitution makes a misrouted thread look identical to a routed one. After starting any thread, read back which model it actually ran (`paseo inspect <id>`, or `paseo logs <id> --tail 40` if inspect has no model field) and record it in the run log.
 
