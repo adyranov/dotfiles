@@ -51,3 +51,9 @@ app_apt_repo "{{ $name }}" "{{ $keys }}" "{{ $repo.repo_line }}" {{ quote $keyri
 {{- end }}
 {{- end }}
 {{- end }}
+
+echo "🛠️ Updating APT cache and installing packages…"
+# The git-core PPA publishes no 26.04 translation files, so apt 404s on update.
+sudo apt-get update -o Acquire::Languages=none
+sudo apt-get install -y --no-install-recommends {{ includeTemplate "base/packages/collect-packages" (dict "root" . "manager" "system" "format" "install") }}
+echo "✅ APT packages ensured."

@@ -366,12 +366,11 @@ print("birch", "true", str(p["corporate_ca"]).lower(), ",".join(p["ai_accounts"]
   ! grep -q 'HOMEBREW_CASK_OPTS' "$out/exports-unrestricted.sh" \
     || fail "an unrestricted darwin host rendered the cask appdir override"
 
-  # The darwin bootstrap, package install and OS-defaults scripts elevate only on
-  # an unrestricted host; _sudo_keepalive_process_start lives in the helper alone.
+  # The darwin bootstrap/install and OS-defaults scripts elevate only on an
+  # unrestricted host; _sudo_keepalive_process_start lives in the helper alone.
   local script name
   for script in \
     home/.chezmoiscripts/os/darwin/run_onchange_before_10_bootstrap.sh.tmpl \
-    home/.chezmoiscripts/os/darwin/run_onchange_before_20_install.sh.tmpl \
     home/.chezmoiscripts/os/darwin/run_onchange_after_10_configure-darwin.tmpl; do
     name="$(basename "$script")"
     render "$REPO_ROOT/$script" "$off" >"$out/$name.unrestricted"
@@ -2656,7 +2655,7 @@ EOF
 }
 
 # bats test_tags=slow
-@test "each distro resolves to one whitelisted script directory with one install body" {
+@test "each distro resolves to one whitelisted script directory with one merged install script" {
   local out="$BATS_TEST_TMPDIR/os-scripts" spec name scripts family layers override installer
   mkdir -p "$out"
   # <name>:<scripts dir>. The macports host keeps the darwin scripts because
@@ -2697,35 +2696,37 @@ EOF
     grep -qxF "!.chezmoiscripts/os/$scripts/**" "$out/$name.ignore" \
       || fail "$name does not whitelist its own scripts directory: $(cat "$out/$name.ignore")"
 
-    # One install script ships for that directory, and archlinux has no bootstrap
-    # phase at all, so it must ship none rather than an empty one.
-    local want_boot=1
-    [ "$name" = archlinux ] && want_boot=0
-    [ "$(find "$REPO_ROOT/home/.chezmoiscripts/os/$scripts" -name 'run_onchange_before_10_bootstrap.sh.tmpl' | wc -l | tr -d ' ')" -eq "$want_boot" ] \
-      || fail "$scripts ships $want_boot bootstrap script(s)"
-    [ "$(find "$REPO_ROOT/home/.chezmoiscripts/os/$scripts" -name 'run_onchange_before_20_install.sh.tmpl' | wc -l | tr -d ' ')" -eq 1 ] \
-      || fail "$scripts does not ship exactly one install script"
+    # The bootstrap and install halves ship as one before-phase script; archlinux
+    # has no bootstrap phase at all, so its single script keeps the install name.
+    local want_script
+    [ "$name" = archlinux ] && want_script="run_onchange_before_20_install.sh.tmpl" \
+      || want_script="run_onchange_before_10_bootstrap.sh.tmpl"
+    [ "$(find "$REPO_ROOT/home/.chezmoiscripts/os/$scripts" -name 'run_onchange_before_*.sh.tmpl' | wc -l | tr -d ' ')" -eq 1 ] \
+      || fail "$scripts ships more than one before-phase script"
+    if [ "$name" = archlinux ]; then
+      [ ! -f "$REPO_ROOT/home/.chezmoiscripts/os/$scripts/run_onchange_before_10_bootstrap.sh.tmpl" ] \
+        || fail "archlinux gained a bootstrap script"
+    else
+      [ ! -f "$REPO_ROOT/home/.chezmoiscripts/os/$scripts/run_onchange_before_20_install.sh.tmpl" ] \
+        || fail "$scripts kept a separate install script instead of merging the halves"
+    fi
 
     # Each distro renders its own body behind the shared header, and only the
     # macports host carries the MacPorts installer.
-    chezmoi --source "$REPO_ROOT" execute-template --override-data "$override" \
-      -f "$REPO_ROOT/home/.chezmoiscripts/os/$scripts/run_onchange_before_20_install.sh.tmpl" >"$out/$name-install.sh" \
-      || fail "$name install script failed to render"
-    [ "$(head -n 1 "$out/$name-install.sh")" = '#!/usr/bin/env bash' ] \
-      || fail "$name install script does not start with the shared header"
+    render_with_data "$REPO_ROOT/home/.chezmoiscripts/os/$scripts/$want_script" \
+      "$out/$name-before.sh" "$override" \
+      || fail "$name before script failed to render"
+    [ "$(head -n 1 "$out/$name-before.sh")" = '#!/usr/bin/env bash' ] \
+      || fail "$name before script does not start with the shared header"
     # The body is the distro's own installer, not a line count: the shared header
     # and the darwin brewfile alone would satisfy a size check with no install in it.
-    grep -Fq "$installer" "$out/$name-install.sh" \
-      || fail "$name install script does not run '$installer': $(cat "$out/$name-install.sh")"
-    [ "$name" = archlinux ] && continue
-    chezmoi --source "$REPO_ROOT" execute-template --override-data "$override" \
-      -f "$REPO_ROOT/home/.chezmoiscripts/os/$scripts/run_onchange_before_10_bootstrap.sh.tmpl" >"$out/$name-bootstrap.sh" \
-      || fail "$name bootstrap script failed to render"
-    [ "$(grep -c . "$out/$name-bootstrap.sh")" -gt 3 ] || fail "$name bootstrap script has no body"
+    grep -Fq "$installer" "$out/$name-before.sh" \
+      || fail "$name before script does not run '$installer': $(cat "$out/$name-before.sh")"
+    [ "$(grep -c . "$out/$name-before.sh")" -gt 3 ] || fail "$name before script has no body"
     if [ "$name" = macports ]; then
-      grep -Fq 'MACPORTS_VERSION' "$out/$name-bootstrap.sh" || fail "the macports host lost the MacPorts installer"
+      grep -Fq 'MACPORTS_VERSION' "$out/$name-before.sh" || fail "the macports host lost the MacPorts installer"
     else
-      ! grep -q 'MACPORTS_VERSION' "$out/$name-bootstrap.sh" || fail "a non-macports host rendered the MacPorts installer"
+      ! grep -q 'MACPORTS_VERSION' "$out/$name-before.sh" || fail "a non-macports host rendered the MacPorts installer"
     fi
   done
 }
@@ -2752,14 +2753,15 @@ EOF
 
 # bats test_tags=slow
 @test "the Ubuntu apt repos pin their arch so 26.04 never asks for an amd64v3 index" {
-  local arch out git_core docker
+  local arch out_file out git_core docker
   # 26.04 asks apt for an x86-64-v3 index the git-core PPA does not publish and
   # aborts on that 404, so both repo lines pin an arch; git-core is amd64-only
   # because it is an x86 PPA an arm host must not ask for.
   for arch in amd64 arm64; do
-    out="$(chezmoi --source "$REPO_ROOT" execute-template \
-      --override-data "{\"host\":{\"arch\":\"$arch\",\"distro\":{\"family\":\"linux\",\"id\":\"ubuntu\",\"layers\":[\"ubuntu\"]}},\"toolchains\":{\"docker\":true}}" \
-      -f "$REPO_ROOT/home/.chezmoiscripts/os/ubuntu/run_onchange_before_10_bootstrap.sh.tmpl")"
+    out_file="$BATS_TEST_TMPDIR/ubuntu-$arch.sh"
+    render_with_data "$REPO_ROOT/home/.chezmoiscripts/os/ubuntu/run_onchange_before_10_bootstrap.sh.tmpl" \
+      "$out_file" "{\"host\":{\"arch\":\"$arch\",\"distro\":{\"family\":\"linux\",\"id\":\"ubuntu\",\"layers\":[\"ubuntu\"]},\"interactive\":true,\"restricted\":false,\"type\":\"ephemeral\"},\"toolchains\":{\"docker\":true}}"
+    out="$(cat "$out_file")"
     git_core="$(printf '%s\n' "$out" | grep 'ppa.launchpadcontent.net/git-core' || true)"
     docker="$(printf '%s\n' "$out" | grep 'download.docker.com/linux/ubuntu' || true)"
     [ -n "$git_core" ] && [ -n "$docker" ] || fail "the Ubuntu bootstrap lost a repo on $arch: $out"
