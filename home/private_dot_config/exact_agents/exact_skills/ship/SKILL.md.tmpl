@@ -43,7 +43,7 @@ The operator may name a harness per role when invoking `ship`, as in `reviewer=c
 
 ## The role brief
 
-Every thread's prompt opens with the role brief body, then the ticket. Read the body after the closing `---` frontmatter line of the role's rendered agent file for this session's own harness — `~/.config/claude/agents/<role>.md` in a claude session, `~/.config/pi/agent/agents/<role>.md` in a pi session, `~/.config/gemini/config/agents/<role>.md` in an agy session — never another harness's copy, whose config root the sandbox denies, and never its frontmatter (`model:`, `tools:`, `disallowedTools:`, `advertise:`), which names harness config the thread may not have. A thread handed the ticket alone invents its own role, output format, and scope.
+Every thread's prompt opens with the role brief body, then the ticket. The brief is one shared file per role: `~/.config/agents/roles/<role>.md`, the body every harness's agent file renders under its own frontmatter. Read that file and nothing else — never a harness's agent copy, whose frontmatter names harness config the thread may not have. A thread handed the ticket alone invents its own role, output format, and scope.
 
 The checker and the reviewer both get an output schema, so the verdict arrives as data instead of prose: `ship-app spawn --schema-file <file>` carrying the object `{"verdict": "block"|"pass", "finding": "..."}`, the file holding the schema `{"type":"object","properties":{"verdict":{"enum":["block","pass"]},"finding":{"type":"string"}},"required":["verdict","finding"]}`. A reply with no `verdict` field, or a verdict that is neither `block` nor `pass`, is a schema that was ignored: treat it as a block and say in the report that the thread ignored its schema.
 

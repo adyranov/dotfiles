@@ -1531,3 +1531,51 @@ agent_ssh_run() {
   [ "$status" -eq 0 ] || fail "a benign command exited $status (want 0): $output"
   [ -z "$output" ] || fail "the guard answered a benign command: $output"
 }
+
+@test "the shared role brief is the one body every harness renders under its frontmatter" {
+  local out="$BATS_TEST_TMPDIR/rolebrief" role
+  mkdir -p "$out"
+  # The roster comes from the shared data, never a list repeated here.
+  local roles accounts data
+  roles="$(python3 -c 'import sys,tomllib; print(" ".join(sorted(tomllib.load(open(sys.argv[1],"rb"))["ai"]["roles"])))' "$REPO_ROOT/home/.chezmoidata/ai/roles.toml")"
+  [ -n "$roles" ] || fail "roles.toml carries no roles"
+  accounts="$(python3 -c '
+import json, sys, tomllib
+print(json.dumps(tomllib.load(open(sys.argv[1], "rb"))["ai"]["account_order"]))' "$REPO_ROOT/home/.chezmoidata/ai/models.toml")"
+  data="{\"host\":{\"ai_accounts\":$accounts},\"toolchains\":{\"claude\":true,\"pi\":true,\"agy\":true}}"
+
+  for role in $roles; do
+    local shared="$out/shared-$role.md"
+    render_with_data "$REPO_ROOT/home/private_dot_config/exact_agents/exact_roles/${role}.md.tmpl" "$shared" "$data" \
+      || fail "the shared brief $role failed to render"
+    # pi has no orchestrator file: the main session is the orchestrator.
+    local harness dir tmpl rendered compared=0
+    for harness in claude pi agy; do
+      case "$harness" in
+        claude) dir="$REPO_ROOT/home/private_dot_config/claude/exact_agents" ;;
+        pi) dir="$REPO_ROOT/home/private_dot_config/exact_pi/exact_agent/exact_agents" ;;
+        agy) dir="$REPO_ROOT/home/private_dot_config/gemini/config/exact_agents" ;;
+      esac
+      tmpl="$dir/${role}.md.tmpl"
+      [ -f "$tmpl" ] || continue
+      rendered="$out/$harness-$role.md"
+      render_with_data "$tmpl" "$rendered" "$data" \
+        || fail "the $harness agent $role failed to render"
+      python3 - "$shared" "$rendered" <<'PY' || fail "the $harness $role body drifted from the shared brief"
+import pathlib, sys
+shared = pathlib.Path(sys.argv[1]).read_bytes()
+lines = pathlib.Path(sys.argv[2]).read_text().splitlines(keepends=True)
+if not lines or lines[0] != "---\n":
+    sys.exit("no frontmatter")
+end = next(i for i in range(1, len(lines)) if lines[i] == "---\n")
+body = "".join(lines[end + 1:])
+if not body.startswith("\n"):
+    sys.exit("no blank line between frontmatter and body")
+if body[1:].encode() != shared:
+    sys.exit("body differs")
+PY
+      compared=$((compared + 1))
+    done
+    [ "$compared" -gt 0 ] || fail "no harness renders the $role brief"
+  done
+}
