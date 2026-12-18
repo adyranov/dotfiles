@@ -13,8 +13,14 @@ load 'helper'
 
 # bats test_tags=slow
 @test "aggregate install smoke: enabled system, mise, and helm packages are runnable" {
-  local offenders="" key cmd list_file="$BATS_TEST_TMPDIR/packages.tsv"
-  chezmoi --source "$REPO_ROOT" execute-template >"$list_file" <<'TMPL'
+  local offenders="" key cmd list_file="$BATS_TEST_TMPDIR/packages.tsv" data_file="$BATS_TEST_TMPDIR/applied-data.json"
+  # The walk dereferences host.distro and iterates toolchains: this test smokes
+  # the operator's applied machine, so the render carries the applied data.
+  if ! applied_data '.' >"$data_file" 2>/dev/null; then
+    skip "no applied chezmoi config under \${XDG_CONFIG_HOME:-\$HOME/.config}/chezmoi"
+  fi
+  chezmoi --config "$(render_config)" --source "$REPO_ROOT" execute-template \
+    --override-data-file "$data_file" >"$list_file" <<'TMPL'
 {{- range $entry := includeTemplate "base/packages/walk" (dict "root" .) | mustFromJson -}}
 {{-   $pkg := $entry.pkg -}}
 {{-   $bin := printf "%s" (index $pkg "bin" | default $entry.id) -}}
@@ -135,13 +141,13 @@ EOF
   tmpl='{{- $root := dict "host" (dict "distro" (dict "id" "darwin" "family" "darwin" "layers" (list "darwin" "macports")) "arch" "amd64" "interactive" true "restricted" false "type" "desktop" "ai_accounts" (list) "personal_apps" true) "toolchains" (dict) -}}
 {{- includeTemplate "base/packages/select" (dict "root" $root "include" (dict "distro" (list "WANT"))) -}}'
   for want in macports:true darwin:true fedora:false; do
-    run chezmoi --source "$REPO_ROOT" execute-template <<<"${tmpl/WANT/${want%%:*}}"
+    run chezmoi --config "$(render_config)" --source "$REPO_ROOT" execute-template <<<"${tmpl/WANT/${want%%:*}}"
     [ "$status" -eq 0 ] || fail "selector render failed for ${want%%:*}: $output"
     [ "$output" = "${want##*:}" ] || fail "distro ${want%%:*} selected $output, want ${want##*:}"
   done
 
   # Host data rendered before layers existed carries only the id.
-  run chezmoi --source "$REPO_ROOT" execute-template <<'TMPL'
+  run chezmoi --config "$(render_config)" --source "$REPO_ROOT" execute-template <<'TMPL'
 {{- $root := dict "host" (dict "distro" (dict "id" "darwin" "family" "darwin") "arch" "amd64" "interactive" true "restricted" false "type" "desktop" "ai_accounts" (list) "personal_apps" true) "toolchains" (dict) -}}
 {{- includeTemplate "base/packages/select" (dict "root" $root "include" (dict "distro" (list "darwin"))) -}}
 TMPL
@@ -181,7 +187,7 @@ WALK
   # would be a second owner.
   while IFS='|' read -r label data expect; do
     [ -n "$label" ] || continue
-    chezmoi --source "$REPO_ROOT" execute-template --override-data "$data" \
+    chezmoi --config "$(render_config)" --source "$REPO_ROOT" execute-template --override-data "$data" \
       -f "$walk_tmpl" "$tmpl" |
       awk -v w="$out/walk" -v b="$out/brewfile" '/^@@BREWFILE@@$/ { f = 1; next } { print > (f ? b : w) }'
     for pair in $expect; do
@@ -221,7 +227,7 @@ CASES
     rendered=${tmpl/ARCH/$arch}
     rendered=${rendered/INTERACTIVE/$interactive}
     rendered=${rendered/GROUP/$group}
-    run chezmoi --source "$REPO_ROOT" execute-template <<<"$rendered"
+    run chezmoi --config "$(render_config)" --source "$REPO_ROOT" execute-template <<<"$rendered"
     [ "$status" -eq 0 ] || fail "arch=$arch interactive=$interactive failed the render: $output"
     [ "$output" = "$want" ] || fail "arch=$arch interactive=$interactive selected $output, want $want"
   done <<'CASES'
@@ -234,7 +240,7 @@ CASES
   rendered=${tmpl/ARCH/arm64}
   rendered=${rendered/INTERACTIVE/true}
   rendered=${rendered/GROUP/(list "mode")}
-  run chezmoi --source "$REPO_ROOT" execute-template <<<"$rendered"
+  run chezmoi --config "$(render_config)" --source "$REPO_ROOT" execute-template <<<"$rendered"
   [ "$status" -ne 0 ] || fail "a non-map include_any group was accepted: $output"
 }
 
@@ -317,6 +323,9 @@ print(json.dumps({name: True for name in defaults}))
 PY
 }
 
+# One chezmoi checker run per distro layer: a per-file subprocess loop that
+# exceeds the fast budget share, so it runs in the full suite only.
+# bats test_tags=slow
 @test "each OS layer resolves one installer per tool and one owner per binary" {
   local cfg checker enabled layer arch htype override
   command -v chezmoi >/dev/null 2>&1 || skip "chezmoi not installed"

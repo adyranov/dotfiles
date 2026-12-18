@@ -47,13 +47,23 @@ BB_ACP_SCRIPT="$REPO_ROOT/home/.chezmoiscripts/toolchains/ai/run_onchange_after_
 
 @test "the bb ACP custom-agent script points antigravity at the launcher" {
   local out="$BATS_TEST_TMPDIR/bb-acp.sh"
-  render_with_data "$BB_ACP_SCRIPT" "$out" '{"toolchains":{"bb":true,"agy":true}}' ||
+  render_with_data "$BB_ACP_SCRIPT" "$out" '{"host":{"interactive":true},"toolchains":{"bb":true,"agy":true}}' ||
     fail "the custom-agent script render failed: $(cat "$out" 2>/dev/null)"
   grep -Fq "bb plugin config provider-acp set customAgents" "$out" ||
     fail "the script does not push the customAgents setting: $(cat "$out")"
-  # The CLI exits non-zero when the bb server is unreachable, so the set must
-  # fail the apply instead of passing through a swallowed status.
-  grep -Fq "|| {" "$out" || fail "a failed bb plugin config would not fail the apply"
+  # The CLI exits non-zero when the bb server is unreachable; on a workstation the
+  # set must fail the apply instead of passing through a swallowed status.
+  local handler
+  handler="$(sed -n '/customAgents.*|| {$/,/^}$/p' "$out")"
+  grep -Fqx "  exit 1" <<<"$handler" && ! grep -Fq "exit 0" <<<"$handler" ||
+    fail "a failed bb plugin config would not fail a workstation apply: $(cat "$out")"
+  # A non-interactive host (CI) warns instead: nobody is there to start the server.
+  local ci="$BATS_TEST_TMPDIR/bb-acp-ci.sh"
+  render_with_data "$BB_ACP_SCRIPT" "$ci" '{"host":{"interactive":false},"toolchains":{"bb":true,"agy":true}}' ||
+    fail "the custom-agent script render failed on a non-interactive host"
+  handler="$(sed -n '/customAgents.*|| {$/,/^}$/p' "$ci")"
+  grep -Fqx "  exit 0" <<<"$handler" && ! grep -Fqx "  exit 1" <<<"$handler" ||
+    fail "a non-interactive host would fail the apply on an unreachable bb server: $(cat "$ci")"
   # The value is the JSON array bb validates: id antigravity replaces the shipped
   # bare `agy acp` agent, and the command is the launcher, never the raw binary.
   local json

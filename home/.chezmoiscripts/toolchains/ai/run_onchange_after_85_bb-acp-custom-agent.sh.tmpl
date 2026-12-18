@@ -26,8 +26,16 @@ if ! command -v bb >/dev/null 2>&1; then
   exit 1
 fi
 
+{{- /* A non-interactive host (CI) installs bb without starting its server, and
+  nobody is there to start it, so the unreachable server is a warning there; on a
+  workstation it fails the apply, because bb would otherwise run agy outside nono. */}}
 bb plugin config provider-acp set customAgents {{ list $entry | toJson | shellQuote }} || {
+{{- if dig "host" "interactive" false . }}
   echo "bb plugin config failed (see bb's error above; if the server is down, start it), then re-run chezmoi apply" >&2
   exit 1
+{{- else }}
+  echo "warning: bb plugin config failed on a non-interactive host; the agy custom agent is not registered" >&2
+  exit 0
+{{- end }}
 }
 {{- end -}}
