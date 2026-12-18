@@ -106,6 +106,22 @@ chezmoi_calls() {
   [ "$status" -eq 0 ] || fail "the hook entry read the poisoned operator config: $output"
 }
 
+@test "the commit-msg hook rejects AI attribution lines and keeps human co-authors" {
+  local entry msg
+  entry="$(yq -r '.repos[] | select(.repo == "local") | .hooks[] | select(.id == "no-ai-attribution") | .entry' "$REPO_ROOT/.pre-commit-config.yaml")"
+  [ -n "$entry" ] || fail "the no-ai-attribution hook entry was not found"
+  msg="$BATS_TEST_TMPDIR/msg"
+  for bad in 'Co-Authored-By: Claude <noreply@anthropic.com>' 'co-authored-by: Codex <codex@openai.com>' \
+    'Co-authored-by: Gemini <gemini@google.com>' '🤖 Generated with [Claude Code](https://claude.com/claude-code)'; do
+    printf 'fix: x\n\nbody\n\n%s\n' "$bad" | tee "$msg" >/dev/null
+    run bash -c "$entry \"\$1\"" _ "$msg"
+    [ "$status" -ne 0 ] || fail "the hook accepted: $bad"
+  done
+  printf 'fix: x\n\nMentions claude in the body.\n\nCo-authored-by: Jane Doe <jane@users.noreply.github.com>\n' | tee "$msg" >/dev/null
+  run bash -c "$entry \"\$1\"" _ "$msg"
+  [ "$status" -eq 0 ] || fail "the hook rejected a human co-author: $output"
+}
+
 @test "host type comes from the container and WSL facts, and is one of the three kinds" {
   # Whole-host data is the only observability for chassis detection, so the entry
   # point is asserted: a free-float render still classifies this host.

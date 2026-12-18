@@ -127,6 +127,14 @@ repos:
         pass_filenames: true
   - repo: local
     hooks:
+      # Harness settings cover only their own default trailer; a model can still
+      # type one into the message, so the commit itself is checked.
+      - id: no-ai-attribution
+        name: Reject AI Attribution in Commit Message
+        entry: sh -c 'if grep -i -q -E "^co-authored-by:.*(claude|anthropic|openai|codex|chatgpt|gemini|antigravity|copilot|cursor)|generated with.*(claude|codex|gemini|copilot)" "$1"; then printf "commit message carries an AI attribution line\n" >&2; exit 1; fi' --
+        language: system
+        stages: [commit-msg]
+        pass_filenames: true
       - id: chezmoi-execute-template
         name: Validate Chezmoi Templates
         entry: bash tests/render-templates.sh

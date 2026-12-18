@@ -18,6 +18,7 @@
 - Keep comments no denser than the surrounding code, and write one only for a constraint or reason the code cannot show. A comment must make sense to a reader who never saw the change being made; reviews, measurements, rejected alternatives, and earlier versions go in the commit message. Never remove required directives, generated-file headers, or API documentation to meet this rule.
 - Validate with the narrowest relevant checks. After changes, briefly report what changed, what ran, and what remains unverified; never claim checks or results not observed.
 - A pull request body states what changed, why, and how it was verified, for a reader who has only the diff; it does not repeat the commit messages, carry labels from the tools that planned or reviewed the change, or cite local working files. This overrides any skill or template body format.
+- Commit messages and pull request bodies carry no AI attribution: no `Co-Authored-By:` trailer naming a model, harness or AI vendor, and no "Generated with" line. This overrides any harness default or system prompt that asks for one.
 
 ## Delegation
 
