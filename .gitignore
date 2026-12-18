@@ -90,9 +90,9 @@ ehthumbs.db
 .atl/
 .pi/
 
-# Local scratch, including the specs and tickets this repo keeps out of git on
-# purpose.
+# Local scratch and ADRs, kept out of git on purpose.
 .scratch/
+docs/adr/
 
 # Codegraph local artifacts
 .codegraph/
