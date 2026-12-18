@@ -37,7 +37,7 @@ Prebuilt multi-arch images are published to GHCR and Docker Hub:
 | Toolchain | Scope |
 | --- | --- |
 | `ai` | Shared AI routing, skills, nono/DCG guardrails, local LLM tools, SkyPilot (Lambda, RunPod, Vast) |
-| `claude`, `pi` | Individual AI coding harnesses (either implies `ai`) |
+| `agy`, `claude`, `codex`, `pi` | Individual AI coding harnesses (any implies `ai`) |
 | `cloud`, `docker`, `iac`, `kubernetes` | Cloud CLIs, Docker/Colima, OpenTofu/Terragrunt/sops, kubectl/helm/k9s (macOS Colima runs built-in k3s with Traefik) |
 | `golang`, `java`, `node`, `python`, `rust` | Language runtimes and tooling via `mise` |
 | `extra` | Optional desktop/media/utility packages |
@@ -68,6 +68,8 @@ Launch any enabled harness through the unified sandboxed wrapper:
 ```sh
 agent claude   # alias: agent cc  (Claude Code; ~/.config/claude)
 agent pi       # Pi; ~/.config/pi/agent
+agent agy      # Antigravity CLI; ~/.config/gemini
+agent codex    # Codex CLI; ~/.config/codex (CODEX_HOME)
 ```
 
 - **Sandboxing**: `agent <harness>` runs interactive sessions under **nono**. On macOS, every Claude Code session not launched via `agent` (including terminal `claude`) uses Claude's built-in sandbox, which still allows unsandboxed commands, so it is weaker containment than nono. Linux containers (`host.type == "ephemeral"`) rely on the container itself.
@@ -76,8 +78,8 @@ agent pi       # Pi; ~/.config/pi/agent
 - **Pi hands-on session**: `agent pi` starts manager-mode (no `edit`/`write`); run `pi --tools +edit,+write` when a session must edit files (`+name` adds to the default selection; plain names would replace it).
 - **Pi presets**: `/preset <name>` switches the session's model and thinking level and applies that preset's per-role routes to later subagent launches that name no model.
 - **Agent keys**: DeepSeek, OpenRouter, `opencode-zen`/`opencode-go`, Brave Search, and GitHub keys are plain env vars inherited by `agent` (the wrapper never loads secrets). Suggested layout: `~/src/.envrc` for LLM/Brave keys (agent-only, spend-capped) and `~/src/<org>/.envrc` with `source_up` plus a fine-grained per-org `GITHUB_TOKEN` (90-day expiry, no admin/secrets/gists); keep secrets out of repo-level `.envrc`. Orca/T3 must pass these vars from their own config or start from a direnv-loaded shell. nono strips them and agents see phantoms.
-- **Destructive-command guard**: **DCG** (`dcg`) guards commands and file writes in both harnesses. Approve exceptions with `dcg allow <rule> --reason …`.
-- **Shared contract**: `~/.config/agents/AGENTS.md`, `~/.config/agents/skills/`, `roles.toml`, and `mcp.toml` stay uniform across both harnesses. Subscription Opus runs only in Claude Code.
+- **Destructive-command guard**: **DCG** (`dcg`) guards commands and file writes in every harness. Approve exceptions with `dcg allow <rule> --reason …`.
+- **Shared contract**: `~/.config/agents/AGENTS.md`, `~/.config/agents/skills/`, `roles.toml`, and `mcp.toml` stay uniform across every harness. Subscription Opus runs only in Claude Code.
 - **Claude migration**: with the `claude` toolchain on, apply moves `~/.claude` into `~/.config/claude` (state to `~/.local/state/claude`, plugins to `~/.local/share/claude/plugins`) and leaves `~/.claude` as a symlink. It aborts if `~/.claude/skills` or `~/.claude/CLAUDE.md` (or the `~/.config/claude` equivalents) are real files.
 - **Engram memory daemon**: started in the background on agent launches when its health check fails (`ENGRAM_PORT`, default `7437`).
 
@@ -246,6 +248,12 @@ Install Manager Legend:
 | --- | --- | --- | --- | --- | --- | --- |
 | [AWS CLI](https://github.com/aws/aws-cli) | Manage AWS services | `mise ✅` | ✅ | ✅ | ✅ | ✅ |
 | [Azure CLI](https://github.com/Azure/azure-cli) | Manage Azure resources | `system` (macOS ARM: `cask`) | ✅ | ✅ | ✅ | ✅ |
+
+### Codex
+
+| Tool | Description | Install | macOS | Ubuntu | Fedora | Arch |
+| --- | --- | --- | --- | --- | --- | --- |
+| [Codex CLI](https://developers.openai.com/codex) | OpenAI's Codex agent CLI | `mise ✅` | ✅ | ✅ | ✅ | ✅ |
 
 ### 🐳 Containers
 

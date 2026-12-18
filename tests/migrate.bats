@@ -50,8 +50,8 @@ render_script() {
   [ "$status" -eq 0 ] || fail "the fresh move failed: $output"
   [[ "$output" == *"Moved $home/.gemini to $home/.config/gemini"* ]] ||
     fail "the move was not reported: $output"
-  assert_file_exists "$home/.config/gemini/oauth_creds.json"
-  assert_file_exists "$home/.config/gemini/history/history.jsonl"
+  assert [ -f "$home/.config/gemini/oauth_creds.json" ]
+  assert [ -f "$home/.config/gemini/history/history.jsonl" ]
   assert_symlink_resolves "$home/.gemini" "$home/.config/gemini"
 }
 
@@ -133,10 +133,10 @@ render_script() {
   [ "$status" -eq 0 ] || fail "the .claude move failed: $output"
   [[ "$output" == *"Moved $home/.claude to $home/.config/claude"* ]] ||
     fail "the .claude move was not reported: $output"
-  assert_file_exists "$home/.config/claude/settings.json"
+  assert [ -f "$home/.config/claude/settings.json" ]
   # .claude/projects rides in with the move and a nested managed link would
   # replace it, so it must arrive preserved, not under the future link.
-  assert_file_exists "$home/.config/claude/projects.pre-chezmoi/p.json"
+  assert [ -f "$home/.config/claude/projects.pre-chezmoi/p.json" ]
   [ ! -e "$home/.config/claude/projects" ] ||
     fail "the nested projects dir was left in place for the managed link"
   assert_symlink_resolves "$home/.claude" "$home/.config/claude"

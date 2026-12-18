@@ -81,7 +81,7 @@ researcher = ["pi-web-access/dist"]
 # model is <account>/<model-id>; the account maps to pi's provider through pi_alias.
 [ai.agents.pi.roles]
 orchestrator = { model = "opencode-go/deepseek-v4.1-flash", effort = "high" }
-worker = { model = "opencode-go/deepseek-v4.1-flash", effort = "high" }
+worker = { model = "home-ai/coder", effort = "medium" }
 checker = { model = "opencode-go/deepseek-v4.1-flash", effort = "high" }
 reviewer = { model = "opencode-go/deepseek-v4.1-flash", effort = "max" }
 explorer = { model = "home-ai/coder", effort = "low" }

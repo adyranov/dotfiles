@@ -1,4 +1,6 @@
 [ai.apps.bb]
+# The host daemon creates thread environments, so `bb thread spawn` needs it too.
+host_daemon_port = 38887
 port = 38886
 
 # Control-app server ports. Templates read them here; `ai.sandbox.open_port`

@@ -1,0 +1,2 @@
+[packages.base.codex]
+codex = { description = "OpenAI's Codex agent CLI", exclude = { type = ["ephemeral"] }, manager = "mise", name = "Codex CLI", package = "aqua:openai/codex", url = "https://developers.openai.com/codex" }

@@ -46,6 +46,7 @@ deny_vars = [
 deny = [
   "~/.cache/carapace",
   "~/.config/Bitwarden CLI",
+  "~/.config/chezmoi/key.txt",
   "~/.config/bws",
   "~/.config/proton-pass-cli",
   "~/.local/share/bash",
@@ -57,8 +58,23 @@ deny = [
 ]
 # Built-in nono profiles every agent profile extends after its pack.
 extends = ["mise-dev"]
-# Shared directories every agent may read: git's empty init.templateDir.
-read = ["~/.config/git/hooks-template"]
+# Shared directories every agent may read: git's empty init.templateDir; chezmoi's
+# config, without its age key, so `chezmoi data` and the render tests run; and the
+# rustup toolchain mise's rust install symlinks into, which mise otherwise sees as
+# missing and tries to reinstall on every `mise run`. Intel Homebrew's own tree,
+# which `brew` links to: without it chezmoi's pre-read hook finds no brew. The
+# rendered shell config and the ~/.agents link, which the applied-state tests read.
+read = [
+  "/usr/local/Homebrew",
+  "~/.agents",
+  "~/.config/chezmoi",
+  "~/.config/git/hooks-template",
+  "~/.config/shell",
+  "~/.config/zsh/completions",
+  "~/.config/zsh/conf.d",
+  "~/.local/share/cargo/bin",
+  "~/.local/share/rustup"
+]
 # A host is reachable only through a control master the operator opened outside the
 # sandbox, so this grants those hosts and nothing else; base section, every profile gets it.
 unix_socket_dir = ["~/.local/share/ssh/agent-join"]
@@ -69,7 +85,9 @@ unix_socket_dir = ["~/.local/share/ssh/agent-join"]
 # token (Keychain on the host, the GH_TOKEN phantom in the sandbox).
 # worktrunk's user config: wt refuses to run without it. Read-only on purpose —
 # a writable ~/.config/worktrunk would let an agent plant user-level hooks.
+# The managed shell rc files, per file so .zshrc.local and history stay hidden.
 read_file = [
+  "~/.config/bash/bashrc",
   "~/.config/certificates/ca-bundle.pem",
   "~/.config/gh/config.yml",
   "~/.config/gh/hosts.yml",
@@ -85,13 +103,32 @@ read_file = [
   "~/.config/git/work",
   "~/.config/git/work-user",
   "~/.config/worktrunk/config.toml",
+  "~/.config/zsh/.zshenv",
+  "~/.config/zsh/.zshrc",
   "~/.gitconfig"
 ]
 # Localhost TCP ports reachable past the proxy: the Paseo daemon, the engram
-# daemon, the local model gateway and the bb server. The two app ports are the
-# literals in ai/apps.toml, repeated here because a .chezmoidata file cannot read
-# that one; a render test fails if the two sources drift.
-open_port = [6767, 7437, 8321, 38886]
+# daemon, the local model gateway, the bb server and bb's host daemon. The app
+# ports are the literals in ai/apps.toml, repeated here because a .chezmoidata
+# file cannot read that one; a render test fails if the two sources drift.
+open_port = [6767, 7437, 8321, 38886, 38887]
+
+# Shared per-agent base: every agent table inherits its read grants and denies
+# the config roots of the other harnesses. `deny_roots` is keyed by the harness
+# that owns each root, so an agent skips its own key and never denies its own
+# config root.
+[ai.sandbox.agent_base]
+read = [
+  "~/.config/agents",
+  "~/.config/dcg",
+  "~/Library/Application Support/dcg"
+]
+
+[ai.sandbox.agent_base.deny_roots]
+agy = ["~/.config/gemini"]
+claude = ["~/.claude", "~/.claude.json", "~/.config/claude"]
+codex = ["~/.config/codex"]
+pi = ["~/.config/pi", "~/.pi"]
 
 # Per-agent overlay: the upstream pack plus read/write paths for the dirs this
 # repo relocates (XDG config dirs, engram, codegraph). A
@@ -101,8 +138,9 @@ open_port = [6767, 7437, 8321, 38886]
 # are granted (the macOS Application Support one is a no-op rule where it does
 # not exist).
 #
-# `deny` is the credential wall between harnesses: no agent reads another's
-# config root, so a session cannot lift the token or session another one stored.
+# `deny` adds to the credential wall between harnesses: no agent reads
+# another's config root, so a session cannot lift the token or session another
+# one stored. The other harnesses' roots come from agent_base.deny_roots.
 #
 # `pack` is both the ref `nono pull` fetches and the name the profile's `extends`
 # resolves, so it carries no version, and the pull loops take the list from this
@@ -121,11 +159,6 @@ allow = [
   "~/.config/gemini",
   "~/.gemini"
 ]
-deny = ["~/.claude", "~/.claude.json", "~/.config/claude", "~/.config/pi", "~/.pi"]
-# ~/.agents is the repo's symlink to ~/.config/agents, and the agent-skills
-# convention looks there; the link needs its own rule for the same reason as
-# ~/.gemini above.
-read = ["~/.agents", "~/.config/agents", "~/.config/dcg", "~/Library/Application Support/dcg"]
 # The token exchange for its Google sign-in, then the Code Assist channel it
 # queries for eligibility. The plain host is in the shared ai_providers group; the
 # daily channel is a sibling, not a subdomain, so it needs its own entry.
@@ -154,9 +187,21 @@ allow = [
 # Claude locks its config dir via a sibling file; the pack only grants the
 # default ~/.claude.lock, not the relocated ~/.config/claude.lock.
 allow_file = ["~/.config/claude.lock"]
-deny = ["~/.pi", "~/.config/pi", "~/.config/gemini"]
 pack = "nolabs-ai/claude"
-read = ["~/.config/agents", "~/.config/claude-powerline", "~/.config/dcg", "~/.config/ponytail", "~/.local/share/claude", "~/Library/Application Support/dcg"]
+read = ["~/.config/claude-powerline", "~/.config/ponytail", "~/.local/share/claude"]
+
+# codex carries no pack either: no nolabs-ai codex pack is published, so its
+# profile extends the built-in default profile alone (agy's shape). Its own
+# sandbox is off (sandbox_mode = "danger-full-access" in its config.toml), so
+# nono is the only sandbox and the profile carries codex's whole filesystem and
+# egress need: its config root, writable, holds auth.json, the session rollouts
+# and the log dir, and CODEX_HOME points there, so nothing else is granted.
+[ai.sandbox.agents.codex]
+allow = ["~/.config/codex"]
+# The ChatGPT-plan backend the codex CLI talks to (chatgpt.com/backend-api in
+# its source). auth.openai.com rides the shared *.openai.com grant; a host is
+# named exactly because it is one service, not a namespace.
+allow_domain = ["chatgpt.com"]
 
 [ai.sandbox.agents.pi]
 allow = [
@@ -175,9 +220,9 @@ allow = [
 # actually work: hash the managed pi files into read-only ~/.config/dcg/ from an
 # after-apply script and have the launcher verify them before launch, the way the
 # guard-tamper check already does.
-deny = ["~/.claude", "~/.claude.json", "~/.config/claude", "~/.config/claude/.claude.json", "~/.config/gemini"]
+deny = ["~/.config/claude/.claude.json"]
 pack = "nolabs-ai/pi"
-read = ["~/.config/agents", "~/.config/dcg", "~/.config/ponytail", "~/Library/Application Support/dcg"]
+read = ["~/.config/ponytail"]
 
 # Egress allowlist, grouped for review; the render flattens every group. A
 # non-empty allowlist turns on proxy filtering: unlisted hosts are refused.
@@ -370,6 +415,8 @@ vuln_advisories = [
 
 [ai.sandbox.claude_builtin]
 # Read-deny paths for Claude Code's built-in sandbox on macOS (Desktop/IDE).
+# The other harnesses' config roots are named literally here: a .chezmoidata
+# file cannot read agent_base.deny_roots, so a render test holds the two equal.
 deny_read = [
   "~/.aws",
   "~/.azure",
@@ -379,7 +426,9 @@ deny_read = [
   "~/.config/age",
   "~/.config/bws",
   "~/.config/chezmoi/key.txt",
+  "~/.config/codex",
   "~/.config/docker/config.json",
+  "~/.config/gemini",
   "~/.config/git/credentials",
   "~/.config/npm/npmrc",
   "~/.config/omp",
@@ -413,6 +462,12 @@ deny_read = [
   "~/Library/Safari"
 ]
 
+# Credential routes inject a bearer token by default; a route states only its
+# delta. A route with `inject_mode` (basic_auth) has no header format to inherit.
+[ai.sandbox.credential_defaults]
+credential_format = "Bearer {}"
+inject_header = "authorization"
+
 # Credential routes (nono network.custom_credentials, keys 1:1). The proxy
 # reads the real value from the launching environment (credential_key) and the
 # agent sees only a phantom in env_var. `agents` scopes each route. Only
@@ -430,10 +485,8 @@ upstream = "https://api.search.brave.com"
 
 [ai.sandbox.credentials.deepseek]
 agents = ["pi"]
-credential_format = "Bearer {}"
 credential_key = "env://DEEPSEEK_API_KEY"
 env_var = "DEEPSEEK_API_KEY"
-inject_header = "authorization"
 upstream = "https://api.deepseek.com"
 
 [ai.sandbox.credentials.exa]
@@ -448,11 +501,9 @@ upstream = "https://api.exa.ai"
 
 [ai.sandbox.credentials.github]
 # gh reads GH_TOKEN before GITHUB_TOKEN, so the phantom lands in GH_TOKEN.
-agents = ["agy", "claude", "pi"]
-credential_format = "Bearer {}"
+agents = ["agy", "claude", "codex", "pi"]
 credential_key = "env://GITHUB_TOKEN"
 env_var = "GH_TOKEN"
-inject_header = "authorization"
 upstream = "https://api.github.com"
 
 [ai.sandbox.credentials.github_git]
@@ -460,7 +511,7 @@ upstream = "https://api.github.com"
 # x-access-token:<token>, so the launcher derives GITHUB_GIT_CREDENTIAL.
 # In the sandbox git gets the phantom GH_TOKEN via the `!gh auth git-credential`
 # helper. Branch protection comes from GitHub rulesets, not this proxy.
-agents = ["agy", "claude", "pi"]
+agents = ["agy", "claude", "codex", "pi"]
 credential_key = "env://GITHUB_GIT_CREDENTIAL"
 inject_mode = "basic_auth"
 upstream = "https://github.com"
@@ -481,18 +532,14 @@ path = "/*/*/git-receive-pack"
 # Zen and Go serve these models OpenAI-style: clients send Authorization: Bearer.
 # The agents are the pi opencode-zen/opencode-go model providers, not an OpenCode agent.
 agents = ["pi"]
-credential_format = "Bearer {}"
 credential_key = "env://OPENCODE_API_KEY"
 env_var = "OPENCODE_API_KEY"
-inject_header = "authorization"
 upstream = "https://opencode.ai"
 
 [ai.sandbox.credentials.openrouter]
 agents = ["pi"]
-credential_format = "Bearer {}"
 credential_key = "env://OPENROUTER_API_KEY"
 env_var = "OPENROUTER_API_KEY"
-inject_header = "authorization"
 upstream = "https://openrouter.ai"
 
 # TEMPORARY: the pi sandbox receives the real HOME_AI_API_KEY. deny_vars beats

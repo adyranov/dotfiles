@@ -8,16 +8,22 @@ fail() {
   return 1
 }
 
-assert_file_exists() {
-  [ -f "$1" ] || fail "expected file to exist: $1"
+# A plain function, not bats-assert: every test re-sources this file, and
+# loading that library per test cost the fast tier its time budget.
+assert() {
+  "$@" || fail "assertion failed: $*"
+}
+
+assert_equal() {
+  [ "$1" = "$2" ] || fail "expected '$2', got '$1'"
 }
 
 assert_symlink_resolves() {
   local link="$1" expected="$2" actual
-  [ -L "$link" ] || fail "expected symlink: $link"
-  [ -e "$link" ] || fail "dangling symlink: $link"
+  assert [ -L "$link" ] || return 1
+  assert [ -e "$link" ] || return 1
   actual="$(readlink -f "$link")"
-  [ "$actual" = "$(readlink -f "$expected")" ] || fail "symlink $link -> $actual (want $expected)"
+  assert_equal "$actual" "$(readlink -f "$expected")"
 }
 
 # An empty config for the render helpers: --override-data merges into the

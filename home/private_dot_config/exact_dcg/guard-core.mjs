@@ -92,6 +92,7 @@ const WRITE_AXIS_FLOORS = [
     verdict: "is an agent safety-control or MCP execution file (DCG hook, sandbox profile, managed settings, agy's hooks wiring, instruction file or agent files, or project .mcp.json) — modifying it weakens guardrails or injects commands",
     patterns: [
       /(^|\/)\.config\/(?:dcg|nono|agents)(\/|$)/i,
+      /(^|\/)\.config\/codex\/(?:AGENTS\.md|config\.toml)$/i,
       /(^|\/)(?:\.gemini|\.config\/gemini)\/config\/hooks\.json$/i,
       /(^|\/)(?:\.gemini|\.config\/gemini)\/AGENTS\.md$/i,
       /(^|\/)(?:\.gemini|\.config\/gemini)\/config\/agents(\/|$)/i,

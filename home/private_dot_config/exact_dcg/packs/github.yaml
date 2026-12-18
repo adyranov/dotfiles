@@ -93,6 +93,12 @@ destructive_patterns:
     severity: medium
     description: git tag -d deletes local tags
     explanation: Release tags lost locally drift from the remote.
+  # Inside nono an agent cannot see worktrees under other harnesses' or apps' directories, so prune would list them as prunable and drop live worktrees' metadata; --dry-run/-n stays allowed.
+  - name: git-worktree-prune
+    pattern: '\bgit\s+(?:-[Cc]\s+\S+\s+|--git-dir(?:=|\s+)\S+\s+)*worktree\s+prune\b(?![^;&|\n]*?(?:--dry-run|\s-n\b))'
+    severity: high
+    description: git worktree prune drops worktree metadata git cannot see
+    explanation: Sandboxed, an agent cannot see worktrees under other harnesses' or app directories, so git reports them as prunable and prune deletes their metadata; --dry-run/-n stays allowed for inspection.
   - name: git-worktree-remove
     pattern: '\bgit\s+(?:-[Cc]\s+\S+\s+)*worktree\s+remove\b[^;&|\n]*?(?:--force\b|\s-f+\b)'
     severity: high

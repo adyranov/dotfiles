@@ -1,0 +1,15 @@
+{
+  "PreToolUse": [
+    {
+      "hooks": [
+        {
+          "command": "\"$HOME/.config/dcg/codex-hook.sh\"",
+          "onFailure": "block",
+          "timeout": 10,
+          "type": "command"
+        }
+      ],
+      "matcher": "Bash|apply_patch"
+    }
+  ]
+}

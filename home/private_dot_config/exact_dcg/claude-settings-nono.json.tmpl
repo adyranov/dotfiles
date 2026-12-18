@@ -1,0 +1,7 @@
+{{- /* Nono variant of the launcher's settings overlay: the same partial as claude-settings.json with Claude's built-in sandbox off, because Seatbelt cannot nest inside nono, and on darwin the autoMode note names nono as the boundary. One --settings source is passed per launch: claude keeps only the last. */ -}}
+{{- $settings := includeTemplate "ai/claude/settings.json" . | mustFromJson -}}
+{{- $_ := set $settings "sandbox" (dict "enabled" false "failIfUnavailable" false) -}}
+{{- if eq (dig "host" "distro" "family" "" .) "darwin" -}}
+{{-   $_ := set $settings "autoMode" (dict "allow" (list "$defaults") "environment" (list "$defaults" "Host containment: shell commands run under the nono sandbox on macOS")) -}}
+{{- end -}}
+{{- $settings | toPrettyJson -}}

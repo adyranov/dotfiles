@@ -17,7 +17,7 @@ ENGRAM_URL="${ENGRAM_URL:-http://127.0.0.1:$ENGRAM_PORT}"
 ENGRAM_DATA_DIR="${ENGRAM_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/engram}"
 
 usage_hint() {
-  printf 'usage: agent <pi|claude|cc|agy> [--no-sandbox] [--print-env] [--help]\n' >&2
+  printf 'usage: agent <pi|claude|cc|agy|codex> [--no-sandbox] [--print-env] [--help]\n' >&2
 }
 
 note() { printf '%s\n' "$*" >&2; }
@@ -45,6 +45,13 @@ agy)
   AGENT_NAME=agy BINARY_NAME=agy NONO_PROFILE=agy
   # Antigravity documents no override, so ~/.gemini is a compatibility symlink.
   AGENT_CONFIG_DIR="$CONFIG_HOME/gemini"
+  ;;
+codex)
+  shift
+  AGENT_NAME=codex BINARY_NAME=codex NONO_PROFILE=codex
+  # codex honors its own override, so CODEX_HOME names the XDG tree and no
+  # compatibility symlink is needed.
+  AGENT_CONFIG_DIR="$CONFIG_HOME/codex"
   ;;
 "")
   usage_hint
@@ -79,6 +86,9 @@ print_env() {
     printf 'export PI_CURSOR_NATIVE_TOOLS="0"\n'
     printf 'export PI_CURSOR_EXPOSE_BUILTIN_TOOLS="1"\n'
     printf 'export PI_CURSOR_SETTING_SOURCES="none"\n'
+    ;;
+  codex)
+    printf 'export CODEX_HOME="%s"\n' "$AGENT_CONFIG_DIR"
     ;;
   claude)
     printf 'export CLAUDE_CONFIG_DIR="%s"\n' "$AGENT_CONFIG_DIR"
@@ -181,6 +191,31 @@ if [ "$version_probe" = true ] && [ "$#" -eq 1 ]; then
   exec "$BINARY_NAME" "$1"
 fi
 
+# codex has no --thinking flag: the app layer hands every thread the same
+# --model/--thinking pair, so the pair codex cannot parse is rewritten here to
+# the config override codex reads. The rotation runs at top level because a
+# function's set -- would only rewrite the function's own positional
+# parameters.
+if [ "$AGENT_NAME" = codex ]; then
+  __pushed=0
+  while [ $# -gt "$__pushed" ]; do
+    __front="$1"
+    shift
+    case "$__front" in
+    --thinking)
+      [ $# -gt 0 ] || die "--thinking needs a level"
+      __pushed=$((__pushed + 2))
+      set -- "$@" -c "model_reasoning_effort=\"$1\""
+      shift
+      ;;
+    *)
+      __pushed=$((__pushed + 1))
+      set -- "$@" "$__front"
+      ;;
+    esac
+  done
+fi
+
 cwd_guard
 
 set_runtime_env
@@ -235,6 +270,13 @@ verify_guardrails() {
     __cfg="$AGENT_CONFIG_DIR/settings.json"
     [ -f "$__cfg" ] ||
       die "Guardrail config missing: $__cfg (run chezmoi apply -P ~/.config/claude/settings.json)"
+    # A managed host launching under nono must carry the nono settings variant:
+    # it is the only --settings source that launch passes.
+    if [ "$no_sandbox" = false ] && command -v nono >/dev/null 2>&1 &&
+      [ -r "$__dcg_dir/claude-managed.json" ]; then
+      [ -r "$__dcg_dir/claude-settings-nono.json" ] ||
+        die "Guardrail config missing: $__dcg_dir/claude-settings-nono.json (run chezmoi apply)"
+    fi
     command -v jq >/dev/null 2>&1 ||
       die "Guardrail check requires jq to inspect $__cfg (install jq or ensure it is on PATH)"
     __manifest="$__dcg_dir/claude-managed.json"
@@ -315,6 +357,29 @@ verify_guardrails() {
       die "Guardrail check failed on $__cfg (no agy-hook.sh command under PreToolUse). Restore with: chezmoi apply -P ~/.config/gemini/config/hooks.json"
     fi
     ;;
+  codex)
+    __node="$(guard_node)"
+    [ -x "$__node" ] ||
+      die "Guardrail runtime missing: node not found on PATH (required for codex-guard.mjs)"
+    for __f in codex-guard.mjs codex-hook.sh; do
+      [ -r "$__dcg_dir/$__f" ] || die "Guardrail missing: $__dcg_dir/$__f (run chezmoi apply)"
+    done
+    # The config pairs the hook with onFailure = "block", but a verdict the hook
+    # itself prints is the other lever, so a benign payload must answer nothing.
+    if ! __selftest=$(printf '%s\n' '{"tool_name":"Bash","tool_input":{"command":["ls"]},"cwd":"/tmp"}' | "$__dcg_dir/codex-hook.sh"); then
+      die "Guardrail self-test failed: $__dcg_dir/codex-hook.sh errored on a benign payload"
+    fi
+    case "$__selftest" in
+    *'"block"'*) die "Guardrail self-test failed: $__dcg_dir/codex-hook.sh blocked a benign payload" ;;
+    esac
+    # codex reads hooks only from its config.toml, so without the entry the
+    # wrapper is installed and nothing runs it.
+    __cfg="$AGENT_CONFIG_DIR/config.toml"
+    [ -f "$__cfg" ] ||
+      die "Guardrail config missing: $__cfg (run chezmoi apply)"
+    grep -q "codex-hook.sh" "$__cfg" ||
+      die "Guardrail check failed on $__cfg (no codex-hook.sh command). Restore with: chezmoi apply"
+    ;;
   esac
 }
 
@@ -327,7 +392,68 @@ case "$AGENT_NAME" in
 claude)
   case "${1:-}" in
   auth | doctor | install | mcp | plugin | setup-token | update | upgrade | -v | --version) ;;
-  *) set -- --settings "$CONFIG_HOME/dcg/claude-settings.json" "$@" ;;
+  *)
+    # Claude's built-in sandbox cannot start inside nono, and claude keeps only
+    # the last --settings source (repeated flags do not merge), so a launch that
+    # will run under nono takes the nono variant of the overlay: the same
+    # guardrails with the sandbox off. Plain claude and --no-sandbox take the
+    # base file, whose sandbox block stays on.
+    if [ "$no_sandbox" = false ] && command -v nono >/dev/null 2>&1; then
+      __overlay="$CONFIG_HOME/dcg/claude-settings-nono.json"
+    else
+      __overlay="$CONFIG_HOME/dcg/claude-settings.json"
+    fi
+    # A caller's own --settings (bb's SDK appends one) would replace the
+    # overlay, so every caller value is folded into one document with the
+    # overlay merged last: the guardrails win any key they share.
+    __extra='[]'
+    __pushed=0
+    while [ $# -gt "$__pushed" ]; do
+      __front="$1"
+      shift
+      case "$__front" in
+      --settings | --settings=*)
+        if [ "$__front" = --settings ]; then
+          [ $# -gt 0 ] || die "--settings needs a value"
+          __val="$1"
+          shift
+        else
+          __val="${__front#--settings=}"
+        fi
+        command -v jq >/dev/null 2>&1 || die "merging a caller's --settings with the guardrails requires jq"
+        # The managed manifest carries the forbiddenKeys list; the guardrail
+        # overlay's own key names are stripped too, whatever the manifest says.
+        __manifest="$CONFIG_HOME/dcg/claude-managed.json"
+        if [ -f "$__manifest" ]; then
+          __strip=$(jq -c '(.forbiddenKeys // []) + ["hooks", "permissions", "mcpServers", "env", "sandbox"]' "$__manifest") ||
+            die "unreadable forbiddenKeys manifest: $__manifest"
+        else
+          __strip='["apiKeyHelper","awsAuthRefresh","awsCredentialExport","disabledMcpjsonServers","enableAllProjectMcpServers","enabledMcpjsonServers","fileSuggestion","gcpAuthRefresh","otelHeadersHelper","proxyAuthHelper","subagentStatusLine","hooks","permissions","mcpServers","env","sandbox"]'
+        fi
+        # del() needs a static path, so the strip rides a reduce chain over each
+        # element of the array --slurpfile/--argjson wrap the caller value in.
+        if [ -f "$__val" ]; then
+          __extra=$(printf '%s' "$__extra" | jq -c --slurpfile v "$__val" --argjson k "$__strip" \
+            '(. + $v) | .[] |= (reduce $k[] as $x (.; del(.[$x])))') || die "--settings file is not JSON: $__val"
+        else
+          __extra=$(printf '%s' "$__extra" | jq -c --argjson v "$__val" --argjson k "$__strip" \
+            '(. + [$v]) | .[] |= (reduce $k[] as $x (.; del(.[$x])))') || die "--settings value is not JSON"
+        fi
+        ;;
+      *)
+        __pushed=$((__pushed + 1))
+        set -- "$@" "$__front"
+        ;;
+      esac
+    done
+    if [ "$__extra" = '[]' ]; then
+      set -- --settings "$__overlay" "$@"
+    else
+      __merged=$(printf '%s' "$__extra" | jq -c --slurpfile o "$__overlay" 'reduce (. + $o)[] as $s ({}; . * $s)') ||
+        die "could not merge --settings with $__overlay"
+      set -- --settings "$__merged" "$@"
+    fi
+    ;;
   esac
   ;;
 pi)
@@ -434,8 +560,15 @@ sandbox_exec() {
   # The bridge keeps each thread's transcript in the session directory and the
   # extension settles a run against it; without write access there the run has no
   # settlement identity.
-  [ -z "${BB_PI_BRIDGE_SESSION_DIR:-}" ] || [ ! -d "${BB_PI_BRIDGE_SESSION_DIR}" ] ||
-    set -- --allow "$BB_PI_BRIDGE_SESSION_DIR" "$@"
+  # bb gives each thread its own scratch directory and points the agent at it.
+  [ -z "${BB_THREAD_STORAGE:-}" ] || {
+    mkdir -p "$BB_THREAD_STORAGE"
+    set -- --allow "$BB_THREAD_STORAGE" "$@"
+  }
+  [ -z "$bridge_session_dir" ] || {
+    mkdir -p "$bridge_session_dir"
+    set -- --allow "$bridge_session_dir" "$@"
+  }
   # The bridge authenticates with a per-session token, and `*_TOKEN` strips it from the
   # child env. Mapping it as a credential keeps the glob intact and injects this one
   # value; a plain terminal launch has no token, so nothing is mapped.
@@ -481,5 +614,22 @@ mkdir -p "${NONO_LOG%/*}"
 if [ "$AGENT_NAME" = pi ]; then
   mkdir -p "$HOME/.local/state/pi/sessions"
 fi
+
+# The codex profile grants its config root, and nono silently drops a grant
+# whose path does not exist yet. codex's shared background server records its
+# pid through ps, a setuid binary the sandbox refuses to exec.
+if [ "$AGENT_NAME" = codex ]; then
+  mkdir -p "$AGENT_CONFIG_DIR"
+  set -- --no-daemon "$@"
+fi
+
+# bb's pi bridge names its session directory with `--session-dir`; the env var is
+# only bb's own override and is unset by default.
+bridge_session_dir="${BB_PI_BRIDGE_SESSION_DIR:-}"
+__prev=''
+for __arg in "$@"; do
+  [ "$__prev" != --session-dir ] || bridge_session_dir="$__arg"
+  __prev="$__arg"
+done
 
 sandbox_exec --log-file "$NONO_LOG" -- "$BINARY_NAME" "$@"

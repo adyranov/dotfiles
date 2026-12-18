@@ -149,11 +149,13 @@ TMPL
   [ "$output" = "true" ] || fail "a host data map without layers did not match its own id: $output"
 }
 
-# The package walk for the control apps and the agy harness, as "id manager package".
+# The package walk for the control apps and the harnesses, as "id manager package".
 walkControlApps() {
-  chezmoi --source "$REPO_ROOT" execute-template --override-data "$1" <<'TMPL'
+  # The purpose-built config keeps the render off the operator's own
+  # ~/.config/chezmoi, whose source path makes bare chezmoi read another tree.
+  chezmoi --config "$(render_config)" --source "$REPO_ROOT" execute-template --override-data "$1" <<'TMPL'
 {{- range $e := includeTemplate "base/packages/walk" (dict "root" .) | mustFromJson -}}
-{{- if has $e.id (list "paseo" "bb" "agy") }}{{ $e.id }} {{ $e.manager }} {{ $e.pkg.package }}
+{{- if has $e.id (list "paseo" "bb" "agy" "codex") }}{{ $e.id }} {{ $e.manager }} {{ $e.pkg.package }}
 {{ end -}}
 {{- end -}}
 TMPL
@@ -254,6 +256,16 @@ CASES
   grep -Fq 'cask "azure-cli"' "$brewfile" || fail "the fixture host lost its other casks: $(cat "$brewfile")"
 }
 
+@test "codex installs from mise aqua on darwin and linux" {
+  local out="$BATS_TEST_TMPDIR/codex-mise" fam
+  mkdir -p "$out"
+  for fam in darwin linux; do
+    walkControlApps "{\"host\":{\"arch\":\"amd64\",\"interactive\":true,\"personal_apps\":false,\"restricted\":false,\"type\":\"desktop\",\"distro\":{\"family\":\"$fam\",\"id\":\"$fam\"}},\"toolchains\":{\"codex\":true}}" >"$out/$fam"
+    grep -Fq 'codex mise aqua:openai/codex' "$out/$fam" \
+      || fail "the codex toolchain renders no aqua package on $fam: $(cat "$out/$fam")"
+  done
+}
+
 @test "bb's mise entry carries its trust-policy exclusion as a list, not a string" {
   local out="$BATS_TEST_TMPDIR/bb-mise" tmpl="$BATS_TEST_TMPDIR/bb-mise.tmpl"
   mkdir -p "$out"
@@ -270,4 +282,88 @@ import sys, tomllib
 entry = tomllib.loads("[tools]\n" + open(sys.argv[1]).read())["tools"]["npm:bb-app"]
 assert entry["trust_policy_excludes"] == ["*"], entry
 ' "$out/tools.toml" || fail "bb's mise entry lost its list trust_policy_excludes: $(cat "$out/tools.toml")"
+}
+
+# One installer per tool per OS layer: within one resolved set (base, OS family,
+# then the distro layers merged by base/packages/walk) no id may appear twice
+# and no binary may ship from two ids. A later layer replacing a key's manager
+# leaves one entry and passes. The repo .mise.toml is the CI/dev toolchain and
+# is not part of the package walk, so it is exempt by design.
+package_layer_checker() {
+  cat <<'TMPL'
+{{- /* Fails when the resolved set carries one tool under two ids or installs
+      one binary from two ids. */ -}}
+{{- $ids := dict -}}
+{{- $bins := dict -}}
+{{- range $e := includeTemplate "base/packages/walk" (dict "root" .) | mustFromJson -}}
+{{-   if hasKey $ids $e.id }}{{ fail (printf "package %s resolves twice in one layer set" $e.id) }}{{ end -}}
+{{-   $pkg := $e.pkg -}}
+{{-   $bin := printf "%s" (index $pkg "bin" | default $e.id) -}}
+{{-   if hasKey $bins $bin }}{{ fail (printf "binary %s installs from both %s and %s" $bin (index $bins $bin) $e.id) }}{{ end -}}
+{{-   $_ := set $ids $e.id true -}}
+{{-   $_ := set $bins $bin $e.id -}}
+{{- end -}}
+ok
+TMPL
+}
+
+# Every toolchain a profile may enable, as the walk's toolchains override.
+# The defaults live in hosts.toml; the walk always adds core itself.
+enabled_toolchains() {
+  python3 - "$REPO_ROOT/home/.chezmoidata/hosts.toml" <<'PY'
+import json, sys, tomllib
+defaults = tomllib.load(open(sys.argv[1], "rb"))["defaults"]["toolchains"]
+print(json.dumps({name: True for name in defaults}))
+PY
+}
+
+@test "each OS layer resolves one installer per tool and one owner per binary" {
+  local cfg checker enabled layer arch htype override
+  command -v chezmoi >/dev/null 2>&1 || skip "chezmoi not installed"
+  cfg="$(render_config)"
+  checker="$BATS_TEST_TMPDIR/checker.tmpl"
+  package_layer_checker >"$checker"
+  enabled="$(enabled_toolchains)"
+  while IFS='|' read -r layer arch htype distro; do
+    [ -n "$layer" ] || continue
+    override="$(jq -cn --argjson enabled "$enabled" --argjson distro "$distro" --arg arch "$arch" --arg htype "$htype" \
+      '{host:{arch:$arch,interactive:true,restricted:false,type:$htype,distro:$distro},toolchains:$enabled}')"
+    run chezmoi --config "$cfg" --source "$REPO_ROOT" execute-template --override-data "$override" -f "$checker"
+    [ "$status" -eq 0 ] || fail "$layer resolved a duplicate installer: $output"
+    [ "$output" = ok ] || fail "$layer resolved no packages at all"
+  done <<'CASES'
+darwin-arm64|arm64|desktop|{"family":"darwin","id":"darwin","layers":["darwin"]}
+darwin-intel|amd64|desktop|{"family":"darwin","id":"macports","layers":["darwin","macports"]}
+archlinux|amd64|desktop|{"family":"linux","id":"archlinux","layers":["archlinux"]}
+fedora|amd64|desktop|{"family":"linux","id":"fedora","layers":["fedora"]}
+ubuntu|amd64|desktop|{"family":"linux","id":"ubuntu","layers":["ubuntu"]}
+wsl|amd64|wsl|{"family":"linux","id":"ubuntu","layers":["ubuntu"]}
+CASES
+}
+
+@test "the layer check fails when one binary installs from two ids" {
+  local cfg checker src override
+  command -v chezmoi >/dev/null 2>&1 || skip "chezmoi not installed"
+  cfg="$(render_config)"
+  checker="$BATS_TEST_TMPDIR/checker.tmpl"
+  package_layer_checker >"$checker"
+  # Inject the duplicate into a throwaway copy of the source: a second id
+  # shipping the bat binary beside the base entry.
+  src="$BATS_TEST_TMPDIR/dup-source"
+  cp -R "$REPO_ROOT/home" "$src"
+  python3 - "$src/.chezmoidata/os/ubuntu/packages.toml" <<'PY'
+import sys
+path = sys.argv[1]
+text = open(path).read()
+text = text.replace(
+    "[packages.os.ubuntu.core]\n",
+    '[packages.os.ubuntu.core]\nbat-clone = { bin = "bat", description = "Deliberate duplicate proving the layer check fails", manager = "system" }\n',
+    1,
+)
+open(path, "w").write(text)
+PY
+  override='{"host":{"arch":"amd64","interactive":true,"restricted":false,"type":"desktop","distro":{"family":"linux","id":"ubuntu","layers":["ubuntu"]}},"toolchains":{}}'
+  run chezmoi --config "$cfg" --source "$src" execute-template --override-data "$override" -f "$checker"
+  [ "$status" -ne 0 ] || fail "the injected duplicate bat binary passed the layer check"
+  [[ "$output" == *"bat installs from both"* ]] || fail "the failure did not name the duplicate binary: $output"
 }
