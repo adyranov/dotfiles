@@ -22,7 +22,7 @@ load 'helper'
     sed '/^cacheDir:/d;/^hooks:$/,/\.init\.sh"$/d' >"$cfg"
   [ -s "$cfg" ] || fail "the chezmoi config render came back empty"
   run env HOME="$home" chezmoi --config "$cfg" --source "$REPO_ROOT" --destination "$home" \
-    --override-data '{"toolchains":{"ai":true}}' --exclude=externals status
+    --override-data '{"toolchains":{"ai":true}}' --exclude=externals --refresh-externals=never status
   [ "$status" -eq 0 ] || fail "chezmoi status failed: $output"
   printf "%s\n" "$output" | grep -qF " D .config/dcg/packs/chezmoi-cloud.yaml" ||
     fail "the stray pack was not scheduled for removal: $(printf "%s\n" "$output" | grep "dcg/packs" | head -3)"

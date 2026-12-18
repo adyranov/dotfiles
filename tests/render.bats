@@ -68,11 +68,14 @@ registered_src() {
 
 # A chezmoi call is the word at the start of a command slot, so this matches
 # `chezmoi init` and `run chezmoi data` but not a fixture's $bin/chezmoi stub,
-# `command -v chezmoi`, or a message that names the tool. The slots are character
+# `command -v chezmoi`, or a message that names the tool. A call nested in
+# `$(...)`, backticks, or a `bash -c`/`sh -c` payload counts too; the `$(` and
+# backtick openers only match where a command can start, so a fixture string
+# such as `czs=cd $(chezmoi source-path)` stays data. The slots are character
 # classes rather than \b: BSD grep does not compile \b in an ERE, and a pattern it
 # cannot compile matches nothing, which would let this guard pass forever.
 chezmoi_calls() {
-  grep -nE '^[[:space:]]*(([|;&(]|[[:alnum:]_]+=[^[:space:]]*)[[:space:]]*)*(chezmoi|run[[:space:]]+chezmoi)([[:space:]]|$)' "$@" \
+  grep -nE '((bash|sh|zsh|dash)[[:space:]]+-c[[:space:]]+.*chezmoi([[:space:]]|$))|(^[[:space:]]*(([|;&(]|[[:alnum:]_]+=[^[:space:]]*)[[:space:]]*)*(\$\( ?|`)?(chezmoi|run[[:space:]]+chezmoi)([[:space:]]|$))|(^|[[:space:]])(\(|`)(chezmoi|run[[:space:]]+chezmoi)([[:space:]]|$)' "$@" \
     | grep -vE '^[^:]+:[0-9]+:[[:space:]]*#'
 }
 
@@ -83,6 +86,34 @@ chezmoi_calls() {
   hits="$(chezmoi_calls "$REPO_ROOT"/tests/*.bats "$REPO_ROOT"/tests/helper.bash \
     | grep -v -- '--config[= ]' || true)"
   [ -z "$hits" ] || fail "a chezmoi invocation carries no --config: $hits"
+}
+
+@test "the chezmoi-call guard catches nested invocations and exempts --config" {
+  local f="$BATS_TEST_TMPDIR/guard-forms" cz=chezmoi bt='`' hits s
+  # The samples are assembled from $cz and $bt so this file's own lines stay
+  # guard-clean: the guard scans every line of every suite file, this one
+  # included. They go through the same --config exclusion the guard test uses.
+  printf '%s\n' \
+    "out=\$($cz data)" \
+    "\$($cz data)" \
+    "out=$bt$cz data$bt" \
+    "$bt$cz data$bt" \
+    "run bash -c '$cz data'" \
+    "run sh -c '$cz data'" \
+    "out=\$($cz --config c data)" \
+    "out=$bt$cz --config c data$bt" \
+    "run bash -c '$cz --config c data'" \
+    "run sh -c '$cz --config c data'" \
+    >"$f"
+  hits="$(chezmoi_calls "$f" | grep -v -- '--config[= ]' || true)"
+  for s in "out=\$($cz data)" "\$($cz data)" "out=$bt$cz data$bt" "$bt$cz data$bt" \
+    "run bash -c '$cz data'" "run sh -c '$cz data'"; do
+    printf '%s\n' "$hits" | grep -qF -- "$s" || fail "the guard did not flag: $s"
+  done
+  for s in "out=\$($cz --config c data)" "out=$bt$cz --config c data$bt" \
+    "run bash -c '$cz --config c data'" "run sh -c '$cz --config c data'"; do
+    ! printf '%s\n' "$hits" | grep -qF -- "$s" || fail "the guard flagged an exempted call: $s"
+  done
 }
 
 @test "chezmoi config template renders cleanly non-interactively" {
@@ -475,7 +506,7 @@ PY
   # The rendered hooks block really runs on managed, and its OS init step installs
   # tooling, so drop it with the cacheDir and list targets against a scratch home.
   printf '%s\n' "$rendered" | sed '/^cacheDir:/d;/^hooks:$/,/\.init\.sh"$/d' >"$cfg"
-  run chezmoi --config "$cfg" --source "$REPO_ROOT" --destination "$BATS_TEST_TMPDIR/home" managed --exclude=externals
+  run chezmoi --config "$cfg" --source "$REPO_ROOT" --destination "$BATS_TEST_TMPDIR/home" managed --exclude=externals --refresh-externals=never
   [ "$status" -eq 0 ] || fail "chezmoi managed failed against the rendered config: $output"
   ! printf '%s\n' "$output" | grep -q '\.age$' \
     || fail "an age-off machine manages an encrypted target: $(printf '%s\n' "$output" | grep '\.age$' | head -1)"
@@ -490,12 +521,13 @@ managed_targets() {
   # The rendered hooks block really runs on managed and its OS init step installs
   # tooling, so it goes with the cacheDir. The agent trees are gated per harness.
   # The config does not depend on the override, so repeat walks in one test share it.
-  # Externals stay out: a bare walk refreshes every .chezmoiexternal archive over
-  # the network to list the targets they contribute, which no target-state assertion
-  # here reads.
+  # Externals stay out of the listing, and --refresh-externals=never keeps the
+  # walk off the network: excluding them alone still refreshes every
+  # .chezmoiexternal archive to list the targets they contribute, which no
+  # target-state assertion here reads.
   [ -s "$cfg" ] || config_render | sed '/^cacheDir:/d;/^hooks:$/,/\.init\.sh"$/d' >"$cfg"
   chezmoi --config "$cfg" --source "$REPO_ROOT" --destination "$BATS_TEST_TMPDIR/targets-home" \
-    --override-data "$override" managed --exclude=externals "${@:2}"
+    --override-data "$override" managed --exclude=externals --refresh-externals=never "${@:2}"
 }
 
 # bats test_tags=slow
@@ -2657,16 +2689,20 @@ EOF
       labels+=("${id}/${arch}/${htype}/${variant}:${err_f}")
       (
         set -o pipefail
+        # The archive renders every script template, and the migration script
+        # lstat's $HOME for legacy state; a sandbox may deny the operator's real
+        # home, so the cell walks the scratch one the fixture already uses.
+        export HOME="$BATS_TEST_TMPDIR/home"
         override="$(jq -cn --arg family "$family" --arg id "$id" --arg arch "$arch" \
           --arg htype "$htype" --arg variant "$variant" \
           '{host:{arch:$arch,distro:{family:$family,id:$id,layers:[$id]},type:$htype,
             personal_apps:($variant == "personal")}}')"
         if ! out="$(chezmoi --config "$cfg" --source "$REPO_ROOT" --override-data "$override" \
-          archive --exclude=externals --output /dev/null 2>&1)"; then
+          archive --exclude=externals --refresh-externals=never --output /dev/null 2>&1)"; then
           printf 'archive failed for %s/%s/%s/%s: %s\n' "$id" "$arch" "$htype" "$variant" "$out" >"$err_f"
           exit 1
         fi
-        chezmoi --config "$cfg" --source "$REPO_ROOT" --override-data "$override" managed \
+        chezmoi --config "$cfg" --source "$REPO_ROOT" --override-data "$override" managed --refresh-externals=never \
           >"$BATS_TEST_TMPDIR/managed-${id}-${arch}-${htype}-${variant}.txt"
       ) 3>&- &
       pids+=("$!")

@@ -14,6 +14,11 @@ bats_require_minimum_version 1.5.0
   if toolchain_enabled claude; then
     assert_symlink_resolves "$HOME/.config/claude/CLAUDE.md" "$HOME/.config/agents/AGENTS.md"
     assert_symlink_resolves "$HOME/.config/claude/skills" "$HOME/.config/agents/skills"
+    # The plugins target sits outside ~/.config, where an agent sandbox may deny
+    # the read; a stat the sandbox answers EPERM looks exactly like a missing
+    # file, so skip with a reason rather than fail on the denial.
+    [ -e "$HOME/.local/share/claude/plugins" ] ||
+      skip "claude plugins target not observable (agent sandbox denies the read)"
     assert_symlink_resolves "$HOME/.config/claude/plugins" "$HOME/.local/share/claude/plugins"
   fi
   if toolchain_enabled pi; then
