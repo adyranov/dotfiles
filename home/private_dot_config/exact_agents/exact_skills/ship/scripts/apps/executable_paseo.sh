@@ -96,10 +96,16 @@ spawn() {
   [ -z "$effort" ] || set -- "$@" --thinking "$effort"
   [ -z "$role" ] || set -- "$@" --label "role=$role"
   set -- "$@" --env "SHIP_APP=paseo"
+  # The orchestrator's own agent id is this thread's parent: forwarding it is
+  # what makes the thread's ask-parent reach back.
+  [ -z "${PASEO_AGENT_ID:-}" ] || set -- "$@" --env "PASEO_PARENT_ID=$PASEO_AGENT_ID"
   [ -z "${SHIP_RUN_ID:-}" ] || set -- "$@" --label "ship-run=$SHIP_RUN_ID"
   if [ -n "$branch" ]; then
     set -- "$@" --new-workspace worktree --worktree-mode branch-off \
       --new-branch "$branch"
+  elif [ -n "$base" ]; then
+    # A read-only role takes no branch of its own: its worktree detaches at the base.
+    set -- "$@" --new-workspace worktree --worktree-mode detached
   fi
   [ -z "$base" ] || set -- "$@" --base "$base_ref"
   [ -z "$schema_file" ] || set -- "$@" --output-schema "$schema_file"

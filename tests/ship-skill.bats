@@ -15,7 +15,7 @@ ship_stub_bin() {
   local stub="$BATS_TEST_TMPDIR/bin"
   mkdir -p "$stub"
   # The host running the suite may itself be inside a control app session.
-  unset SHIP_APP SHIP_RUN_ID PASEO_AGENT_ID BB_PROJECT_ID BB_CLI
+  unset SHIP_APP SHIP_RUN_ID PASEO_AGENT_ID BB_PROJECT_ID BB_CLI BB_THREAD_ID
   tee "$stub/paseo" <<'STUB' >/dev/null
 #!/bin/sh
 printf 'paseo %s\n' "$*" >>"$SHIP_STUB_LOG"
@@ -166,7 +166,7 @@ ship_log_has() { grep -qF -e "$1" "$BATS_TEST_TMPDIR/app.log" 2>/dev/null; }
   ship_write "$prompt" 'brief and ticket'
   ship_write "$schema" '{"type":"object","properties":{"verdict":{}}}'
 
-  export SHIP_APP=bb SHIP_STUB_BB_UP=0
+  export SHIP_APP=bb SHIP_STUB_BB_UP=0 BB_PROJECT_ID=proj-1 BB_THREAD_ID=the-1
   ship_app spawn --role checker --harness pi --model home-ai/coder --effort high \
     --base feat/x --branch ship/03 --title ship-03 --prompt-file "$prompt" --schema-file "$schema"
   [ "$status" -eq 0 ] || fail "spawn failed: $output"
@@ -205,7 +205,7 @@ ship_log_has() { grep -qF -e "$1" "$BATS_TEST_TMPDIR/app.log" 2>/dev/null; }
   local prompt="$BATS_TEST_TMPDIR/prompt.txt"
   ship_write "$prompt" 'brief and ticket'
 
-  export SHIP_APP=bb SHIP_STUB_BB_UP=0
+  export SHIP_APP=bb SHIP_STUB_BB_UP=0 BB_PROJECT_ID=proj-1
   ship_app spawn --role worker --harness agy --base feat/x --branch ship/05 \
     --title ship-05 --prompt-file "$prompt"
   [ "$status" -eq 0 ] || fail "the agy spawn failed: $output"
@@ -310,7 +310,6 @@ ticket body line'
   ship_log_has "Spec: $spec" || fail "the prompt does not name the spec path: $log"
 }
 
-# bats test_tags=slow
 @test "ask-parent messages the parent in each app and refuses with a reason when there is none" {
   ship_stub_bin
   local msg="$BATS_TEST_TMPDIR/msg.txt"
@@ -519,4 +518,148 @@ SHIP_SKILL_TMPL="$REPO_ROOT/home/private_dot_config/exact_agents/exact_skills/sh
   # Spawning rides ship-app's assembled form; the ad hoc prompt is the escape hatch.
   grep -qF 'ship-app spawn --role worker --ticket <root>/issues/<NN>-<slug>.md --spec <root>/spec.md' "$file" \
     || fail "the worker spawn is not the assembled form"
+}
+
+@test "the tracker fallback is docs/specs, and the Local Tracker's home is shared by every worktree" {
+  local file="$BATS_TEST_TMPDIR/ship-fallback.md"
+  render_with_data "$SHIP_SKILL_TMPL" "$file" '{"toolchains":{"agy":true}}'
+  grep -qF 'or `docs/specs/<feature>/` otherwise' "$file" \
+    || fail "the fallback root is not docs/specs/<feature>/: $(grep -n 'otherwise' "$file")"
+  ! grep -qF '.scratch/' "$file" \
+    || fail "the retired scratch root survived: $(grep -n '.scratch' "$file")"
+  grep -qF '$(git rev-parse --git-common-dir)/specs/<feature>/' "$file" \
+    || fail "the Local Tracker's shared location is not named"
+}
+
+@test "delete refuses a dirty worktree before the adapter is called" {
+  ship_stub_bin
+  export SHIP_APP=bb SHIP_STUB_BB_UP=0
+  local repo wt
+  repo="$(ship_git_repo)"
+  wt="$BATS_TEST_TMPDIR/wt-dirty-pre"
+  git -C "$repo" worktree add -q -b my-feature/05 "$wt"
+  ship_write "$wt/work.txt" uncommitted work
+
+  ship_app delete bstub-1 --worktree "$wt" --branch my-feature/05 --base main
+  [ "$status" -ne 0 ] || fail "delete exited 0 over a dirty worktree: $output"
+  ! ship_log_has "thread delete" \
+    || fail "the adapter was called for a dirty worktree: $(cat "$BATS_TEST_TMPDIR/app.log")"
+  [ -d "$wt" ] || fail "the dirty worktree was removed"
+  [ -f "$wt/work.txt" ] || fail "the uncommitted work was discarded"
+  git -C "$repo" show-ref --verify --quiet refs/heads/my-feature/05 \
+    || fail "the branch did not survive the refused delete"
+}
+
+# bats test_tags=slow
+@test "delete tolerates a worktree the app already removed and still deletes the merged branch" {
+  ship_stub_bin
+  export SHIP_APP=bb SHIP_STUB_BB_UP=0
+  local repo wt
+  repo="$(ship_git_repo)"
+  git -C "$repo" branch feat/my-feature
+  wt="$BATS_TEST_TMPDIR/wt-gone"
+  git -C "$repo" worktree add -q -b my-feature/06 "$wt" feat/my-feature
+  # The branch sits at the feature branch's tip: merged into --base.
+  git -C "$repo" update-ref refs/heads/feat/my-feature refs/heads/my-feature/06
+  # The app removes the worktree together with the thread.
+  git -C "$repo" worktree remove "$wt"
+
+  cd "$repo"
+  ship_app delete bstub-1 --worktree "$wt" --branch my-feature/06 --base feat/my-feature
+  [ "$status" -eq 0 ] || fail "the delete failed: $output"
+  ship_log_has "bb thread delete bstub-1 --yes" \
+    || fail "the thread was not deleted: $(cat "$BATS_TEST_TMPDIR/app.log")"
+  ! git -C "$repo" show-ref --verify --quiet refs/heads/my-feature/06 \
+    || fail "the merged branch survived the delete"
+}
+
+@test "the paseo spawn forwards the orchestrator's agent id as PASEO_PARENT_ID" {
+  ship_stub_bin
+  local prompt="$BATS_TEST_TMPDIR/prompt.txt"
+  ship_write "$prompt" 'brief and ticket'
+
+  export SHIP_APP=paseo SHIP_STUB_PASEO_UP=0 PASEO_AGENT_ID=agent-orch
+  ship_app spawn --role worker --prompt-file "$prompt" --title ship-01
+  [ "$status" -eq 0 ] || fail "the spawn failed: $output"
+  ship_log_has "--env PASEO_PARENT_ID=agent-orch" \
+    || fail "the thread does not carry its parent: $(cat "$BATS_TEST_TMPDIR/app.log")"
+
+  # Outside a Paseo session there is no parent id to forward.
+  ship_clear_log
+  unset PASEO_AGENT_ID
+  ship_app spawn --role worker --prompt-file "$prompt" --title ship-02
+  [ "$status" -eq 0 ] || fail "the spawn failed: $output"
+  ! ship_log_has "--env PASEO_PARENT_ID" \
+    || fail "a parent id was invented outside a Paseo session: $(cat "$BATS_TEST_TMPDIR/app.log")"
+}
+
+@test "the bb spawn passes no parent wiring outside a bb thread and refuses without a project" {
+  ship_stub_bin
+  local prompt="$BATS_TEST_TMPDIR/prompt.txt"
+  ship_write "$prompt" 'brief and ticket'
+
+  export SHIP_APP=bb SHIP_STUB_BB_UP=0 BB_PROJECT_ID=proj-1
+  ship_app spawn --role worker --prompt-file "$prompt" --title ship-01
+  [ "$status" -eq 0 ] || fail "the spawn failed: $output"
+  ! ship_log_has "--parent-self" \
+    || fail "a thread outside a bb thread got parent wiring: $(cat "$BATS_TEST_TMPDIR/app.log")"
+  ! ship_log_has "--parent-notifications" \
+    || fail "a thread outside a bb thread got parent notifications: $(cat "$BATS_TEST_TMPDIR/app.log")"
+
+  # Without a project bb refuses the spawn before it reaches the daemon.
+  ship_clear_log
+  unset BB_PROJECT_ID
+  ship_app spawn --role worker --prompt-file "$prompt" --title ship-02
+  [ "$status" -ne 0 ] || fail "the spawn proceeded without a project: $output"
+  [[ "$output" == *"BB_PROJECT_ID"* ]] || fail "the refusal does not name BB_PROJECT_ID: $output"
+  ! ship_log_has "thread spawn" \
+    || fail "the refused spawn still reached bb: $(cat "$BATS_TEST_TMPDIR/app.log")"
+}
+
+# bats test_tags=slow
+@test "a checker or reviewer spawn takes no branch of its own and carries no switch instruction" {
+  ship_stub_bin
+  export SHIP_APP=bb SHIP_STUB_BB_UP=0 BB_PROJECT_ID=proj-1
+  local ticket spec
+  { read -r ticket; read -r spec; } < <(ship_feature ro-feature)
+  export SHIP_ROLES_DIR="$BATS_TEST_TMPDIR/roles"
+  ship_write "$SHIP_ROLES_DIR/checker.md" 'CHECKER BRIEF BODY'
+  ship_write "$SHIP_ROLES_DIR/reviewer.md" 'REVIEWER BRIEF BODY'
+
+  # No base: the thread starts at the ticket's branch.
+  ship_app spawn --role checker --ticket "$ticket" --spec "$spec"
+  [ "$status" -eq 0 ] || fail "the checker spawn failed: $output"
+  local log
+  log="$(cat "$BATS_TEST_TMPDIR/app.log")"
+  ! ship_log_has "git switch -c" || fail "the read-only role carries a branch instruction: $log"
+  ! ship_log_has "--new-branch" || fail "the read-only role got a branch of its own: $log"
+  ship_log_has "--base-branch refs/heads/ro-feature/03" \
+    || fail "the checker does not start at the ticket's branch: $log"
+  ship_log_has "--title checker 03: Exa everywhere" || fail "the title is not derived: $log"
+
+  # A named base — the gated commit for a reviewer — wins over the ticket branch.
+  ship_clear_log
+  ship_app spawn --role reviewer --ticket "$ticket" --spec "$spec" --base feat/x
+  [ "$status" -eq 0 ] || fail "the reviewer spawn failed: $output"
+  log="$(cat "$BATS_TEST_TMPDIR/app.log")"
+  ! ship_log_has "git switch -c" || fail "the read-only role carries a branch instruction: $log"
+  ship_log_has "--base-branch refs/heads/feat/x" || fail "the named base was not passed: $log"
+}
+
+@test "spawn appends --context-file under the Orchestrator notes heading" {
+  ship_stub_bin
+  export SHIP_APP=bb SHIP_STUB_BB_UP=0 BB_PROJECT_ID=proj-1
+  local ticket spec ctx
+  { read -r ticket; read -r spec; } < <(ship_feature ctx-feature)
+  export SHIP_ROLES_DIR="$BATS_TEST_TMPDIR/roles"
+  ctx="$BATS_TEST_TMPDIR/ctx.md"
+  ship_write "$ctx" 'gate stderr: the gate failed on the merged tree'
+
+  ship_app spawn --role worker --ticket "$ticket" --spec "$spec" --repair 1 --context-file "$ctx"
+  [ "$status" -eq 0 ] || fail "the spawn failed: $output"
+  local log
+  log="$(cat "$BATS_TEST_TMPDIR/app.log")"
+  ship_log_has "## Orchestrator notes" || fail "the context carries no notes heading: $log"
+  ship_log_has "gate stderr: the gate failed on the merged tree" \
+    || fail "the context file's text is not in the prompt: $log"
 }

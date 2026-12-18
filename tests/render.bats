@@ -1331,13 +1331,13 @@ ship_row() {
   local file="$BATS_TEST_TMPDIR/ship-preflight.md"
   render_with_data "$REPO_ROOT/home/private_dot_config/exact_agents/exact_skills/ship/SKILL.md.tmpl" "$file" '{"toolchains":{"agy":true}}'
   # The feature root comes from the tracker doc, not from an assumption: the
-  # local tracker is one directory holding the spec and the issues.
+  # fallback is one directory holding the spec and the issues.
   grep -qF 'docs/agents/issue-tracker.md' "$file" \
     || fail "the feature root is not read from the tracker doc"
-  grep -qF '.scratch/<feature>/' "$file" || fail "the local tracker's default root is not named"
+  grep -qF 'docs/specs/<feature>/' "$file" || fail "the fallback root is not named"
   grep -qF '<root>/spec.md' "$file" || fail "the spec is not <root>/spec.md"
   grep -qF '<root>/issues/*.md' "$file" || fail "the tickets are not <root>/issues/*.md"
-  ! grep -qF 'docs/specs/' "$file" || fail "the old docs/specs path survived: $(grep -n 'docs/specs' "$file")"
+  ! grep -qF '.scratch/' "$file" || fail "the retired scratch root survived: $(grep -n '.scratch' "$file")"
 
   # The parsed fields are the ones a ticket written there carries; the ones it
   # does not carry are not required, and the untended labels are not fields.
