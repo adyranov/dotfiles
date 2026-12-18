@@ -292,12 +292,12 @@ function expandTarget(word, assignments) {
   return { value: expandHome(expanded.value) };
 }
 
-// Every truncating-redirect target of a word run, or null when a redirect has
-// no readable target word.
+// Every truncating or appending-redirect target of a word run, or null when a
+// redirect has no readable target word.
 function redirectTargets(words) {
   const targets = [];
   for (let i = 0; i < words.length; i += 1) {
-    if (words[i].op && words[i].text === ">") {
+    if (words[i].op && (words[i].text === ">" || words[i].text === ">>")) {
       const next = words[i + 1];
       if (!next || next.op) return null;
       targets.push(next);
@@ -347,32 +347,55 @@ function scratchTargetsExempt(words, rule, assignments) {
   return true;
 }
 
-// True when every git-dir path token of the run sits under <git-dir>/specs/
-// and the only substitution is the one naming the common dir.
-function trackerWordsExempt(words) {
-  let sawSpecs = false;
-  for (const word of words) {
-    if (word.op) continue;
-    const sub = word.text.match(GIT_COMMON_SUB_RE);
-    if (sub) {
-      const rest = word.text.slice(sub.index + sub[0].length);
-      if (rest) {
-        const tail = normalize(rest);
-        if (!(tail === "/specs" || tail.startsWith("/specs/"))) return false;
-      }
-      sawSpecs = true;
+// The writers whose file arguments the tracker target check understands;
+// any other shape fails closed.
+const TRACKER_WRITERS = new Set(["tee", "cp", "mv", "perl"]);
+
+// Every file argument of a known writer run: flags skipped, and a perl -e
+// script skipped with its value. Null for an unknown writer.
+function trackerWriterTargets(words) {
+  const args = words.filter((word) => !word.op);
+  const cmd = args.length === 0 ? "" : args[0].text.split("/").pop();
+  if (!TRACKER_WRITERS.has(cmd)) return null;
+  const targets = [];
+  for (let i = 1; i < args.length; i += 1) {
+    const word = args[i];
+    if (cmd === "perl" && word.text === "-e") {
+      i += 1;
       continue;
     }
-    const gitDir = word.text.match(GIT_DIR_TOKEN_RE);
-    if (gitDir) {
-      const tail = normalize(gitDir[2]);
-      if (!(tail === "specs" || tail.startsWith("specs/"))) return false;
-      sawSpecs = true;
-      continue;
-    }
-    if (word.dynamic) return false;
+    if (word.text.startsWith("-")) continue;
+    targets.push(word);
   }
-  return sawSpecs;
+  return targets;
+}
+
+// True when one target sits under <git-dir>/specs/: a path with a .git shape
+// whose tail is under specs, or the common-dir substitution with a /specs
+// tail. A dynamic word other than that substitution is never exempt.
+function trackerTargetUnderSpecs(word) {
+  const sub = word.text.match(GIT_COMMON_SUB_RE);
+  if (sub) {
+    const rest = word.text.slice(sub.index + sub[0].length);
+    if (!rest) return false;
+    const tail = normalize(rest);
+    return tail === "/specs" || tail.startsWith("/specs/");
+  }
+  if (word.dynamic) return false;
+  const gitDir = word.text.match(GIT_DIR_TOKEN_RE);
+  if (!gitDir) return false;
+  const tail = normalize(gitDir[2]);
+  return tail === "specs" || tail.startsWith("specs/");
+}
+
+// The tracker exemption holds only when every write target of the run
+// resolves under <git-dir>/specs/: one exempt target must not carry a
+// protected write along in the same segment.
+function trackerSegmentExempt(words) {
+  const redirects = redirectTargets(words);
+  const targets = redirects === null ? null : redirects.length > 0 ? redirects : trackerWriterTargets(words);
+  if (!targets || targets.length === 0) return false;
+  return targets.every((target) => trackerTargetUnderSpecs(target));
 }
 
 // An exemption holds only when every segment of the command clears on its own:
@@ -391,7 +414,7 @@ function denialExempt(command, cwd) {
     if (decision === "allow") continue;
     const rule = probe.verdict.rule_id;
     if (decision !== "deny" || typeof rule !== "string" || !EXEMPTIBLE_RULES.has(rule)) return false;
-    if (TRACKER_EXEMPT_RULES.has(rule) && trackerWordsExempt(segment)) continue;
+    if (TRACKER_EXEMPT_RULES.has(rule) && trackerSegmentExempt(segment)) continue;
     if (SCRATCH_EXEMPT_RULES.has(rule) && scratchTargetsExempt(segment, rule, assignments)) continue;
     return false;
   }

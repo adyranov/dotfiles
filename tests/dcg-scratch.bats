@@ -116,10 +116,26 @@ message
 EOF
 ; } | bb thread tell thread_x --message-file -"
   new_cases
+  # These pin dcg's own allow (0.18.1): no guard exemption is involved,
+  # and none may ever be added for these shapes.
   case_add allow 'bats -f "$x" tests'
   case_add allow 'bats --filter "$x"'
+  # Pins dcg's own allow (0.18.1): no guard exemption is involved, and
+  # none may ever be added for this shape.
   case_add allow "perl -0pi -e 's/a/b/' 0*.md"
+  # Pins dcg's own allow (0.18.1): no guard exemption is involved, and
+  # none may ever be added for this shape.
   case_add allow "$heredoc_cmd"
   case_add block "perl -0pi -e 's/a/b/' .git/config"
+  run_guard_cases
+}
+
+@test "an exempt target does not carry a protected write in the same segment" {
+  local s="$BATS_TEST_TMPDIR/tracker-mixed"
+  new_cases
+  case_add block 'tee .git/specs/f/a ~/.aws/credentials'
+  case_add block 'cp x .git/specs/f/a ~/.ssh/config'
+  case_add block 'echo x > .git/specs/f/a > .git/config'
+  case_add_scratch block "$s" 'rm -rf "$TMPDIR/x" ~/y'
   run_guard_cases
 }
