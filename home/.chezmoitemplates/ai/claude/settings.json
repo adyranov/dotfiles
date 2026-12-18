@@ -82,6 +82,25 @@
         "matcher": "Bash|Monitor|Write|Edit|MultiEdit|NotebookEdit"
       }
     ]
+{{- /* The Paseo app writes these status hooks into this file whenever it runs, so
+  they are managed verbatim: the guardrail manifest then expects them, and any other
+  hook is still drift. Each one is a no-op outside a Paseo terminal. */}}
+{{- if dig "toolchains" "paseo" false . }}
+{{-   range $event := list "UserPromptSubmit" "Stop" "StopFailure" "SessionEnd" "Notification" }},
+    {{ $event | toJson }}: [
+      {
+        "hooks": [
+          {
+            "command": {{ printf "if [ -n \"$PASEO_TERMINAL_ID\" ]; then \"${PASEO_HOOK_CLI:-paseo}\" hooks claude %s; fi" $event | toJson }},
+            "timeout": 10,
+            "type": "command"
+          }
+        ],
+        "matcher": ""
+      }
+    ]
+{{-   end }}
+{{- end }}
   },
   "isolatePeerMachines": true,
 {{- /* This file is Claude's, so the main session takes the orchestrator's claude
