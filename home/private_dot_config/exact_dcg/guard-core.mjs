@@ -103,13 +103,13 @@ const GIT_COMMON_SUB_RE = new RegExp("\\$\\(\\s*git\\s+rev-par" + "se\\s+--git-c
 const GIT_DIR_TOKEN_RE = /(^|\/)[^/]*\.git\/([\s\S]+)$/;
 
 // Split a command into words: quote-aware, control operators become their own
-// tokens, and each word records whether a single quote made it literal or a
-// command substitution made it unverifiable.
+// tokens, and each word records whether a quoted or escaped `$`/backtick made
+// it opaque, and how many command substitutions it carries.
 function splitWords(command) {
   const words = [];
   let cur = null;
   let quote = null;
-  const start = () => (cur ||= { text: "", literal: false, dynamic: false, op: false });
+  const start = () => (cur ||= { text: "", opaque: false, dynamic: false, subs: 0, op: false });
   const push = () => {
     if (cur) {
       words.push(cur);
@@ -130,6 +130,7 @@ function splitWords(command) {
     }
     start();
     cur.dynamic = true;
+    cur.subs += 1;
     cur.text += command.slice(from, Math.min(j + 1, command.length));
     return j + 1;
   };
@@ -139,7 +140,10 @@ function splitWords(command) {
     if (quote === "'") {
       start();
       if (ch === "'") quote = null;
-      else cur.text += ch;
+      else {
+        if (ch === "$" || ch === "`") cur.opaque = true;
+        cur.text += ch;
+      }
       i += 1;
       continue;
     }
@@ -147,9 +151,13 @@ function splitWords(command) {
       start();
       if (ch === "\"") quote = null;
       else if (ch === "\\" && i + 1 < command.length && "\"$`\\n".includes(command[i + 1])) {
+        if (command[i + 1] === "$" || command[i + 1] === "`") cur.opaque = true;
         cur.text += command[i + 1];
         i += 1;
-      } else if (ch === "`") cur.dynamic = true;
+      } else if (ch === "`") {
+        cur.dynamic = true;
+        cur.subs += 1;
+      }
       else if (ch === "$" && command[i + 1] === "(") {
         i = takeSubstitution(i);
         continue;
@@ -159,13 +167,13 @@ function splitWords(command) {
     }
     if (ch === "'" || ch === "\"") {
       start();
-      if (ch === "'") cur.literal = true;
       quote = ch;
       i += 1;
       continue;
     }
     if (ch === "\\" && i + 1 < command.length) {
       start();
+      if (command[i + 1] === "$" || command[i + 1] === "`") cur.opaque = true;
       cur.text += command[i + 1];
       i += 2;
       continue;
@@ -177,6 +185,7 @@ function splitWords(command) {
     if (ch === "`") {
       start();
       cur.dynamic = true;
+      cur.subs += 1;
       let j = i + 1;
       while (j < command.length && command[j] !== "`") j += 1;
       cur.text += command.slice(i, Math.min(j + 1, command.length));
@@ -243,7 +252,8 @@ function collectAssignments(words) {
     const match = word.text.match(/^([A-Za-z_][A-Za-z0-9_]*)=([\s\S]*)$/);
     if (!match) continue;
     if (!assignments.has(match[1])) assignments.set(match[1], new Set());
-    assignments.get(match[1]).add(match[2]);
+    // An opaque or substituted value is poisoned: "$'" fails every shape check.
+    assignments.get(match[1]).add(word.opaque || word.dynamic ? "$'" : match[2]);
   }
   return assignments;
 }
@@ -284,9 +294,25 @@ function expandValue(text, assignments, depth) {
   return { value: out };
 }
 
+const SCRATCH_VARS = new Set(["BB_THREAD_STORAGE", "CLAUDE_CODE_TMPDIR", "TMPDIR"]);
+const LEADING_VAR_RE = /^\$(?:\{([A-Za-z_][A-Za-z0-9_]*)\}|([A-Za-z_][A-Za-z0-9_]*))/;
+
+// True when a target is fully literal, or one leading scratch variable (or an
+// in-command variable whose every value passes) then a literal tail; never a
+// `..` segment, a backtick, or a second expansion.
+function targetShapeOk(text, assignments, depth) {
+  if (depth > 4 || text.includes("`") || text.split("/").includes("..")) return false;
+  if (!text.includes("$")) return true;
+  const match = text.match(LEADING_VAR_RE);
+  if (!match || text.slice(match[0].length).includes("$")) return false;
+  const name = match[1] || match[2];
+  const assigned = assignments.get(name);
+  if (assigned) return [...assigned].every((value) => targetShapeOk(value, assignments, depth + 1));
+  return SCRATCH_VARS.has(name);
+}
+
 function expandTarget(word, assignments) {
-  if (word.literal) return { value: word.text };
-  if (word.dynamic) return { error: "command substitution" };
+  if (word.opaque || word.dynamic || !targetShapeOk(word.text, assignments, 0)) return { error: "unverifiable target" };
   const expanded = expandValue(word.text, assignments, 0);
   if (expanded.error) return expanded;
   return { value: expandHome(expanded.value) };
@@ -347,17 +373,23 @@ function scratchTargetsExempt(words, assignments) {
   return true;
 }
 
-// The writers whose file arguments the tracker target check understands;
-// any other shape fails closed.
-const TRACKER_WRITERS = new Set(["tee", "cp", "mv", "perl"]);
+// The writers whose file arguments the target checks understand, and the
+// commands whose only writes are the redirect and removal targets; any other
+// command word fails closed.
+const FILE_WRITERS = new Set(["tee", "cp", "mv", "perl"]);
+const REDIRECT_WRITERS = new Set(["", ":", "echo", "printf", "cat", "rm", "unlink"]);
+const REDIRECT_OPS = new Set([">", ">>", "<", "<<"]);
 
 // Every file argument of a known writer run: flags skipped, and a perl -e
-// script skipped with its value. Null for an unknown writer.
-function trackerWriterTargets(words) {
-  const args = words.filter((word) => !word.op);
+// script skipped with its value. Empty for a redirect-only command, null for
+// an unknown or unreadable command word.
+function writerTargets(words) {
+  const args = words.filter((word, i) => !word.op && !(i > 0 && words[i - 1].op && REDIRECT_OPS.has(words[i - 1].text)));
   while (args.length > 0 && /^[A-Za-z_][A-Za-z0-9_]*=/.test(args[0].text)) args.shift();
+  if (args.length > 0 && (args[0].opaque || args[0].dynamic || args[0].text.includes("$"))) return null;
   const cmd = args.length === 0 ? "" : args[0].text.split("/").pop();
-  if (!TRACKER_WRITERS.has(cmd)) return null;
+  if (REDIRECT_WRITERS.has(cmd)) return [];
+  if (!FILE_WRITERS.has(cmd)) return null;
   const targets = [];
   for (let i = 1; i < args.length; i += 1) {
     const word = args[i];
@@ -373,16 +405,19 @@ function trackerWriterTargets(words) {
 
 // True when one target sits under <git-dir>/specs/: a path with a .git shape
 // whose tail is under specs, or the common-dir substitution with a /specs
-// tail. A dynamic word other than that substitution is never exempt.
+// tail. Any other expansion, or that substitution anywhere but the start, is
+// never exempt.
 function trackerTargetUnderSpecs(word) {
+  if (word.opaque || word.text.includes("`")) return false;
   const sub = word.text.match(GIT_COMMON_SUB_RE);
   if (sub) {
-    const rest = word.text.slice(sub.index + sub[0].length);
-    if (!rest) return false;
+    if (sub.index !== 0 || word.subs !== 1) return false;
+    const rest = word.text.slice(sub[0].length);
+    if (!rest || rest.includes("$")) return false;
     const tail = normalize(rest);
     return tail === "/specs" || tail.startsWith("/specs/");
   }
-  if (word.dynamic) return false;
+  if (word.dynamic || word.text.includes("$")) return false;
   const gitDir = word.text.match(GIT_DIR_TOKEN_RE);
   if (!gitDir) return false;
   const tail = normalize(gitDir[2]);
@@ -390,15 +425,14 @@ function trackerTargetUnderSpecs(word) {
 }
 
 // Every write target of a segment: redirect targets, removal targets and the
-// file arguments of a known writer. Null when any family is unreadable, or
-// when the segment has neither redirect nor removal and an unknown writer.
+// file arguments of a known writer. Null when any family is unreadable or the
+// command word is not a known writer.
 function segmentWriteTargets(words) {
   const redirects = redirectTargets(words);
   const removals = removalTargets(words);
-  if (redirects === null || removals === null) return null;
-  const writers = trackerWriterTargets(words);
-  if (writers === null && redirects.length === 0 && removals.length === 0) return null;
-  return [...redirects, ...removals, ...(writers || [])];
+  const writers = writerTargets(words);
+  if (redirects === null || removals === null || writers === null) return null;
+  return [...redirects, ...removals, ...writers];
 }
 
 // The tracker exemption holds only when every write target of the run
