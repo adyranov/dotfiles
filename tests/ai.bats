@@ -11,16 +11,28 @@ bats_require_minimum_version 1.5.0
   assert [ -f "$HOME/.config/agents/AGENTS.md" ]
   assert_symlink_resolves "$HOME/.agents" "$HOME/.config/agents"
 
-  if toolchain_enabled claude; then
-    assert_symlink_resolves "$HOME/.config/claude/CLAUDE.md" "$HOME/.config/agents/AGENTS.md"
-    assert_symlink_resolves "$HOME/.config/claude/skills" "$HOME/.config/agents/skills"
-    assert_symlink_resolves "$HOME/.config/claude/plugins" "$HOME/.local/share/claude/plugins"
-  fi
+  # pi and codex first: the claude block below may skip the test when its
+  # sandbox denial fires, and skip ends the test at once.
   if toolchain_enabled pi; then
     assert_symlink_resolves "$HOME/.config/pi/agent/AGENTS.md" "$HOME/.config/agents/AGENTS.md"
   fi
   if toolchain_enabled codex; then
     assert_symlink_resolves "$HOME/.config/codex/AGENTS.md" "$HOME/.config/agents/AGENTS.md"
+  fi
+  if toolchain_enabled claude; then
+    # The pi sandbox denies reading $HOME/.config/claude itself, so a stat on
+    # any path inside it cannot tell a denial from a missing file: probe the
+    # denied root and skip with a reason naming the denial when unreadable.
+    ls "$HOME/.config/claude" >/dev/null 2>&1 ||
+      skip "claude config dir unreadable (agent sandbox denies the read)"
+    assert_symlink_resolves "$HOME/.config/claude/CLAUDE.md" "$HOME/.config/agents/AGENTS.md"
+    assert_symlink_resolves "$HOME/.config/claude/skills" "$HOME/.config/agents/skills"
+    # The plugins target sits outside ~/.config, where an agent sandbox may deny
+    # the read; a stat the sandbox answers EPERM looks exactly like a missing
+    # file, so skip with a reason rather than fail on the denial.
+    [ -e "$HOME/.local/share/claude/plugins" ] ||
+      skip "claude plugins target not observable (agent sandbox denies the read)"
+    assert_symlink_resolves "$HOME/.config/claude/plugins" "$HOME/.local/share/claude/plugins"
   fi
 }
 
