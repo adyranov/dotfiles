@@ -2044,8 +2044,9 @@ JSON
     out="$BATS_TEST_TMPDIR/nono-golden-${agent}.json"
     render_with_data "$REPO_ROOT/home/private_dot_config/nono/exact_profiles/${agent}.json.tmpl" "$out" "$data"
     sed -e "s|$HOME|@HOME@|g" -e '${/^$/d;}' "$out" >"$out.norm"
-    diff -u "$REPO_ROOT/tests/fixtures/nono/${agent}.json" "$out.norm" \
-      || fail "the $agent nono profile changed from its shared-base snapshot"
+    # Arch and Fedora images ship no diff, so it only explains a mismatch.
+    [ "$(cat "$REPO_ROOT/tests/fixtures/nono/${agent}.json")" = "$(cat "$out.norm")" ] \
+      || fail "the $agent nono profile changed from its shared-base snapshot: $(diff -u "$REPO_ROOT/tests/fixtures/nono/${agent}.json" "$out.norm" 2>&1)"
   done
 }
 
