@@ -46,6 +46,7 @@ settings_flag_count() {
   printf '%s' "$1" | grep -o -- '--settings' | wc -l | tr -d ' '
 }
 
+# bats test_tags=slow
 @test "agent claude under nono passes exactly one --settings: the nono variant" {
   claude_sandbox_fixture
   launch_claude -- hello
@@ -58,6 +59,7 @@ settings_flag_count() {
   [[ "$output" == *"-- claude --settings "* && "$output" == *" hello" ]] || fail "the launch did not reach claude with its args: $output"
 }
 
+# bats test_tags=slow
 @test "agent claude --no-sandbox passes exactly one --settings: the base file" {
   claude_sandbox_fixture
   launch_claude --no-sandbox -- hello
@@ -68,6 +70,7 @@ settings_flag_count() {
   [ "$(settings_flag_count "$output")" -eq 1 ] || fail "the non-nono launch got more than one --settings: $output"
 }
 
+# bats test_tags=slow
 @test "a caller's own --settings is folded into the one overlay, and the overlay wins shared keys" {
   claude_sandbox_fixture
   # bb's SDK appends a --settings of its own; claude would keep only that one.
@@ -118,6 +121,7 @@ settings_flag_count() {
     || fail "the plain claude settings lost the built-in sandbox: $(jq -c .sandbox "$BATS_TEST_TMPDIR/claude-plain.json")"
 }
 
+# bats test_tags=slow
 @test "the caller --settings merge strips forbidden and guardrail keys, keeping benign ones" {
   claude_sandbox_fixture
   # The manifest is also the drift baseline, so its hooks mirror the fixture's

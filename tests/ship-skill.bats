@@ -67,6 +67,7 @@ ship_app() {
 
 ship_log_has() { grep -qF -e "$1" "$BATS_TEST_TMPDIR/app.log" 2>/dev/null; }
 
+# bats test_tags=slow
 @test "ship-app picks the app the session marker names, and SHIP_APP over both markers" {
   ship_stub_bin
   export SHIP_STUB_PASEO_UP=0 SHIP_STUB_BB_UP=0
@@ -198,6 +199,7 @@ ship_log_has() { grep -qF -e "$1" "$BATS_TEST_TMPDIR/app.log" 2>/dev/null; }
   [ "$output" = "bb-model-9" ] || fail "the model read-back is not the thread's: $output"
 }
 
+# bats test_tags=slow
 @test "the bb adapter maps harness names to bb provider ids" {
   ship_stub_bin
   local prompt="$BATS_TEST_TMPDIR/prompt.txt"
@@ -247,6 +249,7 @@ ticket body line'
   printf '%s\n%s\n' "$feature/issues/03-exa.md" "$feature/spec.md"
 }
 
+# bats test_tags=slow
 @test "ship-app spawn assembles the brief, the ticket and the spec path, and names the thread" {
   ship_stub_bin
   export SHIP_APP=bb SHIP_STUB_BB_UP=0 BB_PROJECT_ID=proj-1
@@ -307,6 +310,7 @@ ticket body line'
   ship_log_has "Spec: $spec" || fail "the prompt does not name the spec path: $log"
 }
 
+# bats test_tags=slow
 @test "ask-parent messages the parent in each app and refuses with a reason when there is none" {
   ship_stub_bin
   local msg="$BATS_TEST_TMPDIR/msg.txt"
@@ -338,6 +342,7 @@ ticket body line'
   [[ "$output" == *"PASEO_PARENT_ID"* ]] || fail "the refusal does not name the reason: $output"
 }
 
+# bats test_tags=slow
 @test "delete removes the thread and its worktree, and only the merged branch" {
   ship_stub_bin
   export SHIP_APP=bb SHIP_STUB_BB_UP=0
