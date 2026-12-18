@@ -82,7 +82,7 @@ auth_keys = ["deepseek"]
 enabled_models = ["deepseek-v4-pro", "deepseek-flash"]
 
 [ai.providers.github-copilot]
-enabled_models = ["gpt-6.2-sol", "gpt-6.1-terra", "gemini-3.8-flash", "claude-sonnet-5.5", "gpt-6-luna"]
+enabled_models = ["gpt-6-luna", "gpt-6.1-terra", "gpt-6.2-sol", "claude-sonnet-5.5", "claude-opus-5.5"]
 
 # Copilot bills per token against 1,900 pooled credits a month (~4.7 sessions at
 # sol rates).
