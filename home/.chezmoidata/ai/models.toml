@@ -73,6 +73,7 @@ enabled_models = ["claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5"]
 # cursor turn as metered spend, tagged SDK in the team dashboard.
 # Scope this account to the host that pays for it (the employer seat), never to
 # the home host.
+# UNVERIFIED: these ids are not yet checked against the provider's live model list.
 enabled_models = ["composer-2.5", "grok-4.7", "grok-4.7-500k"]
 packages = [{ source = "npm:pi-cursor-sdk" }]
 
@@ -82,6 +83,7 @@ auth_keys = ["deepseek"]
 enabled_models = ["deepseek-v4-pro", "deepseek-flash"]
 
 [ai.providers.github-copilot]
+# UNVERIFIED: claude-opus-5.5 is not yet checked against the provider's live model list.
 enabled_models = ["gpt-6-luna", "gpt-6.1-terra", "gpt-6.2-sol", "claude-sonnet-5.5", "claude-opus-5.5"]
 
 # Copilot bills per token against 1,900 pooled credits a month (~4.7 sessions at
