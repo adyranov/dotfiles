@@ -250,27 +250,45 @@ delete_thread() {
     esac
   done
 
-  "$adapter" delete "$id" || die "delete: the app refused to delete thread $id"
-
   repo=$PWD
   if [ -n "$worktree" ]; then
     [ -d "$worktree" ] || die "delete: no worktree at $worktree"
     repo=$(git -C "$worktree" rev-parse --path-format=absolute --git-common-dir) ||
       die "delete: $worktree is no git worktree"
+  fi
+
+  # The branch is judged before anything is removed, so a branch that will
+  # not go is reported while its thread and worktree still stand.
+  sha=""
+  if [ -n "$branch" ]; then
+    [ -n "$base" ] || die "delete: kept branch $branch: --base is required to judge whether it is merged"
+    if sha=$(git -C "$repo" rev-parse --verify --quiet "refs/heads/$branch"); then
+      if ! git -C "$repo" merge-base --is-ancestor "$sha" "$base"; then
+        sha=""
+        printf 'ship-app: delete: kept branch %s: not merged into %s\n' "$branch" "$base" >&2
+      fi
+    else
+      sha=""
+    fi
+  fi
+
+  "$adapter" delete "$id" || die "delete: the app refused to delete thread $id"
+
+  if [ -n "$worktree" ]; then
     # No force flag: a refusal is a leftover to report, never work to discard.
     err=$(git -C "$repo" worktree remove "$worktree" 2>&1) ||
       die "delete: kept worktree $worktree and its branch: $err"
   fi
 
-  if [ -n "$branch" ]; then
-    if [ -z "$base" ]; then
-      die "delete: kept branch $branch: --base is required to judge whether it is merged"
+  if [ -n "$sha" ]; then
+    # update-ref consults no HEAD (git branch -d judges against the primary
+    # checkout's), so it must refuse a branch checked out elsewhere itself; the
+    # old value makes it a compare-and-swap against a branch moved since.
+    if git -C "$repo" worktree list --porcelain | grep -qxF "branch refs/heads/$branch"; then
+      die "delete: kept branch $branch: it is checked out in another worktree"
     fi
-    if git -C "$repo" show-ref --verify --quiet "refs/heads/$branch"; then
-      if git -C "$repo" merge-base --is-ancestor "$branch" "$base"; then
-        git -C "$repo" branch -d "$branch" || die "delete: git refused to delete branch $branch"
-      fi
-    fi
+    git -C "$repo" update-ref -d "refs/heads/$branch" "$sha" ||
+      die "delete: git refused to delete branch $branch"
   fi
 }
 

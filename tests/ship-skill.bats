@@ -394,6 +394,38 @@ ship_git_repo() {
   printf '%s\n' "$repo"
 }
 
+# bats test_tags=slow
+@test "delete judges a branch against --base, not the repository's HEAD" {
+  ship_stub_bin
+  export SHIP_APP=bb SHIP_STUB_BB_UP=0
+  local repo
+  repo="$(ship_git_repo)"
+  git -C "$repo" branch feat/my-feature
+  git -C "$repo" worktree add -q -b my-feature/01 "$BATS_TEST_TMPDIR/wt-merged" feat/my-feature
+  git -C "$repo" worktree add -q -b my-feature/02 "$BATS_TEST_TMPDIR/wt-unmerged" feat/my-feature
+  ship_write "$BATS_TEST_TMPDIR/wt-merged/a.txt" a
+  git -C "$BATS_TEST_TMPDIR/wt-merged" add a.txt
+  git -C "$BATS_TEST_TMPDIR/wt-merged" commit -qm a
+  ship_write "$BATS_TEST_TMPDIR/wt-unmerged/b.txt" b
+  git -C "$BATS_TEST_TMPDIR/wt-unmerged" add b.txt
+  git -C "$BATS_TEST_TMPDIR/wt-unmerged" commit -qm b
+  # my-feature/01 is merged into the feature branch, never into main (HEAD).
+  git -C "$repo" update-ref refs/heads/feat/my-feature refs/heads/my-feature/01
+
+  ship_app delete bstub-1 --worktree "$BATS_TEST_TMPDIR/wt-merged" \
+    --branch my-feature/01 --base feat/my-feature
+  [ "$status" -eq 0 ] || fail "the merged delete failed: $output"
+  ! git -C "$repo" show-ref --verify --quiet refs/heads/my-feature/01 \
+    || fail "the branch merged into --base survived the delete"
+
+  ship_app delete bstub-2 --worktree "$BATS_TEST_TMPDIR/wt-unmerged" \
+    --branch my-feature/02 --base feat/my-feature
+  [ "$status" -eq 0 ] || fail "the unmerged delete failed: $output"
+  git -C "$repo" show-ref --verify --quiet refs/heads/my-feature/02 \
+    || fail "the branch not merged into --base was deleted"
+  [[ "$output" == *"kept branch my-feature/02"* ]] || fail "the kept branch was not reported: $output"
+}
+
 @test "delete keeps a dirty worktree and its branch, and exits non-zero" {
   ship_stub_bin
   export SHIP_APP=bb SHIP_STUB_BB_UP=0

@@ -115,6 +115,8 @@ bats_require_minimum_version 1.5.0
     "$HOME/.gemini/config/hooks.json" \
     "$HOME/.gemini/AGENTS.md" \
     "$HOME/.config/gemini/config/hooks.json" \
+    "$HOME/.config/gemini/config/mcp_config.json" \
+    "$HOME/.gemini/config/mcp_config.json" \
     "$HOME/.config/gemini/AGENTS.md" \
     "$HOME/.config/gemini/config/agents/reviewer.md" \
     "$HOME/.gemini/config/agents/reviewer.md" \

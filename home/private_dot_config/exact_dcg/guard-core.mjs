@@ -380,9 +380,20 @@ const FILE_WRITERS = new Set(["tee", "cp", "mv", "perl"]);
 const REDIRECT_WRITERS = new Set(["", ":", "echo", "printf", "cat", "rm", "unlink"]);
 const REDIRECT_OPS = new Set([">", ">>", "<", "<<"]);
 
-// Every file argument of a known writer run: flags skipped, and a perl -e
-// script skipped with its value. Empty for a redirect-only command, null for
-// an unknown or unreadable command word.
+// Flags each writer takes that name no file; any other flag fails closed.
+const WRITER_PLAIN_FLAGS = {
+  tee: /^-a$/,
+  cp: /^-[afinprRv]+$/,
+  mv: /^-[finv]+$/,
+  perl: /^-(?:0?pi|i)$/,
+};
+// A perl -e script that can do more than rewrite the in-place lines.
+const PERL_UNSAFE_SCRIPT_RE = /open|system|exec|`|qx|unlink|rename|>|eval|require|\bdo\b|syscall|link|truncate/;
+
+// Every file argument of a known writer run, with a cp/mv target directory
+// counted as a file argument. Empty for a redirect-only command, null for an
+// unknown or unreadable command word, a flag the writer table does not list,
+// or a perl run other than an in-place edit by a plain -e script.
 function writerTargets(words) {
   const args = words.filter((word, i) => !word.op && !(i > 0 && words[i - 1].op && REDIRECT_OPS.has(words[i - 1].text)));
   while (args.length > 0 && /^[A-Za-z_][A-Za-z0-9_]*=/.test(args[0].text)) args.shift();
@@ -391,15 +402,42 @@ function writerTargets(words) {
   if (REDIRECT_WRITERS.has(cmd)) return [];
   if (!FILE_WRITERS.has(cmd)) return null;
   const targets = [];
+  let inPlace = false;
+  let script = false;
   for (let i = 1; i < args.length; i += 1) {
     const word = args[i];
-    if (cmd === "perl" && word.text === "-e") {
+    const text = word.text;
+    if (!text.startsWith("-")) {
+      targets.push(word);
+      continue;
+    }
+    if (word.opaque || word.dynamic) return null;
+    if (WRITER_PLAIN_FLAGS[cmd].test(text)) {
+      if (cmd === "perl") inPlace = true;
+      continue;
+    }
+    if (cmd === "perl" && text === "-e") {
+      const body = args[i + 1];
+      if (!body || body.opaque || body.dynamic || PERL_UNSAFE_SCRIPT_RE.test(body.text)) return null;
+      script = true;
       i += 1;
       continue;
     }
-    if (word.text.startsWith("-")) continue;
-    targets.push(word);
+    if (cmd === "cp" || cmd === "mv") {
+      const attached = text.match(/^(?:-t|--target-directory=)(.+)$/);
+      if (attached) {
+        targets.push({ ...word, text: attached[1] });
+        continue;
+      }
+      if ((text === "-t" || text === "--target-directory") && args[i + 1]) {
+        targets.push(args[i + 1]);
+        i += 1;
+        continue;
+      }
+    }
+    return null;
   }
+  if (cmd === "perl" && !(inPlace && script)) return null;
   return targets;
 }
 
@@ -515,6 +553,7 @@ const WRITE_AXIS_FLOORS = [
       /(^|\/)\.config\/(?:dcg|nono|agents)(\/|$)/i,
       /(^|\/)\.config\/codex\/(?:AGENTS\.md|config\.toml)$/i,
       /(^|\/)(?:\.gemini|\.config\/gemini)\/config\/hooks\.json$/i,
+      /(^|\/)(?:\.gemini|\.config\/gemini)\/config\/mcp_config\.json$/i,
       /(^|\/)(?:\.gemini|\.config\/gemini)\/AGENTS\.md$/i,
       /(^|\/)(?:\.gemini|\.config\/gemini)\/config\/agents(\/|$)/i,
       /(^|\/)\.mcp\.json$/i,
