@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 # bats file_tags=suite:ai
-# The 35 guard invocations this file drives exceed the fast tier's budget,
+# The 39 guard invocations this file drives exceed the fast tier's budget,
 # so every case here runs in the full suite only.
 # bats test_tags=slow
 
@@ -137,5 +137,9 @@ EOF
   case_add block 'cp x .git/specs/f/a ~/.ssh/config'
   case_add block 'echo x > .git/specs/f/a > .git/config'
   case_add_scratch block "$s" 'rm -rf "$TMPDIR/x" ~/y'
+  case_add block 'tee ~/.aws/credentials > .git/specs/f/a'
+  case_add block 'X=1 tee ~/.aws/credentials > .git/specs/f/a'
+  case_add_scratch block "$s" 'rm -rf ~/y > "$TMPDIR/log"'
+  case_add_scratch block "$s" 'cp ~/.ssh/id_ed25519 ~/x > "$TMPDIR/log"'
   run_guard_cases
 }

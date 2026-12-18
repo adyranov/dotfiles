@@ -331,11 +331,11 @@ function removalTargets(words) {
   return targets;
 }
 
-// True when every target of the run resolves under a scratch root.
-function scratchTargetsExempt(words, rule, assignments) {
+// True when every write target of the run resolves under a scratch root.
+function scratchTargetsExempt(words, assignments) {
   const roots = scratchRoots();
   if (roots.length === 0) return false;
-  const targets = rule.indexOf("redirect") >= 0 ? redirectTargets(words) : removalTargets(words);
+  const targets = segmentWriteTargets(words);
   if (!targets || targets.length === 0) return false;
   for (const target of targets) {
     const expanded = expandTarget(target, assignments);
@@ -355,6 +355,7 @@ const TRACKER_WRITERS = new Set(["tee", "cp", "mv", "perl"]);
 // script skipped with its value. Null for an unknown writer.
 function trackerWriterTargets(words) {
   const args = words.filter((word) => !word.op);
+  while (args.length > 0 && /^[A-Za-z_][A-Za-z0-9_]*=/.test(args[0].text)) args.shift();
   const cmd = args.length === 0 ? "" : args[0].text.split("/").pop();
   if (!TRACKER_WRITERS.has(cmd)) return null;
   const targets = [];
@@ -388,12 +389,23 @@ function trackerTargetUnderSpecs(word) {
   return tail === "specs" || tail.startsWith("specs/");
 }
 
+// Every write target of a segment: redirect targets, removal targets and the
+// file arguments of a known writer. Null when any family is unreadable, or
+// when the segment has neither redirect nor removal and an unknown writer.
+function segmentWriteTargets(words) {
+  const redirects = redirectTargets(words);
+  const removals = removalTargets(words);
+  if (redirects === null || removals === null) return null;
+  const writers = trackerWriterTargets(words);
+  if (writers === null && redirects.length === 0 && removals.length === 0) return null;
+  return [...redirects, ...removals, ...(writers || [])];
+}
+
 // The tracker exemption holds only when every write target of the run
 // resolves under <git-dir>/specs/: one exempt target must not carry a
 // protected write along in the same segment.
 function trackerSegmentExempt(words) {
-  const redirects = redirectTargets(words);
-  const targets = redirects === null ? null : redirects.length > 0 ? redirects : trackerWriterTargets(words);
+  const targets = segmentWriteTargets(words);
   if (!targets || targets.length === 0) return false;
   return targets.every((target) => trackerTargetUnderSpecs(target));
 }
@@ -415,7 +427,7 @@ function denialExempt(command, cwd) {
     const rule = probe.verdict.rule_id;
     if (decision !== "deny" || typeof rule !== "string" || !EXEMPTIBLE_RULES.has(rule)) return false;
     if (TRACKER_EXEMPT_RULES.has(rule) && trackerSegmentExempt(segment)) continue;
-    if (SCRATCH_EXEMPT_RULES.has(rule) && scratchTargetsExempt(segment, rule, assignments)) continue;
+    if (SCRATCH_EXEMPT_RULES.has(rule) && scratchTargetsExempt(segment, assignments)) continue;
     return false;
   }
   return true;
