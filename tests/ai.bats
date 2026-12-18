@@ -23,15 +23,23 @@ bats_require_minimum_version 1.5.0
     # The pi sandbox denies reading $HOME/.config/claude itself, so a stat on
     # any path inside it cannot tell a denial from a missing file: probe the
     # denied root and skip with a reason naming the denial when unreadable.
-    ls "$HOME/.config/claude" >/dev/null 2>&1 ||
+    # Only the agent sandbox justifies the skip (the launcher exports
+    # AGENT_SANDBOX); on an unsandboxed host an unreadable path is a real
+    # broken config and must fail.
+    if ! ls "$HOME/.config/claude" >/dev/null 2>&1; then
+      [ -n "${AGENT_SANDBOX:-}" ] || fail "claude config dir unreadable outside the agent sandbox"
       skip "claude config dir unreadable (agent sandbox denies the read)"
+    fi
     assert_symlink_resolves "$HOME/.config/claude/CLAUDE.md" "$HOME/.config/agents/AGENTS.md"
     assert_symlink_resolves "$HOME/.config/claude/skills" "$HOME/.config/agents/skills"
     # The plugins target sits outside ~/.config, where an agent sandbox may deny
     # the read; a stat the sandbox answers EPERM looks exactly like a missing
-    # file, so skip with a reason rather than fail on the denial.
-    [ -e "$HOME/.local/share/claude/plugins" ] ||
+    # file, so skip with a reason rather than fail on the denial, and only
+    # under the agent sandbox (AGENT_SANDBOX, exported by the launcher).
+    if [ ! -e "$HOME/.local/share/claude/plugins" ]; then
+      [ -n "${AGENT_SANDBOX:-}" ] || fail "claude plugins target missing outside the agent sandbox"
       skip "claude plugins target not observable (agent sandbox denies the read)"
+    fi
     assert_symlink_resolves "$HOME/.config/claude/plugins" "$HOME/.local/share/claude/plugins"
   fi
 }

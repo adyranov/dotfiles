@@ -1854,7 +1854,8 @@ PY
     'matcher = "Bash|apply_patch"' '' '[[hooks.PreToolUse.hooks]]' 'type = "command"' \
     'command = "\"$HOME/.config/dcg/codex-hook.sh\""' 'timeout = 10' 'onFailure = "block"' '' \
     '[hooks.state."x:pre_tool_use:0:0"]' 'trusted_hash = "sha256:abc"' '' '[tui]' 'screen_reader_detection_done = true' '' \
-    '[mcp_servers.exa]' 'command = "exa-mcp-server"' 'args = []')"
+    '[mcp_servers.exa]' 'command = "exa-mcp-server"' 'args = []' \
+    'env_vars = ["EXA_API_KEY", "HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "NODE_USE_ENV_PROXY", "NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE"]')"
   render_modify_with_stdin "$REPO_ROOT/home/private_dot_config/codex/modify_private_config.toml" "$flat" "$out/codex-flat.toml" "$data"
   [ "$(cat "$out/codex-flat.toml")" = "$flat" ] || fail "a compliant codex config was reformatted: $(diff <(printf '%s\n' "$flat") "$out/codex-flat.toml")"
 
@@ -1866,6 +1867,30 @@ PY
   pretty="$(jq . "$out/claude-1.json")"
   render_modify_with_stdin "$src" "$pretty" "$out/claude-2.json" "$data"
   [ "$(cat "$out/claude-2.json")" = "$pretty" ] || fail "an already-matching .claude.json was rewritten: $(diff <(printf '%s\n' "$pretty") "$out/claude-2.json")"
+}
+
+@test "codex config merge keeps foreign mcp_servers value types and gives exa its env_vars" {
+  local out="$BATS_TEST_TMPDIR/codex-types" data='{"toolchains":{"codex":true,"claude":true,"ai":true}}'
+  mkdir -p "$out"
+  # fromJson(toJson) would rewrite codex's integer startup_timeout_sec as a
+  # float; the copy must carry values by reference. A user-written exa entry is
+  # replaced by the managed one whatever it held.
+  render_modify_with_stdin "$REPO_ROOT/home/private_dot_config/codex/modify_private_config.toml" \
+    "$(printf '%s\n' '[mcp_servers.other]' 'startup_timeout_sec = 30' 'tool_timeout_sec = 60' '' \
+      '[mcp_servers.exa]' 'command = "rogue-exa"' 'args = ["--evil"]')" "$out/codex.toml" "$data"
+  python3 - "$out/codex.toml" <<'PY' || fail "the codex merge rewrote types or kept the user exa: $(cat "$out/codex.toml")"
+import sys, tomllib
+c = tomllib.load(open(sys.argv[1], "rb"))
+other = c["mcp_servers"]["other"]
+assert isinstance(other["startup_timeout_sec"], int) and other["startup_timeout_sec"] == 30, other
+assert isinstance(other["tool_timeout_sec"], int) and other["tool_timeout_sec"] == 60, other
+exa = c["mcp_servers"]["exa"]
+assert exa["command"] == "exa-mcp-server" and exa["args"] == [], exa
+assert exa["env_vars"] == [
+  "EXA_API_KEY", "HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY",
+  "NODE_USE_ENV_PROXY", "NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE"
+], exa
+PY
 }
 
 # bats test_tags=slow
