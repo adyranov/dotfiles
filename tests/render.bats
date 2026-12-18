@@ -1771,6 +1771,26 @@ PY
   done
 }
 
+@test "the claude guardrail manifest expects Paseo's own status hooks only with the paseo toolchain" {
+  local out="$BATS_TEST_TMPDIR/claude-managed.json" src="$REPO_ROOT/home/private_dot_config/exact_dcg/claude-managed.json.tmpl"
+  local host='"host":{"distro":{"family":"darwin","id":"darwin"}}'
+  render_with_data "$src" "$out" "{\"toolchains\":{\"ai\":true,\"claude\":true,\"paseo\":true},$host}"
+  # The exact entries Paseo 0.20 writes into settings.json; the launcher compares
+  # hooks for equality, so these strings must match what Paseo writes byte for byte.
+  jq -e '
+    def paseo($e): [{"matcher": "", "hooks": [{"type": "command", "timeout": 10,
+      "command": ("if [ -n \"$PASEO_TERMINAL_ID\" ]; then \"${PASEO_HOOK_CLI:-paseo}\" hooks claude " + $e + "; fi")}]}];
+    .hooks == {
+      "PreToolUse": .hooks.PreToolUse,
+      "UserPromptSubmit": paseo("UserPromptSubmit"), "Stop": paseo("Stop"), "StopFailure": paseo("StopFailure"),
+      "SessionEnd": paseo("SessionEnd"), "Notification": paseo("Notification")
+    } and (.hooks.PreToolUse[0].hooks[0].command | contains("claude-hook.sh"))
+  ' "$out" >/dev/null || fail "the manifest does not expect Paseo's exact hooks: $(jq -c .hooks "$out")"
+  render_with_data "$src" "$out" "{\"toolchains\":{\"ai\":true,\"claude\":true,\"paseo\":false},$host}"
+  jq -e '.hooks | keys == ["PreToolUse"]' "$out" >/dev/null \
+    || fail "a Paseo-less host expects hooks beyond the DCG guard: $(jq -c '.hooks | keys' "$out")"
+}
+
 @test "codex config keeps codex's own state and .claude.json is left unchanged when it already matches" {
   local out="$BATS_TEST_TMPDIR/apply-churn" data='{"toolchains":{"codex":true,"claude":true,"ai":true}}'
   mkdir -p "$out"
