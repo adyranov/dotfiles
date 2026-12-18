@@ -1,8 +1,7 @@
 #!/usr/bin/env bats
-# bats file_tags=suite:ai
-# The 46 guard invocations this file drives exceed the fast tier's budget,
+# bats file_tags=suite:ai,slow
+# The guard invocations this file drives exceed the fast tier's budget,
 # so every case here runs in the full suite only.
-# bats test_tags=slow
 
 load 'helper'
 
@@ -102,8 +101,10 @@ $out"
 @test "Local Tracker writes under .git/specs pass while the rest of .git stays protected" {
   new_cases
   case_add allow 'echo hi > .git/specs/f/run/x.md'
-  case_add allow "perl -0pi -e 's/a/b/' .git/specs/f/run/x.md"
+  case_add allow 'tee .git/specs/f/a'
   case_add allow 'echo hi > $(git rev-parse --git-common-dir)/specs/f/run/x.md'
+  # perl gets no exemption: an in-place edit of the tracker meets dcg's own rules.
+  case_add block "perl -0pi -e 's/a/b/' .git/specs/f/run/x.md"
   case_add block 'echo hi > .git/config'
   case_add block 'echo hi > .git/hooks/pre-commit'
   case_add block 'echo hi > .git/specs/../config'
@@ -159,16 +160,29 @@ EOF
   run_guard_cases
 }
 
-@test "a writer flag or perl script the guard does not understand gets no exemption" {
+@test "a command or flag off the whitelist gets no exemption" {
   new_cases
   case_add block "perl -e 'open \$f, \">\", \".git/config\"' > .git/specs/f/x"
   case_add block 'perl -e1 > .git/specs/f/x'
   case_add block "perl -0pi -e 'system 1' .git/specs/f/x.md"
+  case_add block "perl -0pi -e 's/^/\"sys\".\"tem(1)\"/ee' .git/specs/f/x.md"
+  case_add block "perl -0pi -e 'use File::Path; 1' .git/specs/f/x.md"
   case_add block 'cp --target-directory=.git/hooks .git/specs/f/pre-commit'
   case_add block 'cp -t .git/hooks .git/specs/f/pre-commit'
   case_add block 'mv -t.git/hooks .git/specs/f/pre-commit'
+  case_add block 'cp -t .git/specs/f .git/specs/g/x.md'
   case_add block 'tee -p ~/.aws/credentials > .git/specs/f/a'
-  case_add allow "perl -0pi -e 's/a/b/' .git/specs/f/x.md"
-  case_add allow 'cp -t .git/specs/f .git/specs/g/x.md'
+  case_add block './echo hi > .git/specs/f/a'
+  run_guard_cases
+}
+
+@test "a substitution in any word of a segment gets no exemption" {
+  local s="$BATS_TEST_TMPDIR/subst"
+  new_cases
+  case_add_scratch block "$s" 'echo "$(rm -rf ~/.ssh)" > "$TMPDIR/x"'
+  case_add_scratch block "$s" 'X=$(rm -rf ~/.ssh) echo ok > "$TMPDIR/x"'
+  case_add_scratch block "$s" 'echo "`rm -rf ~/.ssh`" > "$TMPDIR/x"'
+  case_add_scratch block "$s" 'cat <(rm -rf ~/y) > "$TMPDIR/x"'
+  case_add block 'echo "$(rm -rf ~/.ssh)" > .git/specs/f/x'
   run_guard_cases
 }

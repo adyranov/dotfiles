@@ -103,15 +103,19 @@ const GIT_COMMON_SUB_RE = new RegExp("\\$\\(\\s*git\\s+rev-par" + "se\\s+--git-c
 const GIT_DIR_TOKEN_RE = /(^|\/)[^/]*\.git\/([\s\S]+)$/;
 
 // Split a command into words: quote-aware, control operators become their own
-// tokens, and each word records whether a quoted or escaped `$`/backtick made
-// it opaque, and how many command substitutions it carries.
+// tokens, and each word records whether an escape or a single-quoted
+// `$`/backtick made it opaque, and how many command or process substitutions
+// it carries, in any quoting.
 function splitWords(command) {
   const words = [];
   let cur = null;
   let quote = null;
-  const start = () => (cur ||= { text: "", opaque: false, dynamic: false, subs: 0, op: false });
+  let i = 0;
+  // from/to bound each word's source, so a segment is probed with its quoting.
+  const start = () => (cur ||= { text: "", opaque: false, dynamic: false, subs: 0, op: false, from: i });
   const push = () => {
     if (cur) {
+      cur.to = i;
       words.push(cur);
       cur = null;
     }
@@ -134,7 +138,6 @@ function splitWords(command) {
     cur.text += command.slice(from, Math.min(j + 1, command.length));
     return j + 1;
   };
-  let i = 0;
   while (i < command.length) {
     const ch = command[i];
     if (quote === "'") {
@@ -150,15 +153,20 @@ function splitWords(command) {
     if (quote === "\"") {
       start();
       if (ch === "\"") quote = null;
-      else if (ch === "\\" && i + 1 < command.length && "\"$`\\n".includes(command[i + 1])) {
-        if (command[i + 1] === "$" || command[i + 1] === "`") cur.opaque = true;
-        cur.text += command[i + 1];
-        i += 1;
+      else if (ch === "\\") {
+        cur.opaque = true;
+        if (i + 1 < command.length && "\"$`\\\n".includes(command[i + 1])) {
+          cur.text += command[i + 1];
+          i += 1;
+        } else cur.text += ch;
       } else if (ch === "`") {
         cur.dynamic = true;
         cur.subs += 1;
-      }
-      else if (ch === "$" && command[i + 1] === "(") {
+        let j = i + 1;
+        while (j < command.length && command[j] !== "`") j += 1;
+        cur.text += command.slice(i, Math.min(j + 1, command.length));
+        i = j;
+      } else if (ch === "$" && command[i + 1] === "(") {
         i = takeSubstitution(i);
         continue;
       } else cur.text += ch;
@@ -173,12 +181,13 @@ function splitWords(command) {
     }
     if (ch === "\\" && i + 1 < command.length) {
       start();
-      if (command[i + 1] === "$" || command[i + 1] === "`") cur.opaque = true;
+      cur.opaque = true;
       cur.text += command[i + 1];
       i += 2;
       continue;
     }
-    if (ch === "$" && command[i + 1] === "(") {
+    // A process substitution stays one dynamic word, never a segment break.
+    if ((ch === "$" || ch === "<" || ch === ">") && command[i + 1] === "(") {
       i = takeSubstitution(i);
       continue;
     }
@@ -192,13 +201,14 @@ function splitWords(command) {
       i = j + 1;
       continue;
     }
-    if (/\s/.test(ch)) {
+    if (ch !== "\n" && /\s/.test(ch)) {
       push();
       i += 1;
       continue;
     }
     if (";|&()<>\n".includes(ch)) {
       push();
+      const from = i;
       let op = ch;
       if ((ch === ">" || ch === "<" || ch === "&" || ch === "|") && command[i + 1] === ch) {
         op += ch;
@@ -214,7 +224,7 @@ function splitWords(command) {
           i = j - 1;
         }
       }
-      words.push({ text: op, literal: false, dynamic: false, op: true });
+      words.push({ text: op, literal: false, dynamic: false, op: true, from, to: i + 1 });
       i += 1;
       continue;
     }
@@ -297,11 +307,11 @@ function expandValue(text, assignments, depth) {
 const SCRATCH_VARS = new Set(["BB_THREAD_STORAGE", "CLAUDE_CODE_TMPDIR", "TMPDIR"]);
 const LEADING_VAR_RE = /^\$(?:\{([A-Za-z_][A-Za-z0-9_]*)\}|([A-Za-z_][A-Za-z0-9_]*))/;
 
-// True when a target is fully literal, or one leading scratch variable (or an
-// in-command variable whose every value passes) then a literal tail; never a
-// `..` segment, a backtick, or a second expansion.
+// True when a word is fully literal, or one leading scratch variable (or an
+// earlier in-command variable whose every value passes) then a literal tail;
+// never a `..` segment, a backtick, a backslash, or a second expansion.
 function targetShapeOk(text, assignments, depth) {
-  if (depth > 4 || text.includes("`") || text.split("/").includes("..")) return false;
+  if (depth > 4 || /[`\\]/.test(text) || text.split("/").includes("..")) return false;
   if (!text.includes("$")) return true;
   const match = text.match(LEADING_VAR_RE);
   if (!match || text.slice(match[0].length).includes("$")) return false;
@@ -318,50 +328,15 @@ function expandTarget(word, assignments) {
   return { value: expandHome(expanded.value) };
 }
 
-// Every truncating or appending-redirect target of a word run, or null when a
-// redirect has no readable target word.
-function redirectTargets(words) {
-  const targets = [];
-  for (let i = 0; i < words.length; i += 1) {
-    if (words[i].op && (words[i].text === ">" || words[i].text === ">>")) {
-      const next = words[i + 1];
-      if (!next || next.op) return null;
-      targets.push(next);
-    }
-  }
-  return targets;
-}
-
-// Every removal target of a word run across rm and unlink runs, or null when a
-// run meets an operator or a substitution the target check cannot resolve.
-function removalTargets(words) {
-  const targets = [];
-  let run = null;
-  for (const word of words) {
-    if (word.op) {
-      if (run && !SEGMENT_BREAK_OPS.has(word.text)) return null;
-      run = null;
-      continue;
-    }
-    const base = word.text.split("/").pop();
-    if (!run && (base === "rm" || base === "unlink")) {
-      run = base;
-      continue;
-    }
-    if (!run) continue;
-    if (word.dynamic) return null;
-    if (word.text.startsWith("-")) continue;
-    targets.push(word);
-    if (run === "unlink") run = null; // unlink takes exactly one target
-  }
-  return targets;
+function wordShapeOk(word, assignments) {
+  return !word.opaque && !word.dynamic && targetShapeOk(word.text, assignments, 0);
 }
 
 // True when every write target of the run resolves under a scratch root.
 function scratchTargetsExempt(words, assignments) {
   const roots = scratchRoots();
   if (roots.length === 0) return false;
-  const targets = segmentWriteTargets(words);
+  const targets = segmentWriteTargets(words, assignments);
   if (!targets || targets.length === 0) return false;
   for (const target of targets) {
     const expanded = expandTarget(target, assignments);
@@ -373,71 +348,77 @@ function scratchTargetsExempt(words, assignments) {
   return true;
 }
 
-// The writers whose file arguments the target checks understand, and the
-// commands whose only writes are the redirect and removal targets; any other
-// command word fails closed.
-const FILE_WRITERS = new Set(["tee", "cp", "mv", "perl"]);
-const REDIRECT_WRITERS = new Set(["", ":", "echo", "printf", "cat", "rm", "unlink"]);
-const REDIRECT_OPS = new Set([">", ">>", "<", "<<"]);
-
-// Flags each writer takes that name no file; any other flag fails closed.
-const WRITER_PLAIN_FLAGS = {
-  tee: /^-a$/,
-  cp: /^-[afinprRv]+$/,
-  mv: /^-[finv]+$/,
-  perl: /^-(?:0?pi|i)$/,
+// The whitelist: the only command words an exemption understands, each with
+// the only flags it may carry. "" is a bare redirect. Any other command word
+// or flag, cp/mv -t among them, gets no exemption.
+const EXEMPT_COMMAND_FLAGS = {
+  "": [],
+  ":": [],
+  cat: [],
+  echo: ["-n", "-e"],
+  printf: [],
+  rm: ["-r", "-f", "-rf", "-fr"],
+  unlink: [],
+  tee: ["-a"],
+  cp: ["-r", "-R", "-p", "-a"],
+  mv: ["-f"],
 };
-// A perl -e script that can do more than rewrite the in-place lines.
-const PERL_UNSAFE_SCRIPT_RE = /open|system|exec|`|qx|unlink|rename|>|eval|require|\bdo\b|syscall|link|truncate/;
+// The commands whose every non-flag argument counts as a write target; cp/mv
+// sources count too, which only narrows the exemption.
+const FILE_ARG_COMMANDS = new Set(["rm", "unlink", "tee", "cp", "mv"]);
+const FD_DUP_RE = /^>&\d+$/;
 
-// Every file argument of a known writer run, with a cp/mv target directory
-// counted as a file argument. Empty for a redirect-only command, null for an
-// unknown or unreadable command word, a flag the writer table does not list,
-// or a perl run other than an in-place edit by a plain -e script.
-function writerTargets(words) {
-  const args = words.filter((word, i) => !word.op && !(i > 0 && words[i - 1].op && REDIRECT_OPS.has(words[i - 1].text)));
-  while (args.length > 0 && /^[A-Za-z_][A-Za-z0-9_]*=/.test(args[0].text)) args.shift();
-  if (args.length > 0 && (args[0].opaque || args[0].dynamic || args[0].text.includes("$"))) return null;
-  const cmd = args.length === 0 ? "" : args[0].text.split("/").pop();
-  if (REDIRECT_WRITERS.has(cmd)) return [];
-  if (!FILE_WRITERS.has(cmd)) return null;
+// Every write target of a segment: redirect targets plus the file arguments of
+// a file-writing command. Null unless the segment is a whitelisted command
+// with whitelisted flags, any leading assignment is fully literal, every
+// other word passes the literal-or-scratch-variable shape, and a printf
+// format is fully literal. Targets are left to the caller's root check.
+function segmentWriteTargets(words, assignments) {
+  const args = [];
   const targets = [];
-  let inPlace = false;
-  let script = false;
-  for (let i = 1; i < args.length; i += 1) {
-    const word = args[i];
-    const text = word.text;
-    if (!text.startsWith("-")) {
-      targets.push(word);
+  for (let i = 0; i < words.length; i += 1) {
+    const word = words[i];
+    if (!word.op) {
+      args.push(word);
       continue;
     }
-    if (word.opaque || word.dynamic) return null;
-    if (WRITER_PLAIN_FLAGS[cmd].test(text)) {
-      if (cmd === "perl") inPlace = true;
-      continue;
-    }
-    if (cmd === "perl" && text === "-e") {
-      const body = args[i + 1];
-      if (!body || body.opaque || body.dynamic || PERL_UNSAFE_SCRIPT_RE.test(body.text)) return null;
-      script = true;
-      i += 1;
-      continue;
-    }
-    if (cmd === "cp" || cmd === "mv") {
-      const attached = text.match(/^(?:-t|--target-directory=)(.+)$/);
-      if (attached) {
-        targets.push({ ...word, text: attached[1] });
-        continue;
-      }
-      if ((text === "-t" || text === "--target-directory") && args[i + 1]) {
-        targets.push(args[i + 1]);
-        i += 1;
-        continue;
-      }
-    }
-    return null;
+    if (FD_DUP_RE.test(word.text)) continue;
+    if (word.text !== ">" && word.text !== ">>" && word.text !== "<") return null;
+    const next = words[i + 1];
+    if (!next || next.op) return null;
+    i += 1;
+    if (word.text === "<") args.push({ ...next, input: true });
+    else targets.push(next);
   }
-  if (cmd === "perl" && !(inPlace && script)) return null;
+  const plain = [];
+  let k = 0;
+  while (k < args.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(args[k].text)) {
+    if (args[k].text.includes("$")) return null;
+    plain.push(args[k]);
+    k += 1;
+  }
+  const rest = args.slice(k);
+  const inputs = rest.filter((word) => word.input);
+  const operands = rest.filter((word) => !word.input);
+  plain.push(...inputs);
+  const cmdWord = operands.shift();
+  const cmd = cmdWord ? cmdWord.text : "";
+  if (cmdWord) plain.push(cmdWord);
+  if (!Object.hasOwn(EXEMPT_COMMAND_FLAGS, cmd) || (cmdWord && cmd === "")) return null;
+  let format = cmd === "printf";
+  for (const word of operands) {
+    if (word.text.startsWith("-")) {
+      if (word.opaque || word.dynamic || !EXEMPT_COMMAND_FLAGS[cmd].includes(word.text)) return null;
+      continue;
+    }
+    if (format) {
+      if (word.text.includes("$")) return null;
+      format = false;
+    }
+    if (FILE_ARG_COMMANDS.has(cmd)) targets.push(word);
+    else plain.push(word);
+  }
+  if (!plain.every((word) => wordShapeOk(word, assignments))) return null;
   return targets;
 }
 
@@ -462,22 +443,11 @@ function trackerTargetUnderSpecs(word) {
   return tail === "specs" || tail.startsWith("specs/");
 }
 
-// Every write target of a segment: redirect targets, removal targets and the
-// file arguments of a known writer. Null when any family is unreadable or the
-// command word is not a known writer.
-function segmentWriteTargets(words) {
-  const redirects = redirectTargets(words);
-  const removals = removalTargets(words);
-  const writers = writerTargets(words);
-  if (redirects === null || removals === null || writers === null) return null;
-  return [...redirects, ...removals, ...writers];
-}
-
 // The tracker exemption holds only when every write target of the run
 // resolves under <git-dir>/specs/: one exempt target must not carry a
 // protected write along in the same segment.
-function trackerSegmentExempt(words) {
-  const targets = segmentWriteTargets(words);
+function trackerSegmentExempt(words, assignments) {
+  const targets = segmentWriteTargets(words, assignments);
   if (!targets || targets.length === 0) return false;
   return targets.every((target) => trackerTargetUnderSpecs(target));
 }
@@ -486,21 +456,24 @@ function trackerSegmentExempt(words) {
 // dcg reports one rule per command, so an exempt target must not hide a second
 // operation dcg would deny by another rule.
 function denialExempt(command, cwd) {
-  const words = splitWords(command);
-  const assignments = collectAssignments(words);
-  for (const segment of splitSegments(words)) {
-    const probe = probeDcg(
-      segment.map((word) => word.text).join(" "),
-      cwd,
-    );
+  // A segment sees only the assignments of the segments before it.
+  const assignments = new Map();
+  for (const segment of splitSegments(splitWords(command))) {
+    const probe = probeDcg(command.slice(segment[0].from, segment[segment.length - 1].to), cwd);
     if (probe.error || !probe.verdict) return false;
     const decision = probe.verdict.decision;
-    if (decision === "allow") continue;
-    const rule = probe.verdict.rule_id;
-    if (decision !== "deny" || typeof rule !== "string" || !EXEMPTIBLE_RULES.has(rule)) return false;
-    if (TRACKER_EXEMPT_RULES.has(rule) && trackerSegmentExempt(segment)) continue;
-    if (SCRATCH_EXEMPT_RULES.has(rule) && scratchTargetsExempt(segment, assignments)) continue;
-    return false;
+    if (decision !== "allow") {
+      const rule = probe.verdict.rule_id;
+      if (decision !== "deny" || typeof rule !== "string" || !EXEMPTIBLE_RULES.has(rule)) return false;
+      const exempt =
+        (TRACKER_EXEMPT_RULES.has(rule) && trackerSegmentExempt(segment, assignments)) ||
+        (SCRATCH_EXEMPT_RULES.has(rule) && scratchTargetsExempt(segment, assignments));
+      if (!exempt) return false;
+    }
+    for (const [name, values] of collectAssignments(segment)) {
+      if (!assignments.has(name)) assignments.set(name, new Set());
+      for (const value of values) assignments.get(name).add(value);
+    }
   }
   return true;
 }
