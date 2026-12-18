@@ -32,7 +32,7 @@ this contract; nothing else in the skill folder changes.
 | `wait <id> --timeout S` | exit 0 when the thread is idle; non-zero on error or timeout. `S` is seconds. |
 | `output <id>` | print the thread's final text. |
 | `stop <id>` | cancel a running thread. |
-| `delete <id> [--worktree P] [--branch N] [--base B]` | remove the thread permanently, no prompt, then its worktree `P` with a plain `git worktree remove` — a worktree git refuses, dirty or locked, is kept with its branch and the verb fails naming it. Branch `N` is removed with `git branch -d` only when merged into `B`, and that judgment requires `B` — no checkout's HEAD stands in for it. Without `B` the branch is kept, and so is any unmerged one. It never runs `git worktree prune`. |
+| `delete <id> [--worktree P] [--branch N] [--base B]` | remove the thread permanently, no prompt, then its worktree `P` with a plain `git worktree remove` — a worktree git refuses, dirty or locked, is kept with its branch and the verb fails naming it. Branch `N` is removed only when merged into `B`, and that judgment requires `B` — no checkout's HEAD stands in for it. A branch `git worktree list --porcelain` shows checked out elsewhere is kept; otherwise `git update-ref -d` deletes the ref against the commit judged, so a branch moved since is kept. Without `B` the branch is kept, and so is any unmerged one. It never runs `git worktree prune`. |
 | `ask-parent --message-file F` | send the message in `F` to this thread's parent, for a thread that needs a decision. Fail non-zero naming the reason when no parent can be found. |
 
 `ship-app spawn` assembles the prompt itself, in this order: the shared Role
