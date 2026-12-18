@@ -121,7 +121,6 @@ settings_flag_count() {
     || fail "the plain claude settings lost the built-in sandbox: $(jq -c .sandbox "$BATS_TEST_TMPDIR/claude-plain.json")"
 }
 
-# bats test_tags=slow
 @test "the caller --settings merge strips forbidden and guardrail keys, keeping benign ones" {
   claude_sandbox_fixture
   # The manifest is also the drift baseline, so its hooks mirror the fixture's

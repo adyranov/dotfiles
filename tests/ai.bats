@@ -252,7 +252,6 @@ bats_require_minimum_version 1.5.0
   [ "$status" -ne 0 ] || fail "expected an unknown agent subcommand to fail"
 }
 
-# bats test_tags=slow
 @test "the agy guard blocks a destructive command and denies instead of failing open" {
   require_cmd node
   require_cmd dcg ai
@@ -307,7 +306,6 @@ bats_require_minimum_version 1.5.0
     || fail "a failing guard did not come back as a deny: $output"
 }
 
-# bats test_tags=slow
 @test "agent agy refuses to start unless hooks.json runs the guard wrapper" {
   require_cmd node
   require_cmd jq
@@ -416,7 +414,6 @@ bats_require_minimum_version 1.5.0
   [[ "$output" == *"agy argv"* ]] || fail "the launcher did not reach agy: $output"
 }
 
-# bats test_tags=slow
 @test "the codex guard blocks a destructive command and a protected patch and answers nothing on a benign call" {
   require_cmd node
   require_cmd dcg ai
@@ -473,7 +470,6 @@ bats_require_minimum_version 1.5.0
     || fail "a failing guard did not come back as a block: $output"
 }
 
-# bats test_tags=slow
 @test "agent codex refuses to start unless config.toml runs the guard wrapper" {
   require_cmd node
   launcher_fixture
@@ -1658,4 +1654,30 @@ print(json.dumps(tomllib.load(open(sys.argv[1],"rb"))["ai"]["account_order"]))' 
   if grep -rEl 'exa-[A-Za-z0-9]{16,}' "$out"; then
     fail "a rendered file carries a key-shaped Exa string"
   fi
+}
+
+@test "the agy mcp modify template adds exa to an mcp_config.json that already carries another server" {
+  toolchain_enabled ai || skip "ai toolchain disabled"
+  local out="$BATS_TEST_TMPDIR/agy-mcp-merge"
+  mkdir -p "$out"
+  printf '%s\n' '{"mcpServers":{"other":{"command":"other-server"}}}' >"$out/existing.json"
+  render_modify_with_stdin "$REPO_ROOT/home/private_dot_config/gemini/config/modify_mcp_config.json" "$(cat "$out/existing.json")" "$out/merged.json" \
+    || fail "an agy mcp_config.json carrying another server failed to render"
+  jq -e '.mcpServers.exa == {args: [], command: "exa-mcp-server"}
+    and .mcpServers.other == {command: "other-server"}' "$out/merged.json" >/dev/null \
+    || fail "the merge dropped an existing server or failed to add exa: $(jq -c .mcpServers "$out/merged.json")"
+}
+
+@test "the agy mcp modify template passes a compliant mcp_config.json through byte-identical" {
+  toolchain_enabled ai || skip "ai toolchain disabled"
+  local out="$BATS_TEST_TMPDIR/agy-mcp-compliant"
+  mkdir -p "$out"
+  # The managed exa entry the template writes, without a trailing newline:
+  # render_modify_with_stdin strips one from the input, so the comparison
+  # below holds on the bytes the template actually sees.
+  printf '%s' '{"mcpServers":{"exa":{"args":[],"command":"exa-mcp-server"}}}' >"$out/compliant.json"
+  render_modify_with_stdin "$REPO_ROOT/home/private_dot_config/gemini/config/modify_mcp_config.json" "$(cat "$out/compliant.json")" "$out/again.json" \
+    || fail "a compliant agy mcp_config.json failed to re-render"
+  cmp "$out/compliant.json" "$out/again.json" \
+    || fail "a compliant agy mcp_config.json was rewritten"
 }
