@@ -75,9 +75,11 @@ messages.
   `--new-workspace worktree --worktree-mode branch-off --new-branch <N>` with
   `--base refs/heads/<B>`. Inside a Paseo session the orchestrator's own agent
   id is forwarded as `--env PASEO_PARENT_ID=$PASEO_AGENT_ID`, so the thread's
-  `ask-parent` reaches its parent. A spawn with a base and no branch — a
-  read-only role — takes `--new-workspace worktree --worktree-mode detached` at
-  the base instead of a new branch. `-q` prints the id alone. Every option is
+  `ask-parent` reaches its parent. Paseo has no detached worktree mode, and
+  `checkout-branch` on the ticket branch collides with the worker's checkout
+  of the same branch, which git refuses: a spawn with a base and no branch — a
+  read-only role — still branches off, `--worktree-mode branch-off --new-branch
+  <base>-<role>`, a throwaway branch at the base. `-q` prints the id alone. Every option is
   passed only when given: no harness means no `--provider`, no branch means no
   branch-off flags, no base means paseo's own default.
 - `model`: `paseo inspect --json`, falling back to the last 40 log lines —

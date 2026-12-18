@@ -310,6 +310,32 @@ ticket body line'
   ship_log_has "Spec: $spec" || fail "the prompt does not name the spec path: $log"
 }
 
+@test "the paseo checker spawn branches off onto a throwaway branch, never a second checkout" {
+  ship_stub_bin
+  export SHIP_APP=paseo SHIP_STUB_PASEO_UP=0
+  local ticket spec
+  { read -r ticket; read -r spec; } < <(ship_feature ro-feature)
+  export SHIP_ROLES_DIR="$BATS_TEST_TMPDIR/roles"
+  ship_write "$SHIP_ROLES_DIR/checker.md" 'CHECKER BRIEF BODY'
+
+  ship_app spawn --role checker --ticket "$ticket" --spec "$spec"
+  [ "$status" -eq 0 ] || fail "the checker spawn failed: $output"
+  local log
+  log="$(cat "$BATS_TEST_TMPDIR/app.log")"
+  ship_log_has "--worktree-mode branch-off" \
+    || fail "the read-only worktree is not a branch-off: $log"
+  ship_log_has "--new-branch ro-feature/03-checker" \
+    || fail "the throwaway branch is not <base>-<role>: $log"
+  ship_log_has "--base refs/heads/ro-feature/03" \
+    || fail "the branch-off does not start at the ticket's branch: $log"
+  ! ship_log_has "--worktree-mode detached" \
+    || fail "paseo has no detached worktree mode: $log"
+  ! ship_log_has "--worktree-mode checkout-branch" \
+    || fail "checkout-branch collides with the worker's checkout of the branch: $log"
+  ! ship_log_has "git switch -c" \
+    || fail "the read-only role carries a branch instruction: $log"
+}
+
 @test "ask-parent messages the parent in each app and refuses with a reason when there is none" {
   ship_stub_bin
   local msg="$BATS_TEST_TMPDIR/msg.txt"
