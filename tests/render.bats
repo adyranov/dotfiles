@@ -1000,7 +1000,7 @@ print(json.dumps(tomllib.load(open(sys.argv[1], "rb")).get("ai_accounts", [])))'
   # its baseline, and `default` carries it.
   jq -e 'keys == ["copilot","cursor","default"]
     and .default.orchestrator == "github-copilot/gpt-6.2-sol:high"
-    and .default.reviewer == "cursor/grok-4.7-500k:high"' "$out/birch.json" >/dev/null \
+    and .default.reviewer == "github-copilot/claude-sonnet-5.5:high"' "$out/birch.json" >/dev/null \
     || fail "the birch host's baseline is not the fast preset: $(jq -c . "$out/birch.json")"
   # The preset the baseline came from is not listed again under its own name: two
   # entries on one mapping read as ambiguous, and an ambiguous match stamps no
@@ -1195,7 +1195,7 @@ ship_row() {
     || fail "the orchestrator row is not the pi mapping's model id: $(grep '^| `orchestrator`' "$file")"
   [ "$(ship_row "$file" orchestrator 4)" = high ] \
     || fail "the orchestrator row is not the pi mapping's thinking level: $(grep '^| `orchestrator`' "$file")"
-  [ "$(ship_row "$file" reviewer 3)" = cursor/grok-4.7-500k ] \
+  [ "$(ship_row "$file" reviewer 3)" = github-copilot/claude-sonnet-5.5 ] \
     || fail "the reviewer row is not the pi mapping's model id: $(grep '^| `reviewer`' "$file")"
   [ "$(ship_row "$file" reviewer 4)" = high ] \
     || fail "the reviewer row is not the pi mapping's thinking level: $(grep '^| `reviewer`' "$file")"
@@ -1715,7 +1715,7 @@ PY
   jq -e --argjson roles "$roles" '(all(.[]; (keys - $roles) | length == 0))
     and (keys == ["copilot","cursor","default"])
     and (.default.orchestrator == "github-copilot/gpt-6.2-sol:high")
-    and (.default.reviewer == "cursor/grok-4.7-500k:high")' \
+    and (.default.reviewer == "github-copilot/claude-sonnet-5.5:high")' \
     "$out/employer.json" >/dev/null || fail "the employer host's presets are not the mappings it can run: $(jq -c . "$out/employer.json")"
 
   # A host that lists no account renders an empty table, and the claude_only account
