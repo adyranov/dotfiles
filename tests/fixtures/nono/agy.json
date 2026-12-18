@@ -66,6 +66,7 @@
       "@HOME@/.config/zsh/completions",
       "@HOME@/.config/zsh/conf.d",
       "@HOME@/.local/share/cargo/bin",
+      "@HOME@/.local/share/chezmoi-cache",
       "@HOME@/.local/share/rustup",
       "@HOME@/Library/Application Support/dcg",
       "/opt/local",

@@ -62,7 +62,9 @@ extends = ["mise-dev"]
 # config, without its age key, so `chezmoi data` and the render tests run; chezmoi's
 # externals cache, so a session's chezmoi serves externals from the cache the host
 # populated instead of refreshing them over the network (its Go build ignores
-# SSL_CERT_FILE, so a refresh fetch through the proxy fails TLS); and the
+# SSL_CERT_FILE, so a refresh fetch through the proxy fails TLS); the grant does not
+# stop the refresh outright: one older than its refreshPeriod still tries the network
+# and fails there. And the
 # rustup toolchain mise's rust install symlinks into, which mise otherwise sees as
 # missing and tries to reinstall on every `mise run`. Intel Homebrew's own tree,
 # which `brew` links to: without it chezmoi's pre-read hook finds no brew. The
