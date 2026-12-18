@@ -59,7 +59,10 @@ deny = [
 # Built-in nono profiles every agent profile extends after its pack.
 extends = ["mise-dev"]
 # Shared directories every agent may read: git's empty init.templateDir; chezmoi's
-# config, without its age key, so `chezmoi data` and the render tests run; and the
+# config, without its age key, so `chezmoi data` and the render tests run; chezmoi's
+# externals cache, so a session's chezmoi serves externals from the cache the host
+# populated instead of refreshing them over the network (its Go build ignores
+# SSL_CERT_FILE, so a refresh fetch through the proxy fails TLS); and the
 # rustup toolchain mise's rust install symlinks into, which mise otherwise sees as
 # missing and tries to reinstall on every `mise run`. Intel Homebrew's own tree,
 # which `brew` links to: without it chezmoi's pre-read hook finds no brew. The
@@ -73,6 +76,7 @@ read = [
   "~/.config/zsh/completions",
   "~/.config/zsh/conf.d",
   "~/.local/share/cargo/bin",
+  "~/.local/share/chezmoi-cache",
   "~/.local/share/rustup"
 ]
 # A host is reachable only through a control master the operator opened outside the
