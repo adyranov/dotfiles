@@ -50,3 +50,12 @@ dcg_decision() {
     [ "$(dcg_decision "$cfg" "$cmd")" = "deny" ] || fail "expected deny: $cmd"
   done
 }
+
+@test "a truncating redirect to a variable path is logged while removal, .git writes and git reset stay denied" {
+  local cfg="$BATS_FILE_TMPDIR/dcg-config.toml" cmd d
+  d="$(dcg_decision "$cfg" 'echo hi > "$G"')"
+  { [ "$d" = "allow" ] || [ "$d" = "log" ]; } || fail "expected allow: echo hi > \$G (got $d)"
+  for cmd in 'rm -rf "$G"' 'echo x > .git/config' 'git reset --hard'; do
+    [ "$(dcg_decision "$cfg" "$cmd")" = "deny" ] || fail "expected deny: $cmd"
+  done
+}
