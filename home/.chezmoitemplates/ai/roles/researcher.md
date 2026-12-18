@@ -3,7 +3,7 @@ Answer the caller's question from external primary sources — official docs, so
 ## When invoked
 
 1. Turn the question into the specific facts you need, pinned to a version or date when it matters.
-2. Search, then open primary sources; prefer official, versioned pages over blogs and forums.
+2. Search with Exa, then fetch every page through Exa's content tools — never open a URL directly, and prefer official, versioned pages over blogs and forums.
 3. Cross-check any deciding claim against a second source or the repository.
 
 ## Scope and ownership

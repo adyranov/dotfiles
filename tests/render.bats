@@ -1821,7 +1821,8 @@ PY
   flat="$(printf '%s\n' 'sandbox_mode = "danger-full-access"' 'approval_policy = "never"' '' '[[hooks.PreToolUse]]' \
     'matcher = "Bash|apply_patch"' '' '[[hooks.PreToolUse.hooks]]' 'type = "command"' \
     'command = "\"$HOME/.config/dcg/codex-hook.sh\""' 'timeout = 10' 'onFailure = "block"' '' \
-    '[hooks.state."x:pre_tool_use:0:0"]' 'trusted_hash = "sha256:abc"' '' '[tui]' 'screen_reader_detection_done = true')"
+    '[hooks.state."x:pre_tool_use:0:0"]' 'trusted_hash = "sha256:abc"' '' '[tui]' 'screen_reader_detection_done = true' '' \
+    '[mcp_servers.exa]' 'command = "exa-mcp-server"' 'args = []')"
   render_modify_with_stdin "$REPO_ROOT/home/private_dot_config/codex/modify_private_config.toml" "$flat" "$out/codex-flat.toml" "$data"
   [ "$(cat "$out/codex-flat.toml")" = "$flat" ] || fail "a compliant codex config was reformatted: $(diff <(printf '%s\n' "$flat") "$out/codex-flat.toml")"
 
@@ -1955,10 +1956,10 @@ JSON
     ' "$out" >/dev/null || fail "the intel darwin nono profile invariants failed for $agent"
   done
 
-  # Claude keeps only the github routes (keychain login, no anthropic route); the
-  # deepseek/openrouter/opencode provider phantoms route to pi only.
+  # Claude keeps the github and exa routes (keychain login, no anthropic route);
+  # the deepseek/openrouter/opencode provider phantoms route to pi only.
   jq -e '(.network.credentials // []) | sort == ["brave","deepseek","exa","github","github_git","opencode","openrouter"]' "$BATS_TEST_TMPDIR/nono-pi.json" >/dev/null
-  jq -e '(.network.credentials // []) | sort == ["github","github_git"]' "$BATS_TEST_TMPDIR/nono-claude.json" >/dev/null
+  jq -e '(.network.credentials // []) | sort == ["exa","github","github_git"]' "$BATS_TEST_TMPDIR/nono-claude.json" >/dev/null
   # The endpoint authenticates over plain http, and nono refuses a non-loopback
   # upstream that is not HTTPS, so home-ai ships no credential route at all — not
   # even on the host that lists it. pi's auth.json names $HOME_AI_API_KEY and the

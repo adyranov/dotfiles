@@ -4,6 +4,11 @@
 # the Go toolchain.
 codegraph = { description = "Code knowledge graph MCP server", manager = "mise", package = "github:colbymchenry/codegraph", url = "https://github.com/colbymchenry/codegraph" }
 engram = { bin = "engram", description = "Agent memory and MCP server", name = "Engram", url = "https://github.com/Gentleman-Programming/engram", manager = "mise", package = "github:Gentleman-Programming/engram", version = "engram version", platforms = { linux-arm64 = { asset_pattern = "engram_*_linux_arm64.tar.gz" }, linux-x64 = { asset_pattern = "engram_*_linux_amd64.tar.gz" }, macos-arm64 = { asset_pattern = "engram_*_darwin_arm64.tar.gz" }, macos-x64 = { asset_pattern = "engram_*_darwin_amd64.tar.gz" } } }
+# The Exa search-and-fetch MCP server every harness's researcher calls; it reads
+# EXA_API_KEY, which only the nono phantom injects. It parses no CLI flags and
+# starts the stdio server on any argument, so the smoke check probes for the
+# binary instead of asking its version.
+exa-mcp-server = { bin = "exa-mcp-server", description = "Exa search and fetch MCP server", manager = "mise", package = "npm:exa-mcp-server", test = "command -v exa-mcp-server", url = "https://npmjs.com/package/exa-mcp-server" }
 hf = { description = "Model download and repository CLI", manager = "mise", name = "Hugging Face CLI", package = "pipx:huggingface_hub", url = "https://huggingface.co/docs/huggingface_hub", version = "hf version" }
 # Upstream marks every b* build a prerelease, and its stable "latest" (v1.1.1)
 # ships only nightly-tag.txt, so `latest` cannot resolve an asset; the pinned b*

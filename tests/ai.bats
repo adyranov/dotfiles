@@ -1579,3 +1579,60 @@ PY
     [ "$compared" -gt 0 ] || fail "no harness renders the $role brief"
   done
 }
+
+@test "every harness wires the exa MCP server and its researcher, with no key in any rendered file" {
+  toolchain_enabled ai || skip "ai toolchain disabled"
+  local out="$BATS_TEST_TMPDIR/exa" accounts data
+  mkdir -p "$out"
+
+  # claude wires the catalog entry into .claude.json's mcpServers.
+  render_modify_with_stdin "$REPO_ROOT/home/private_dot_config/claude/modify_private_dot_claude.json" "" "$out/claude.json" \
+    || fail "claude's .claude.json failed to render"
+  jq -e '.mcpServers.exa == {args: [], command: "exa-mcp-server", type: "stdio"}' "$out/claude.json" >/dev/null \
+    || fail "claude did not wire the exa MCP server: $(jq -c .mcpServers "$out/claude.json")"
+
+  # agy reads ~/.gemini/config/mcp_config.json and writes it itself (agy mcp add,
+  # the /mcp toggles), so a file that already complies passes through unchanged.
+  render_modify_with_stdin "$REPO_ROOT/home/private_dot_config/gemini/config/modify_mcp_config.json" "" "$out/agy.json" \
+    || fail "agy's mcp_config.json failed to render"
+  jq -e '.mcpServers.exa == {args: [], command: "exa-mcp-server"}' "$out/agy.json" >/dev/null \
+    || fail "agy did not wire the exa MCP server: $(jq -c .mcpServers "$out/agy.json")"
+  render_modify_with_stdin "$REPO_ROOT/home/private_dot_config/gemini/config/modify_mcp_config.json" "$(cat "$out/agy.json")" "$out/agy-again.json" \
+    || fail "a compliant agy mcp_config.json failed to re-render"
+  # Command substitution strips the trailing newline, so compare the content.
+  [ "$(cat "$out/agy-again.json")" = "$(cat "$out/agy.json")" ] \
+    || fail "a compliant agy mcp_config.json was rewritten"
+
+  # codex registers it as a stdio [mcp_servers.exa] table in its config.toml.
+  render_modify_with_stdin "$REPO_ROOT/home/private_dot_config/codex/modify_private_config.toml" "" "$out/codex.toml" \
+    || fail "codex's config.toml failed to render"
+  grep -A2 '\[mcp_servers\.exa\]' "$out/codex.toml" | grep -q 'command = "exa-mcp-server"' \
+    || fail "codex did not wire the exa MCP server: $(cat "$out/codex.toml")"
+
+  # The researcher grants Exa in the claude and agy frontmatter; pi's researcher
+  # reaches Exa through pi-web-access, which already reads the EXA_API_KEY phantom.
+  accounts="$(python3 -c '
+import json, sys, tomllib
+print(json.dumps(tomllib.load(open(sys.argv[1],"rb"))["ai"]["account_order"]))' "$REPO_ROOT/home/.chezmoidata/ai/models.toml")"
+  data="{\"host\":{\"ai_accounts\":$accounts},\"toolchains\":{\"claude\":true,\"pi\":true,\"agy\":true}}"
+  render_with_data "$REPO_ROOT/home/private_dot_config/claude/exact_agents/researcher.md.tmpl" "$out/claude-researcher.md" "$data" \
+    || fail "the claude researcher failed to render"
+  grep -q -- '^  - mcp__exa__\*$' "$out/claude-researcher.md" \
+    || fail "the claude researcher grants no Exa tools: $(sed -n '1,20p' "$out/claude-researcher.md")"
+  render_with_data "$REPO_ROOT/home/private_dot_config/gemini/config/exact_agents/researcher.md.tmpl" "$out/agy-researcher.md" "$data" \
+    || fail "the agy researcher failed to render"
+  grep -A2 '^mcpServers:' "$out/agy-researcher.md" | grep -q 'name: exa' \
+    || fail "the agy researcher grants no Exa server: $(sed -n '1,20p' "$out/agy-researcher.md")"
+
+  # The shared brief routes the fetch through Exa.
+  render_with_data "$REPO_ROOT/home/private_dot_config/exact_agents/exact_roles/researcher.md.tmpl" "$out/shared-researcher.md" "$data" \
+    || fail "the shared researcher brief failed to render"
+  grep -qi 'through Exa' "$out/shared-researcher.md" \
+    || fail "the researcher brief does not fetch through Exa"
+
+  # No rendered artifact holds a key-shaped string: the key reaches an agent
+  # only as the nono phantom, never as a value in a file.
+  if grep -rEl 'exa-[A-Za-z0-9]{16,}' "$out"; then
+    fail "a rendered file carries a key-shaped Exa string"
+  fi
+}
