@@ -345,8 +345,10 @@ ticket body line'
   log="$(cat "$BATS_TEST_TMPDIR/app.log")"
   ship_log_has "--worktree-mode branch-off" \
     || fail "the read-only worktree is not a branch-off: $log"
-  ship_log_has "--new-branch ro-feature/03-checker" \
-    || fail "the throwaway branch is not <base>-<role>: $log"
+  ship_log_has "--new-branch ship-ro/checker-" \
+    || fail "the throwaway branch is not ship-ro/<role>-...: $log"
+  [[ "$output" == *"throwaway branch ship-ro/checker-"* ]] \
+    || fail "the throwaway branch is not named on stderr: $output"
   ship_log_has "--base refs/heads/ro-feature/03" \
     || fail "the branch-off does not start at the ticket's branch: $log"
   ! ship_log_has "--worktree-mode detached" \
@@ -440,7 +442,6 @@ ship_git_repo() {
   printf '%s\n' "$repo"
 }
 
-# bats test_tags=slow
 @test "delete judges a branch against --base, not the repository's HEAD" {
   ship_stub_bin
   export SHIP_APP=bb SHIP_STUB_BB_UP=0
@@ -598,7 +599,7 @@ SHIP_SKILL_TMPL="$REPO_ROOT/home/private_dot_config/exact_agents/exact_skills/sh
 }
 
 # bats test_tags=slow
-@test "delete tolerates a worktree the app already removed and still deletes the merged branch" {
+@test "delete keeps everything when the worktree path is gone and no worktree holds the branch" {
   ship_stub_bin
   export SHIP_APP=bb SHIP_STUB_BB_UP=0
   local repo wt
@@ -613,11 +614,159 @@ SHIP_SKILL_TMPL="$REPO_ROOT/home/private_dot_config/exact_agents/exact_skills/sh
 
   cd "$repo"
   ship_app delete bstub-1 --worktree "$wt" --branch my-feature/06 --base feat/my-feature
+  [ "$status" -ne 0 ] || fail "delete exited 0 with nothing to check: $output"
+  [[ "$output" == *"none has my-feature/06 checked out"* ]] || fail "the refusal names no reason: $output"
+  ! ship_log_has "thread delete" \
+    || fail "the adapter was called unchecked: $(cat "$BATS_TEST_TMPDIR/app.log")"
+  git -C "$repo" show-ref --verify --quiet refs/heads/my-feature/06 \
+    || fail "the branch did not survive the refused delete"
+
+  # Without --worktree there is no worktree to vouch for: the merged branch goes.
+  ship_app delete bstub-1 --branch my-feature/06 --base feat/my-feature
   [ "$status" -eq 0 ] || fail "the delete failed: $output"
   ship_log_has "bb thread delete bstub-1 --yes" \
     || fail "the thread was not deleted: $(cat "$BATS_TEST_TMPDIR/app.log")"
   ! git -C "$repo" show-ref --verify --quiet refs/heads/my-feature/06 \
     || fail "the merged branch survived the delete"
+}
+
+@test "delete checks the worktree that holds --branch when the given path is wrong" {
+  ship_stub_bin
+  export SHIP_APP=bb SHIP_STUB_BB_UP=0
+  local repo wt
+  repo="$(ship_git_repo)"
+  wt="$BATS_TEST_TMPDIR/wt-real"
+  git -C "$repo" worktree add -q -b my-feature/07 "$wt"
+  ship_write "$wt/work.txt" uncommitted work
+
+  cd "$repo"
+  ship_app delete bstub-1 --worktree "$BATS_TEST_TMPDIR/wt-typo" --branch my-feature/07 --base main
+  [ "$status" -ne 0 ] || fail "delete exited 0 over the branch's dirty worktree: $output"
+  [[ "$output" == *"uncommitted changes"* ]] || fail "the refusal does not name the dirty worktree: $output"
+  ! ship_log_has "thread delete" \
+    || fail "the adapter was called unchecked: $(cat "$BATS_TEST_TMPDIR/app.log")"
+  [ -f "$wt/work.txt" ] || fail "the uncommitted work was discarded"
+}
+
+@test "delete fails closed when git status fails" {
+  ship_stub_bin
+  export SHIP_APP=bb SHIP_STUB_BB_UP=0
+  local repo wt real_git
+  repo="$(ship_git_repo)"
+  wt="$BATS_TEST_TMPDIR/wt-nostatus"
+  git -C "$repo" worktree add -q -b my-feature/08 "$wt"
+  real_git="$(command -v git)"
+  tee "$BATS_TEST_TMPDIR/bin/git" <<STUB >/dev/null
+#!/bin/sh
+for a in "\$@"; do [ "\$a" = status ] && exit 128; done
+exec "$real_git" "\$@"
+STUB
+  chmod +x "$BATS_TEST_TMPDIR/bin/git"
+
+  ship_app delete bstub-1 --worktree "$wt" --branch my-feature/08 --base main
+  [ "$status" -ne 0 ] || fail "a failing git status read as clean: $output"
+  [[ "$output" == *"git status failed"* ]] || fail "the refusal names no reason: $output"
+  ! ship_log_has "thread delete" \
+    || fail "the adapter was called unchecked: $(cat "$BATS_TEST_TMPDIR/app.log")"
+  [ -d "$wt" ] || fail "the worktree was removed"
+}
+
+@test "delete finds the lock on a worktree whose path holds a space" {
+  ship_stub_bin
+  export SHIP_APP=bb SHIP_STUB_BB_UP=0
+  local repo wt
+  repo="$(ship_git_repo)"
+  wt="$BATS_TEST_TMPDIR/wt with space"
+  git -C "$repo" worktree add -q -b my-feature/09 "$wt"
+  git -C "$repo" worktree lock "$wt"
+
+  ship_app delete bstub-1 --worktree "$wt" --branch my-feature/09 --base main
+  [ "$status" -ne 0 ] || fail "a locked worktree with a space in its path was deleted: $output"
+  [[ "$output" == *"locked"* ]] || fail "the refusal does not name the lock: $output"
+  ! ship_log_has "thread delete" \
+    || fail "the adapter was called for a locked worktree: $(cat "$BATS_TEST_TMPDIR/app.log")"
+  [ -d "$wt" ] || fail "the locked worktree was removed"
+}
+
+@test "a repair's checker starts at the repair branch" {
+  ship_stub_bin
+  export SHIP_APP=bb SHIP_STUB_BB_UP=0 BB_PROJECT_ID=proj-1
+  local ticket spec
+  { read -r ticket; read -r spec; } < <(ship_feature rep-feature)
+  export SHIP_ROLES_DIR="$BATS_TEST_TMPDIR/roles"
+  ship_write "$SHIP_ROLES_DIR/checker.md" 'CHECKER BRIEF BODY'
+
+  ship_app spawn --role checker --ticket "$ticket" --spec "$spec" --repair 1
+  [ "$status" -eq 0 ] || fail "the repair checker spawn failed: $output"
+  ship_log_has "--base-branch refs/heads/rep-feature/03-r1" \
+    || fail "the repair's checker does not read the repair branch: $(cat "$BATS_TEST_TMPDIR/app.log")"
+}
+
+@test "a reviewer spawns without a ticket on the gated base, and refuses without one" {
+  ship_stub_bin
+  export SHIP_APP=bb SHIP_STUB_BB_UP=0 BB_PROJECT_ID=proj-1
+  local ticket spec sha=0123456789abcdef0123456789abcdef01234567
+  { read -r ticket; read -r spec; } < <(ship_feature rev-feature)
+  export SHIP_ROLES_DIR="$BATS_TEST_TMPDIR/roles"
+  ship_write "$SHIP_ROLES_DIR/reviewer.md" 'REVIEWER BRIEF BODY'
+
+  ship_app spawn --role reviewer --spec "$spec" --base "$sha"
+  [ "$status" -eq 0 ] || fail "the ticket-less reviewer spawn failed: $output"
+  local log
+  log="$(cat "$BATS_TEST_TMPDIR/app.log")"
+  ship_log_has "--title reviewer: rev-feature" || fail "the reviewer is not titled reviewer: <feature>: $log"
+  ship_log_has "--base-branch $sha" || fail "the gated sha is not the base: $log"
+  ship_log_has 'prompt-content: REVIEWER BRIEF BODY' || fail "the prompt does not open with the brief: $log"
+  ship_log_has "Spec: $spec" || fail "the prompt does not name the spec: $log"
+  ! ship_log_has "git switch -c" || fail "the reviewer carries a branch instruction: $log"
+
+  ship_clear_log
+  ship_app spawn --role reviewer --spec "$spec"
+  [ "$status" -ne 0 ] || fail "a ticket-less reviewer spawned without --base: $output"
+  ! ship_log_has "thread spawn" || fail "the refused spawn reached bb"
+}
+
+@test "a post-gate repair worker spawns without a ticket on its named branch" {
+  ship_stub_bin
+  export SHIP_APP=bb SHIP_STUB_BB_UP=0 BB_PROJECT_ID=proj-1
+  local ticket spec ctx
+  { read -r ticket; read -r spec; } < <(ship_feature pg-feature)
+  export SHIP_ROLES_DIR="$BATS_TEST_TMPDIR/roles"
+  ctx="$BATS_TEST_TMPDIR/ctx.md"
+  ship_write "$ctx" 'reviewer finding: the gated commit leaks a file'
+
+  ship_app spawn --role worker --spec "$spec" --branch pg-feature/review-r1 --context-file "$ctx" --base feat/x
+  [ "$status" -eq 0 ] || fail "the post-gate repair spawn failed: $output"
+  local log
+  log="$(cat "$BATS_TEST_TMPDIR/app.log")"
+  ship_log_has "git switch -c pg-feature/review-r1" || fail "the named branch is not carried: $log"
+  ship_log_has "--title worker: pg-feature/review-r1" || fail "the repair is not titled by its branch: $log"
+  ship_log_has 'prompt-content: WORKER BRIEF BODY' || fail "the prompt does not open with the brief: $log"
+  ship_log_has "reviewer finding: the gated commit leaks a file" || fail "the context is not in the prompt: $log"
+  ship_log_has "Spec: $spec" || fail "the prompt does not name the spec: $log"
+
+  ship_clear_log
+  ship_app spawn --role worker --spec "$spec" --branch pg-feature/review-r1
+  [ "$status" -ne 0 ] || fail "a ticket-less worker spawned without --context-file: $output"
+  ! ship_log_has "thread spawn" || fail "the refused spawn reached bb"
+}
+
+@test "two paseo read-only spawns on one base get distinct throwaway branches" {
+  ship_stub_bin
+  export SHIP_APP=paseo SHIP_STUB_PASEO_UP=0 SHIP_RUN_ID=run-3
+  local ticket spec first second
+  { read -r ticket; read -r spec; } < <(ship_feature two-feature)
+  export SHIP_ROLES_DIR="$BATS_TEST_TMPDIR/roles"
+  ship_write "$SHIP_ROLES_DIR/checker.md" 'CHECKER BRIEF BODY'
+
+  ship_app spawn --role checker --ticket "$ticket" --spec "$spec"
+  [ "$status" -eq 0 ] || fail "the first spawn failed: $output"
+  ship_app spawn --role checker --ticket "$ticket" --spec "$spec"
+  [ "$status" -eq 0 ] || fail "the second spawn failed: $output"
+  first="$(grep -o -- '--new-branch [^ ]*' "$BATS_TEST_TMPDIR/app.log" | sed -n 1p)"
+  second="$(grep -o -- '--new-branch [^ ]*' "$BATS_TEST_TMPDIR/app.log" | sed -n 2p)"
+  [[ "$first" == "--new-branch ship-ro/checker-run-3-"* ]] || fail "the throwaway is not ship-ro/<role>-<run>-<pid>: $first"
+  [ "$first" != "$second" ] || fail "two read-only spawns on one base collide: $first"
 }
 
 @test "the paseo spawn forwards the orchestrator's agent id as PASEO_PARENT_ID" {
