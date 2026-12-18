@@ -158,3 +158,17 @@ EOF
   case_add_scratch block "$s" 'echo x > "$TMPDIR/../x"'
   run_guard_cases
 }
+
+@test "a writer flag or perl script the guard does not understand gets no exemption" {
+  new_cases
+  case_add block "perl -e 'open \$f, \">\", \".git/config\"' > .git/specs/f/x"
+  case_add block 'perl -e1 > .git/specs/f/x'
+  case_add block "perl -0pi -e 'system 1' .git/specs/f/x.md"
+  case_add block 'cp --target-directory=.git/hooks .git/specs/f/pre-commit'
+  case_add block 'cp -t .git/hooks .git/specs/f/pre-commit'
+  case_add block 'mv -t.git/hooks .git/specs/f/pre-commit'
+  case_add block 'tee -p ~/.aws/credentials > .git/specs/f/a'
+  case_add allow "perl -0pi -e 's/a/b/' .git/specs/f/x.md"
+  case_add allow 'cp -t .git/specs/f .git/specs/g/x.md'
+  run_guard_cases
+}
