@@ -14,9 +14,11 @@
 {{- $srv := index .ai.mcp.servers "exa" -}}
 {{- $exa := dict "args" (get $srv "args" | default list) "command" $srv.command -}}
 {{- $servers := dict -}}
+{{- /* The set below mutates the map in place, so the original is serialised first. */ -}}
+{{- $before := toJson (get $plain "mcpServers") -}}
 {{- if kindIs "map" (get $plain "mcpServers") -}}{{- $servers = get $plain "mcpServers" -}}{{- end -}}
 {{- $_ := set $servers "exa" $exa -}}
-{{- if ne (toJson (get $plain "mcpServers")) (toJson $servers) -}}
+{{- if ne $before (toJson $servers) -}}
 {{-   $jsonc = addValueAtPathJsonc "/mcpServers" $servers $jsonc -}}
 {{- end -}}
 {{- if $fresh -}}{{- fromJsonc (printf "%v" $jsonc) | toPrettyJson -}}{{- else -}}{{- $jsonc -}}{{- end -}}
