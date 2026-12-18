@@ -160,6 +160,27 @@ ship_log_has() { grep -qF -e "$1" "$BATS_TEST_TMPDIR/app.log" 2>/dev/null; }
   ship_log_has "--provider agy" || fail "the agy spawn is not on the agy provider"
 }
 
+# bats test_tags=slow
+@test "both adapters pass a sha or refs/* base through unchanged and prefix a bare branch" {
+  ship_stub_bin
+  local prompt="$BATS_TEST_TMPDIR/prompt.txt" sha=0123456789abcdef0123456789abcdef01234567
+  ship_write "$prompt" 'brief and ticket'
+  export SHIP_STUB_PASEO_UP=0 SHIP_STUB_BB_UP=0 BB_PROJECT_ID=proj-1
+  local app flag base want
+  for app in paseo bb; do
+    flag=--base; [ "$app" = bb ] && flag=--base-branch
+    for base in "$sha" refs/heads/x feat/x; do
+      want=$base; [ "$base" = feat/x ] && want=refs/heads/feat/x
+      ship_clear_log
+      SHIP_APP=$app ship_app spawn --role reviewer --base "$base" --branch ship/09 \
+        --title ship-09 --prompt-file "$prompt"
+      [ "$status" -eq 0 ] || fail "$app spawn with base $base failed: $output"
+      ship_log_has "$flag $want" \
+        || fail "$app did not pass base $base as $want: $(cat "$BATS_TEST_TMPDIR/app.log")"
+    done
+  done
+}
+
 @test "the bb adapter passes harness, model, effort, base, branch and title, and folds the schema into the prompt" {
   ship_stub_bin
   local prompt="$BATS_TEST_TMPDIR/prompt.txt" schema="$BATS_TEST_TMPDIR/schema.json"

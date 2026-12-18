@@ -73,7 +73,8 @@ messages.
   `--output-schema` taking the schema file path, `--env SHIP_APP=paseo`,
   `--label role=<role>` and `--label ship-run=$SHIP_RUN_ID`, and
   `--new-workspace worktree --worktree-mode branch-off --new-branch <N>` with
-  `--base refs/heads/<B>`. Inside a Paseo session the orchestrator's own agent
+  `--base refs/heads/<B>` for a bare branch `<B>`; a `refs/*` base or a hex
+  object id (the gated sha) passes through unchanged. Inside a Paseo session the orchestrator's own agent
   id is forwarded as `--env PASEO_PARENT_ID=$PASEO_AGENT_ID`, so the thread's
   `ask-parent` reaches its parent. Paseo has no detached worktree mode, and
   `checkout-branch` on the ticket branch collides with the worker's checkout
@@ -97,7 +98,8 @@ messages.
 - `spawn`: `bb thread spawn --json --new-environment worktree --parent-self
   --parent-notifications auto --permission-mode full` with `--title`,
   `--prompt-file`, `--provider` for the harness, `--model`,
-  `--reasoning-level` for effort, `--base-branch refs/heads/<B>` and
+  `--reasoning-level` for effort, `--base-branch refs/heads/<B>` (a `refs/*`
+  base or a hex object id passes through unchanged) and
   `--permission-mode full`, which is what keeps an unattended worker from
   stopping on approvals. The id is `.id` of the JSON. An unset `BB_PROJECT_ID`
   fails the spawn early — bb refuses it without a project — telling the

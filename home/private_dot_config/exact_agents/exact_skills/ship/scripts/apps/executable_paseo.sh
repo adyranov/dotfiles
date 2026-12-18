@@ -87,7 +87,13 @@ spawn() {
     effort=""
   }
   # A bare branch resolves remote-first; the local integration HEAD is the base.
-  [ -z "$base" ] || case $base in refs/*) base_ref=$base ;; *) base_ref=refs/heads/$base ;; esac
+  # A ref or an object id (the gated sha) passes through unchanged.
+  if [ -n "$base" ]; then
+    case $base in
+    refs/*) base_ref=$base ;;
+    *) if printf '%s' "$base" | grep -Eqx '[0-9a-f]{7,40}'; then base_ref=$base; else base_ref=refs/heads/$base; fi ;;
+    esac
+  fi
 
   set -- run --no-wait -q
   [ -z "$title" ] || set -- "$@" --title "$title"
