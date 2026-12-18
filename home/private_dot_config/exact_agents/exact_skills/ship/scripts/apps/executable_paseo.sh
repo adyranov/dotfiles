@@ -112,13 +112,17 @@ spawn() {
   elif [ -n "$base" ]; then
     # A read-only role takes no branch of its own. Paseo has no detached mode,
     # and checkout-branch on the ticket branch collides with the worker's
-    # checkout of it, which git refuses: branch off the base onto a throwaway.
+    # checkout of it, which git refuses: branch off the base onto a throwaway,
+    # unique per spawn so two readers of one base never collide. Its name goes
+    # to stderr: `ship-app delete --branch <it> --base <base>` removes it.
     [ -n "$role" ] || {
       printf 'paseo: spawn with a base and no branch needs --role to name it\n' >&2
       return 2
     }
+    throwaway="ship-ro/$role-${SHIP_RUN_ID:-$(date +%Y%m%d%H%M%S)}-$$"
+    printf 'paseo: read-only throwaway branch %s at %s\n' "$throwaway" "$base" >&2
     set -- "$@" --new-workspace worktree --worktree-mode branch-off \
-      --new-branch "${base#refs/heads/}-$role"
+      --new-branch "$throwaway"
   fi
   [ -z "$base" ] || set -- "$@" --base "$base_ref"
   [ -z "$schema_file" ] || set -- "$@" --output-schema "$schema_file"

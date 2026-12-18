@@ -1610,7 +1610,6 @@ PY
 }
 
 @test "every harness wires the exa MCP server and its researcher, with no key in any rendered file" {
-  toolchain_enabled ai || skip "ai toolchain disabled"
   local out="$BATS_TEST_TMPDIR/exa" accounts data
   mkdir -p "$out"
 
@@ -1667,7 +1666,6 @@ print(json.dumps(tomllib.load(open(sys.argv[1],"rb"))["ai"]["account_order"]))' 
 }
 
 @test "the agy mcp modify template adds exa to an mcp_config.json that already carries another server" {
-  toolchain_enabled ai || skip "ai toolchain disabled"
   local out="$BATS_TEST_TMPDIR/agy-mcp-merge"
   mkdir -p "$out"
   printf '%s\n' '{"mcpServers":{"other":{"command":"other-server"}}}' >"$out/existing.json"
@@ -1679,7 +1677,6 @@ print(json.dumps(tomllib.load(open(sys.argv[1],"rb"))["ai"]["account_order"]))' 
 }
 
 @test "the agy mcp modify template passes a compliant mcp_config.json through byte-identical" {
-  toolchain_enabled ai || skip "ai toolchain disabled"
   local out="$BATS_TEST_TMPDIR/agy-mcp-compliant"
   mkdir -p "$out"
   # The managed exa entry the template writes, without a trailing newline:

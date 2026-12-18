@@ -26,13 +26,15 @@ this contract; nothing else in the skill folder changes.
 | Verb | Contract |
 | --- | --- |
 | `detect` | exit 0 when this session runs inside the app or its daemon answers. On failure print, on stderr, the command that starts the daemon — the app's own documented command, never a guessed verb. |
-| `spawn --role R --ticket T --spec S [--harness H --model M --effort E --base B --schema-file F --context-file C] [--repair n]` | build the prompt, start the thread in a new worktree, print the thread id as the only stdout line. `checker` and `reviewer` derive no branch: the thread starts at `--base`, or at the ticket's branch when no base is given. |
+| `spawn --role R --ticket T --spec S [--harness H --model M --effort E --base B --schema-file F --context-file C] [--repair n]` | build the prompt, start the thread in a new worktree, print the thread id as the only stdout line. `checker` and `reviewer` derive no branch: the thread starts at `--base`, or at the ticket's branch — the repair's `<feature>/<NN>-r<n>` with `--repair n` — when no base is given. |
+| `spawn --role reviewer --spec S --base B [--context-file C ...]` | a reviewer without a ticket: the prompt is the brief, the optional notes and the spec line, titled `reviewer: <feature>`, where `<feature>` is the spec's directory. `--base` is required. |
+| `spawn --role worker --spec S --branch N --context-file C [--base B ...]` | a post-gate repair worker without a ticket: the prompt is the brief, the notes and the spec line, titled `worker: <N>`, on branch `N`. `--branch` and `--context-file` are required. |
 | `spawn --role R --prompt-file F [--title T --branch N --harness H --model M --effort E --base B --schema-file S]` | the escape hatch: the prompt file, title and branch are given, nothing is assembled. |
 | `model <id>` | print the model the thread actually runs — a route read back, never the one that was asked for. Non-zero when the thread reports none. |
 | `wait <id> --timeout S` | exit 0 when the thread is idle; non-zero on error or timeout. `S` is seconds. |
 | `output <id>` | print the thread's final text. |
 | `stop <id>` | cancel a running thread. |
-| `delete <id> [--worktree P] [--branch N] [--base B]` | remove the thread permanently, no prompt, then its worktree `P` — and only when `P` still stands, so a worktree the app already removed does not abort the branch cleanup — with a plain `git worktree remove`. Before the adapter is called, a `P` carrying uncommitted changes or locked is refused with a non-zero exit: the thread, the worktree and the branch are all kept. A worktree `git worktree remove` then refuses is kept with its branch and the verb fails naming it. Branch `N` is removed only when merged into `B`, and that judgment requires `B` — no checkout's HEAD stands in for it. A branch `git worktree list --porcelain` shows checked out elsewhere is kept; otherwise `git update-ref -d` deletes the ref against the commit judged, so a branch moved since is kept. Without `B` the branch is kept, and so is any unmerged one. It never runs `git worktree prune`. |
+| `delete <id> [--worktree P] [--branch N] [--base B]` | remove the thread permanently, no prompt, then its worktree `P` with a plain `git worktree remove`. When `P` does not exist, the worktree that has `N` checked out stands in for it; when none does and `N` is given, the thread, the branch and everything else are kept and the verb fails naming why. Before the adapter is called, the worktree is refused with a non-zero exit when it carries uncommitted changes, is locked, or `git status` or `git worktree list` fails: the thread, the worktree and the branch are all kept. A worktree `git worktree remove` then refuses is kept with its branch and the verb fails naming it. Branch `N` is removed only when merged into `B`, and that judgment requires `B` — no checkout's HEAD stands in for it. A branch `git worktree list --porcelain` shows checked out elsewhere is kept; otherwise `git update-ref -d` deletes the ref against the commit judged, so a branch moved since is kept. Without `B` the branch is kept, and so is any unmerged one. It never runs `git worktree prune`. |
 | `ask-parent --message-file F` | send the message in `F` to this thread's parent, for a thread that needs a decision. Fail non-zero naming the reason when no parent can be found. |
 
 `ship-app spawn` assembles the prompt itself, in this order: the shared Role
@@ -47,8 +49,11 @@ title is its H1 with that `NN:` prefix stripped; the branch is
 is the ticket's grandparent directory — the feature directory that carries
 `issues/`. The read-only roles `checker` and `reviewer` derive no branch: their
 thread starts at `--base` — the gated commit for a reviewer — or at the
-ticket's branch when no base is given, and no branch-switch instruction rides
-the prompt.
+ticket's branch (the repair's branch with `--repair n`) when no base is given,
+and no branch-switch instruction rides the prompt. A spawn without `--ticket`
+leaves the ticket out of the prompt; only a reviewer with `--base` and a worker
+with `--branch` and `--context-file` may omit it. `ship-app` removes a prompt
+file it assembled once the adapter returns.
 
 App selection in `ship-app`, in order: `SHIP_APP` when set; else the adapter
 whose env marker this session carries (`PASEO_AGENT_ID` → paseo,
@@ -80,7 +85,10 @@ messages.
   `checkout-branch` on the ticket branch collides with the worker's checkout
   of the same branch, which git refuses: a spawn with a base and no branch — a
   read-only role — still branches off, `--worktree-mode branch-off --new-branch
-  <base>-<role>`, a throwaway branch at the base. `-q` prints the id alone. Every option is
+  ship-ro/<role>-<SHIP_RUN_ID or timestamp>-<pid>`, a throwaway branch at the
+  base, unique per spawn, whose name the adapter prints on stderr. It is
+  trivially merged into its base, so `delete <id> --worktree <P> --branch
+  <throwaway> --base <its base>` removes it. `-q` prints the id alone. Every option is
   passed only when given: no harness means no `--provider`, no branch means no
   branch-off flags, no base means paseo's own default.
 - `model`: `paseo inspect --json`, falling back to the last 40 log lines —

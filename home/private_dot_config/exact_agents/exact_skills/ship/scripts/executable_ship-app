@@ -171,45 +171,67 @@ spawn_thread() {
     die "spawn: --context-file rides the assembled prompt; --prompt-file skips assembly"
 
   if [ -z "$prompt_file" ]; then
-    [ -n "$role" ] && [ -n "$ticket" ] && [ -n "$spec" ] ||
-      die "spawn needs --role, --ticket and --spec, or --prompt-file as the escape hatch"
-    [ -f "$ticket" ] || die "spawn: no ticket file at $ticket"
+    [ -n "$role" ] && [ -n "$spec" ] ||
+      die "spawn needs --role and --spec, or --prompt-file as the escape hatch"
     [ -f "$spec" ] || die "spawn: no spec file at $spec"
     [ -z "$context_file" ] || [ -f "$context_file" ] ||
       die "spawn: no context file at $context_file"
     if [ -n "$repair" ]; then
       case $repair in *[!0-9]*) die "spawn: --repair needs a number" ;; esac
     fi
-    [ -z "$branch" ] && [ -z "$title" ] ||
-      die "spawn: --ticket derives --branch and --title; pass --prompt-file to give them"
+    [ -z "$title" ] || die "spawn: the assembled prompt derives --title; pass --prompt-file to give it"
 
-    ticket_name=${ticket##*/}
-    stem=${ticket_name%.md}
-    nn=${stem%%[!0-9]*}
-    [ -n "$nn" ] || die "spawn: ticket '$ticket_name' starts with no ticket number"
+    if [ -n "$ticket" ]; then
+      [ -f "$ticket" ] || die "spawn: no ticket file at $ticket"
+      [ -z "$branch" ] || die "spawn: --ticket derives --branch; pass --prompt-file to give it"
+      ticket_name=${ticket##*/}
+      stem=${ticket_name%.md}
+      nn=${stem%%[!0-9]*}
+      [ -n "$nn" ] || die "spawn: ticket '$ticket_name' starts with no ticket number"
 
-    ticket_title=$(awk '/^# /{sub(/^# /, ""); print; exit}' "$ticket")
-    [ -n "$ticket_title" ] || die "spawn: ticket '$ticket_name' carries no H1 title"
-    ticket_title=$(printf '%s\n' "$ticket_title" | sed "s/^$nn:[[:space:]]*//")
-
-    feature_dir=$(dirname "$(dirname "$ticket")")
+      ticket_title=$(awk '/^# /{sub(/^# /, ""); print; exit}' "$ticket")
+      [ -n "$ticket_title" ] || die "spawn: ticket '$ticket_name' carries no H1 title"
+      ticket_title=$(printf '%s\n' "$ticket_title" | sed "s/^$nn:[[:space:]]*//")
+      feature_dir=$(dirname "$(dirname "$ticket")")
+    else
+      # No ticket: the reviewer of the gated commit, or a post-gate repair
+      # worker on the branch the orchestrator names, told what failed.
+      case $role in
+      reviewer)
+        [ -n "$base" ] || die "spawn: a reviewer without --ticket needs --base <gated sha or branch>"
+        ;;
+      worker)
+        [ -n "$branch" ] && [ -n "$context_file" ] ||
+          die "spawn: a worker without --ticket needs --branch and --context-file"
+        ;;
+      *) die "spawn: --role $role needs --ticket" ;;
+      esac
+      feature_dir=$(dirname "$spec")
+    fi
     [ -d "$feature_dir" ] || die "spawn: no feature directory at $feature_dir"
-    feature=$(cd "$feature_dir" && pwd) || die "spawn: cannot read the feature directory $feature_dir"
+    # shellcheck disable=SC1007 # CDPATH= guards the cd, as at the top of this file
+    feature=$(CDPATH= cd -- "$feature_dir" && pwd) || die "spawn: cannot read the feature directory $feature_dir"
     feature_name=${feature##*/}
 
     # checker and reviewer get no branch of their own: the thread starts at
-    # --base — the gated commit for a reviewer — or at the ticket's branch,
-    # and no branch-switch instruction rides the prompt.
-    case $role in
-    checker | reviewer)
-      [ -n "$base" ] || base="$feature_name/$nn"
-      ;;
-    *)
-      branch="$feature_name/$nn"
-      [ -z "$repair" ] || branch="$branch-r$repair"
-      ;;
-    esac
-    title="$role $nn: $ticket_title"
+    # --base — the gated commit for a reviewer — or at the branch the ticket's
+    # worker or repair committed on, and no branch-switch instruction rides
+    # the prompt.
+    if [ -n "$ticket" ]; then
+      case $role in
+      checker | reviewer)
+        [ -n "$base" ] || base="$feature_name/$nn${repair:+-r$repair}"
+        ;;
+      *)
+        branch="$feature_name/$nn${repair:+-r$repair}"
+        ;;
+      esac
+      title="$role $nn: $ticket_title"
+    elif [ "$role" = reviewer ]; then
+      title="reviewer: $feature_name"
+    else
+      title="worker: $branch"
+    fi
 
     roles_dir=${SHIP_ROLES_DIR:-${HOME:?}/.config/agents/roles}
     brief="$roles_dir/$role.md"
@@ -217,10 +239,12 @@ spawn_thread() {
 
     prompt_file=$(mktemp "${TMPDIR:-/tmp}/ship-app-prompt.XXXXXX") ||
       die "spawn: cannot create the prompt file"
+    # shellcheck disable=SC2064 # the path is fixed now
+    trap "rm -f -- '$prompt_file'" EXIT
     {
       cat "$brief"
       printf '\n\n'
-      cat "$ticket"
+      [ -z "$ticket" ] || cat "$ticket"
       if [ -n "$context_file" ]; then
         printf '\n## Orchestrator notes\n\n'
         cat "$context_file"
@@ -238,7 +262,8 @@ spawn_thread() {
   [ -z "$branch" ] || set -- "$@" --branch "$branch"
   [ -z "$title" ] || set -- "$@" --title "$title"
   [ -z "$schema_file" ] || set -- "$@" --schema-file "$schema_file"
-  exec "$adapter" "$@"
+  # No exec: the EXIT trap outlives the adapter and removes the prompt file.
+  "$adapter" "$@"
 }
 
 # delete removes the thread through the adapter, then its worktree and — only
@@ -276,19 +301,36 @@ delete_thread() {
 
   repo=$PWD
   if [ -n "$worktree" ]; then
-    # A worktree the app already removed is absent here: its checks and its
-    # removal are both skipped, and the branch judgment rides this session's repo.
     if [ -d "$worktree" ]; then
       # shellcheck disable=SC1007 # CDPATH= guards the cd, as at the top of this file
-      worktree=$(CDPATH= cd -- "$worktree" && pwd -P)
+      worktree=$(CDPATH= cd -- "$worktree" && pwd -P) || die "delete: cannot read $worktree"
       repo=$(git -C "$worktree" rev-parse --path-format=absolute --git-common-dir) ||
         die "delete: $worktree is no git worktree"
+      list=$(git -C "$repo" worktree list --porcelain) || die "delete: cannot list the worktrees of $repo"
+    else
+      # A missing path may be a wrong one: the worktree holding --branch is
+      # the thread's, and it is checked in its place. None found means
+      # nothing proves the thread's work is safe, so nothing is removed.
+      list=$(git -C "$repo" worktree list --porcelain) || die "delete: cannot list the worktrees of $repo"
+      found=""
+      [ -z "$branch" ] || found=$(printf '%s\n' "$list" |
+        awk -v b="branch refs/heads/$branch" '/^worktree /{ p = $0; sub(/^worktree /, "", p) } $0 == b { print p; exit }')
+      if [ -n "$found" ]; then
+        worktree=$found
+      elif [ -n "$branch" ]; then
+        die "delete: kept thread $id and branch $branch: no worktree at $worktree, and none has $branch checked out to check"
+      fi
+    fi
+    if [ -d "$worktree" ]; then
       # Refused before the adapter is called: a dirty or locked worktree keeps
-      # the thread, the worktree and the branch all in place.
-      [ -z "$(git -C "$worktree" status --porcelain)" ] ||
+      # the thread, the worktree and the branch all in place. A status git
+      # cannot read is never taken for a clean one.
+      dirty=$(git -C "$worktree" status --porcelain) ||
+        die "delete: kept worktree $worktree, its thread and its branch: git status failed"
+      [ -z "$dirty" ] ||
         die "delete: kept worktree $worktree, its thread and its branch: it carries uncommitted changes"
-      if git -C "$repo" worktree list --porcelain |
-        awk -v wt="$worktree" '$1 == "worktree" { p = $2 } p == wt && $1 == "locked" { f = 1 } END { exit !f }'; then
+      if printf '%s\n' "$list" |
+        awk -v wt="$worktree" '/^worktree /{ p = $0; sub(/^worktree /, "", p) } p == wt && $1 == "locked" { f = 1 } END { exit !f }'; then
         die "delete: kept worktree $worktree, its thread and its branch: the worktree is locked"
       fi
     fi
@@ -323,7 +365,8 @@ delete_thread() {
     # update-ref consults no HEAD (git branch -d judges against the primary
     # checkout's), so it must refuse a branch checked out elsewhere itself; the
     # old value makes it a compare-and-swap against a branch moved since.
-    if git -C "$repo" worktree list --porcelain | grep -qxF "branch refs/heads/$branch"; then
+    list=$(git -C "$repo" worktree list --porcelain) || die "delete: kept branch $branch: cannot list the worktrees of $repo"
+    if printf '%s\n' "$list" | grep -qxF "branch refs/heads/$branch"; then
       die "delete: kept branch $branch: it is checked out in another worktree"
     fi
     git -C "$repo" update-ref -d "refs/heads/$branch" "$sha" ||
