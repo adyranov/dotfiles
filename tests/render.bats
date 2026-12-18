@@ -1200,10 +1200,14 @@ ship_row() {
   [ "$(ship_row "$file" reviewer 4)" = high ] \
     || fail "the reviewer row is not the pi mapping's thinking level: $(grep '^| `reviewer`' "$file")"
 
-  # The start is one dispatcher call carrying the row's flags and its own branch.
-  grep -qF -- 'ship-app spawn --role <role> --harness <harness> --model <model> --effort <effort>' "$file" \
+  # The start is one assembled dispatcher call carrying the row's route, with
+  # the ticket's branch <feature>/<NN> riding the --ticket it is passed.
+  grep -qF -- 'ship-app spawn --role <role> --ticket <file> --spec <file>' "$file" \
+    || fail "the spawn is not the assembled form: $(grep -n 'ship-app spawn' "$file")"
+  grep -qF -- '--harness <harness> --model <model> --effort <effort>' "$file" \
     || fail "the spawn does not carry the route flags: $(grep -n 'ship-app spawn' "$file")"
-  grep -qF -- '--branch ship/<ticket>' "$file" || fail "the spawn does not name the ticket's branch"
+  grep -qF "on the ticket's branch — \`<feature>/<NN>\`" "$file" \
+    || fail "the spawn does not name the ticket's branch"
 
   # The verdicts arrive in the schema rather than in prose.
   grep -qF -- '--schema-file' "$file" || fail "no thread gets an output schema"
@@ -1217,7 +1221,7 @@ ship_row() {
   # The forced removal is gone: what will not come off cleanly is reported, never forced.
   ! grep -qF 'git worktree remove --force <gate worktree>' "$file" \
     || fail "the gate worktree removal is forced again: $(grep -n 'remove --force' "$file")"
-  grep -qF 'ship/<ticket>-r1' "$file" || fail 'a repair does not branch ship/<ticket>-r1'
+  grep -qF '<feature>/<NN>-r1' "$file" || fail 'a repair does not branch <feature>/<NN>-r1'
   grep -qF 'git merge --abort' "$file" || fail "a merge conflict leaves the tree dirty"
   grep -qF 'gh pr create --draft --base <base> --head <branch>' "$file" \
     || fail "the PR step is not the exact draft command"
