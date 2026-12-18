@@ -1868,6 +1868,7 @@ PY
   [ "$(cat "$out/claude-2.json")" = "$pretty" ] || fail "an already-matching .claude.json was rewritten: $(diff <(printf '%s\n' "$pretty") "$out/claude-2.json")"
 }
 
+# bats test_tags=slow
 @test "harness modify_ templates keep user keys, enforce managed keys and drop denied keys" {
   local out="$BATS_TEST_TMPDIR/modify"
   mkdir -p "$out"

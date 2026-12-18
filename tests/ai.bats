@@ -252,6 +252,7 @@ bats_require_minimum_version 1.5.0
   [ "$status" -ne 0 ] || fail "expected an unknown agent subcommand to fail"
 }
 
+# bats test_tags=slow
 @test "the agy guard blocks a destructive command and denies instead of failing open" {
   require_cmd node
   require_cmd dcg ai
@@ -306,6 +307,7 @@ bats_require_minimum_version 1.5.0
     || fail "a failing guard did not come back as a deny: $output"
 }
 
+# bats test_tags=slow
 @test "agent agy refuses to start unless hooks.json runs the guard wrapper" {
   require_cmd node
   require_cmd jq
@@ -342,6 +344,7 @@ bats_require_minimum_version 1.5.0
   [[ "$output" == *"agy argv"* ]] || fail "the launcher did not reach agy: $output"
 }
 
+# bats test_tags=slow
 @test "the agy guard reads args.Path and denies its hooks file and AGENTS.md while allowing a scratch path" {
   require_cmd node
   local guard="$REPO_ROOT/home/private_dot_config/exact_dcg/agy-guard.mjs"
@@ -372,6 +375,7 @@ bats_require_minimum_version 1.5.0
   [ -z "$output" ] || fail "the guard answered an unrelated write with a verdict: $output"
 }
 
+# bats test_tags=slow
 @test "agent agy refuses a hooks.json whose managed block drifted from the manifest" {
   require_cmd node
   require_cmd jq
@@ -412,6 +416,7 @@ bats_require_minimum_version 1.5.0
   [[ "$output" == *"agy argv"* ]] || fail "the launcher did not reach agy: $output"
 }
 
+# bats test_tags=slow
 @test "the codex guard blocks a destructive command and a protected patch and answers nothing on a benign call" {
   require_cmd node
   require_cmd dcg ai
@@ -468,6 +473,7 @@ bats_require_minimum_version 1.5.0
     || fail "a failing guard did not come back as a block: $output"
 }
 
+# bats test_tags=slow
 @test "agent codex refuses to start unless config.toml runs the guard wrapper" {
   require_cmd node
   launcher_fixture
@@ -503,6 +509,7 @@ bats_require_minimum_version 1.5.0
   [[ "$output" == *"codex argv"* ]] || fail "the launcher did not reach codex: $output"
 }
 
+# bats test_tags=slow
 @test "agent codex rewrites --thinking to codex's reasoning-effort override" {
   require_cmd node
   launcher_fixture
@@ -855,6 +862,7 @@ launch_unsandboxed() {
     "$REPO_ROOT/home/private_dot_local/exact_bin/executable_agent" "$@"
 }
 
+# bats test_tags=slow
 @test "agent pi grants bb's bridge socket to the sandbox" {
   launcher_fixture
   local dir="$BATS_TEST_TMPDIR/bridge" sock
@@ -958,6 +966,7 @@ STUB
     || fail "the non-repo launch did not reach pi with its guard extension: $output"
 }
 
+# bats test_tags=slow
 @test "agent pi treats a --version probe as a launch once it carries arguments" {
   launcher_fixture
   local daemon_cwd="$BATS_TEST_TMPDIR/home/bb-cwd"
@@ -1503,6 +1512,7 @@ agent_ssh_run() {
   [ -z "$output" ] || fail "--list printed a missing directory: $output"
 }
 
+# bats test_tags=slow
 @test "the codex guard checks a patch's Move to target and fails closed on unreadable payloads" {
   require_cmd node
   require_cmd dcg ai
@@ -1544,6 +1554,7 @@ agent_ssh_run() {
   [ -z "$output" ] || fail "the guard answered a benign command: $output"
 }
 
+# bats test_tags=slow
 @test "the shared role brief is the one body every harness renders under its frontmatter" {
   local out="$BATS_TEST_TMPDIR/rolebrief" role
   mkdir -p "$out"

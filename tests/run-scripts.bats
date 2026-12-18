@@ -27,6 +27,7 @@ ubuntu|app_apt_repo|apt-get install
 MARKERS
 }
 
+# bats test_tags=slow
 @test "the merged bootstrap script carries both halves of every distro" {
   local out="$BATS_TEST_TMPDIR/merged" row name override boot_marker install_marker
   mkdir -p "$out"
@@ -50,6 +51,7 @@ MARKERS
   done < <(merged_markers)
 }
 
+# bats test_tags=slow
 @test "a bootstrap-only input change re-renders the merged darwin script" {
   local out="$BATS_TEST_TMPDIR/merged-darwin" off on
   mkdir -p "$out"
