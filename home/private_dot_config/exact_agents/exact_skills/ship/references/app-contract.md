@@ -26,25 +26,29 @@ this contract; nothing else in the skill folder changes.
 | Verb | Contract |
 | --- | --- |
 | `detect` | exit 0 when this session runs inside the app or its daemon answers. On failure print, on stderr, the command that starts the daemon — the app's own documented command, never a guessed verb. |
-| `spawn --role R --ticket T --spec S [--harness H --model M --effort E --base B --schema-file F] [--repair n]` | build the prompt, start the thread in a new worktree, print the thread id as the only stdout line. |
+| `spawn --role R --ticket T --spec S [--harness H --model M --effort E --base B --schema-file F --context-file C] [--repair n]` | build the prompt, start the thread in a new worktree, print the thread id as the only stdout line. `checker` and `reviewer` derive no branch: the thread starts at `--base`, or at the ticket's branch when no base is given. |
 | `spawn --role R --prompt-file F [--title T --branch N --harness H --model M --effort E --base B --schema-file S]` | the escape hatch: the prompt file, title and branch are given, nothing is assembled. |
 | `model <id>` | print the model the thread actually runs — a route read back, never the one that was asked for. Non-zero when the thread reports none. |
 | `wait <id> --timeout S` | exit 0 when the thread is idle; non-zero on error or timeout. `S` is seconds. |
 | `output <id>` | print the thread's final text. |
 | `stop <id>` | cancel a running thread. |
-| `delete <id> [--worktree P] [--branch N] [--base B]` | remove the thread permanently, no prompt, then its worktree `P` with a plain `git worktree remove` — a worktree git refuses, dirty or locked, is kept with its branch and the verb fails naming it. Branch `N` is removed only when merged into `B`, and that judgment requires `B` — no checkout's HEAD stands in for it. A branch `git worktree list --porcelain` shows checked out elsewhere is kept; otherwise `git update-ref -d` deletes the ref against the commit judged, so a branch moved since is kept. Without `B` the branch is kept, and so is any unmerged one. It never runs `git worktree prune`. |
+| `delete <id> [--worktree P] [--branch N] [--base B]` | remove the thread permanently, no prompt, then its worktree `P` — and only when `P` still stands, so a worktree the app already removed does not abort the branch cleanup — with a plain `git worktree remove`. Before the adapter is called, a `P` carrying uncommitted changes or locked is refused with a non-zero exit: the thread, the worktree and the branch are all kept. A worktree `git worktree remove` then refuses is kept with its branch and the verb fails naming it. Branch `N` is removed only when merged into `B`, and that judgment requires `B` — no checkout's HEAD stands in for it. A branch `git worktree list --porcelain` shows checked out elsewhere is kept; otherwise `git update-ref -d` deletes the ref against the commit judged, so a branch moved since is kept. Without `B` the branch is kept, and so is any unmerged one. It never runs `git worktree prune`. |
 | `ask-parent --message-file F` | send the message in `F` to this thread's parent, for a thread that needs a decision. Fail non-zero naming the reason when no parent can be found. |
 
 `ship-app spawn` assembles the prompt itself, in this order: the shared Role
-Brief body, the ticket file's text, then a line `Spec: <path>` naming the spec
-as given. The brief is `<role>.md` under `SHIP_ROLES_DIR`, defaulting to
+Brief body, the ticket file's text, optionally an `## Orchestrator notes`
+section carrying the `--context-file` content, then a line `Spec: <path>`
+naming the spec as given. The brief is `<role>.md` under `SHIP_ROLES_DIR`, defaulting to
 `~/.config/agents/roles`; a missing brief or ticket is a refusal, never a
 thread with an invented role. The thread is titled `<role> <NN>: <ticket
 title>`, where `NN` is the leading number of the ticket file's name and the
 title is its H1 with that `NN:` prefix stripped; the branch is
 `<feature>/<NN>`, or `<feature>/<NN>-r<n>` with `--repair n`, where `<feature>`
 is the ticket's grandparent directory — the feature directory that carries
-`issues/`.
+`issues/`. The read-only roles `checker` and `reviewer` derive no branch: their
+thread starts at `--base` — the gated commit for a reviewer — or at the
+ticket's branch when no base is given, and no branch-switch instruction rides
+the prompt.
 
 App selection in `ship-app`, in order: `SHIP_APP` when set; else the adapter
 whose env marker this session carries (`PASEO_AGENT_ID` → paseo,
@@ -69,9 +73,16 @@ messages.
   `--output-schema` taking the schema file path, `--env SHIP_APP=paseo`,
   `--label role=<role>` and `--label ship-run=$SHIP_RUN_ID`, and
   `--new-workspace worktree --worktree-mode branch-off --new-branch <N>` with
-  `--base refs/heads/<B>`. `-q` prints the id alone. Every option is passed
-  only when given: no harness means no `--provider`, no branch means no
-  worktree flags, no base means paseo's own default.
+  `--base refs/heads/<B>` for a bare branch `<B>`; a `refs/*` base or a hex
+  object id (the gated sha) passes through unchanged. Inside a Paseo session the orchestrator's own agent
+  id is forwarded as `--env PASEO_PARENT_ID=$PASEO_AGENT_ID`, so the thread's
+  `ask-parent` reaches its parent. Paseo has no detached worktree mode, and
+  `checkout-branch` on the ticket branch collides with the worker's checkout
+  of the same branch, which git refuses: a spawn with a base and no branch — a
+  read-only role — still branches off, `--worktree-mode branch-off --new-branch
+  <base>-<role>`, a throwaway branch at the base. `-q` prints the id alone. Every option is
+  passed only when given: no harness means no `--provider`, no branch means no
+  branch-off flags, no base means paseo's own default.
 - `model`: `paseo inspect --json`, falling back to the last 40 log lines —
   inspect has carried no model field on every release seen so far.
 - `wait`/`stop`/`delete` map to `paseo wait/stop/delete`; `output` is the last
@@ -87,11 +98,15 @@ messages.
 - `spawn`: `bb thread spawn --json --new-environment worktree --parent-self
   --parent-notifications auto --permission-mode full` with `--title`,
   `--prompt-file`, `--provider` for the harness, `--model`,
-  `--reasoning-level` for effort, `--base-branch refs/heads/<B>` and
-  `--project "$BB_PROJECT_ID"` when those are set. The id is `.id` of the
-  JSON. `--parent-self` and `--permission-mode full` are what make
-  `ask-parent` and an unattended worker work at all; `--project` is what bb
-  refuses the spawn without.
+  `--reasoning-level` for effort, `--base-branch refs/heads/<B>` (a `refs/*`
+  base or a hex object id passes through unchanged) and
+  `--permission-mode full`, which is what keeps an unattended worker from
+  stopping on approvals. The id is `.id` of the JSON. An unset `BB_PROJECT_ID`
+  fails the spawn early — bb refuses it without a project — telling the
+  operator to run from a bb thread or set the variable. `--parent-self` and
+  `--parent-notifications auto`, what make `ask-parent` reach a parent at all,
+  ride only when `BB_THREAD_ID` is set: outside a bb thread there is no parent
+  to reach.
 - bb refuses `--base-branch` alongside `--environment-provider`, so the
   worktree comes from `--new-environment worktree` — which names the branch
   itself. The named branch therefore reaches the thread as a prompt

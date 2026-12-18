@@ -21,6 +21,12 @@ detect() {
 }
 
 spawn() {
+  # bb refuses the spawn without a project, and the parent wiring needs a
+  # thread to parent to: neither can be guessed outside a bb thread.
+  [ -n "${BB_PROJECT_ID:-}" ] || {
+    printf 'bb: BB_PROJECT_ID is unset: run ship from a bb thread, or set BB_PROJECT_ID\n' >&2
+    return 1
+  }
   harness=""
   model=""
   effort=""
@@ -86,7 +92,13 @@ spawn() {
     effort=""
   }
   # A bare branch resolves remote-first; the local integration HEAD is the base.
-  [ -z "$base" ] || case $base in refs/*) base_ref=$base ;; *) base_ref=refs/heads/$base ;; esac
+  # A ref or an object id (the gated sha) passes through unchanged.
+  if [ -n "$base" ]; then
+    case $base in
+    refs/*) base_ref=$base ;;
+    *) if printf '%s' "$base" | grep -Eqx '[0-9a-f]{7,40}'; then base_ref=$base; else base_ref=refs/heads/$base; fi ;;
+    esac
+  fi
 
   prompt=$prompt_file
   if [ -n "$branch" ] || [ -n "$schema_file" ]; then
@@ -125,14 +137,16 @@ spawn() {
     esac
   fi
   # --base-branch is refused alongside --environment-provider, so the worktree
-  # comes from --new-environment worktree instead. The thread parents to this
-  # one and answers with full permissions, so ship-app ask-parent has a parent
-  # to reach and the worker is not stopped on approvals.
+  # comes from --new-environment worktree instead. The thread answers with
+  # full permissions, so the worker is not stopped on approvals; the parent
+  # wiring rides only when this session is itself a bb thread, for there is no
+  # parent to reach outside one.
   set -- thread spawn --json --prompt-file "$prompt" \
     --new-environment worktree \
-    --parent-self --parent-notifications auto \
-    --permission-mode full
-  [ -z "${BB_PROJECT_ID:-}" ] || set -- "$@" --project "$BB_PROJECT_ID"
+    --permission-mode full \
+    --project "$BB_PROJECT_ID"
+  [ -z "${BB_THREAD_ID:-}" ] ||
+    set -- "$@" --parent-self --parent-notifications auto
   [ -z "$title" ] || set -- "$@" --title "$title"
   [ -z "$provider" ] || set -- "$@" --provider "$provider"
   [ -z "$base" ] || set -- "$@" --base-branch "$base_ref"

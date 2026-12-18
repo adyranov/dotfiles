@@ -87,7 +87,13 @@ spawn() {
     effort=""
   }
   # A bare branch resolves remote-first; the local integration HEAD is the base.
-  [ -z "$base" ] || case $base in refs/*) base_ref=$base ;; *) base_ref=refs/heads/$base ;; esac
+  # A ref or an object id (the gated sha) passes through unchanged.
+  if [ -n "$base" ]; then
+    case $base in
+    refs/*) base_ref=$base ;;
+    *) if printf '%s' "$base" | grep -Eqx '[0-9a-f]{7,40}'; then base_ref=$base; else base_ref=refs/heads/$base; fi ;;
+    esac
+  fi
 
   set -- run --no-wait -q
   [ -z "$title" ] || set -- "$@" --title "$title"
@@ -96,10 +102,23 @@ spawn() {
   [ -z "$effort" ] || set -- "$@" --thinking "$effort"
   [ -z "$role" ] || set -- "$@" --label "role=$role"
   set -- "$@" --env "SHIP_APP=paseo"
+  # The orchestrator's own agent id is this thread's parent: forwarding it is
+  # what makes the thread's ask-parent reach back.
+  [ -z "${PASEO_AGENT_ID:-}" ] || set -- "$@" --env "PASEO_PARENT_ID=$PASEO_AGENT_ID"
   [ -z "${SHIP_RUN_ID:-}" ] || set -- "$@" --label "ship-run=$SHIP_RUN_ID"
   if [ -n "$branch" ]; then
     set -- "$@" --new-workspace worktree --worktree-mode branch-off \
       --new-branch "$branch"
+  elif [ -n "$base" ]; then
+    # A read-only role takes no branch of its own. Paseo has no detached mode,
+    # and checkout-branch on the ticket branch collides with the worker's
+    # checkout of it, which git refuses: branch off the base onto a throwaway.
+    [ -n "$role" ] || {
+      printf 'paseo: spawn with a base and no branch needs --role to name it\n' >&2
+      return 2
+    }
+    set -- "$@" --new-workspace worktree --worktree-mode branch-off \
+      --new-branch "${base#refs/heads/}-$role"
   fi
   [ -z "$base" ] || set -- "$@" --base "$base_ref"
   [ -z "$schema_file" ] || set -- "$@" --output-schema "$schema_file"

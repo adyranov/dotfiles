@@ -106,6 +106,7 @@ spawn_thread() {
   schema_file=""
   branch=""
   title=""
+  context_file=""
   while [ $# -gt 0 ]; do
     case $1 in
     --role)
@@ -156,17 +157,26 @@ spawn_thread() {
       title=$2
       shift 2
       ;;
+    --context-file)
+      context_file=$2
+      shift 2
+      ;;
     *)
       die "spawn: unknown option $1"
       ;;
     esac
   done
 
+  [ -z "$context_file" ] || [ -z "$prompt_file" ] ||
+    die "spawn: --context-file rides the assembled prompt; --prompt-file skips assembly"
+
   if [ -z "$prompt_file" ]; then
     [ -n "$role" ] && [ -n "$ticket" ] && [ -n "$spec" ] ||
       die "spawn needs --role, --ticket and --spec, or --prompt-file as the escape hatch"
     [ -f "$ticket" ] || die "spawn: no ticket file at $ticket"
     [ -f "$spec" ] || die "spawn: no spec file at $spec"
+    [ -z "$context_file" ] || [ -f "$context_file" ] ||
+      die "spawn: no context file at $context_file"
     if [ -n "$repair" ]; then
       case $repair in *[!0-9]*) die "spawn: --repair needs a number" ;; esac
     fi
@@ -187,8 +197,18 @@ spawn_thread() {
     feature=$(cd "$feature_dir" && pwd) || die "spawn: cannot read the feature directory $feature_dir"
     feature_name=${feature##*/}
 
-    branch="$feature_name/$nn"
-    [ -z "$repair" ] || branch="$branch-r$repair"
+    # checker and reviewer get no branch of their own: the thread starts at
+    # --base — the gated commit for a reviewer — or at the ticket's branch,
+    # and no branch-switch instruction rides the prompt.
+    case $role in
+    checker | reviewer)
+      [ -n "$base" ] || base="$feature_name/$nn"
+      ;;
+    *)
+      branch="$feature_name/$nn"
+      [ -z "$repair" ] || branch="$branch-r$repair"
+      ;;
+    esac
     title="$role $nn: $ticket_title"
 
     roles_dir=${SHIP_ROLES_DIR:-${HOME:?}/.config/agents/roles}
@@ -201,6 +221,10 @@ spawn_thread() {
       cat "$brief"
       printf '\n\n'
       cat "$ticket"
+      if [ -n "$context_file" ]; then
+        printf '\n## Orchestrator notes\n\n'
+        cat "$context_file"
+      fi
       printf '\nSpec: %s\n' "$spec"
     } >"$prompt_file"
   fi
@@ -252,9 +276,22 @@ delete_thread() {
 
   repo=$PWD
   if [ -n "$worktree" ]; then
-    [ -d "$worktree" ] || die "delete: no worktree at $worktree"
-    repo=$(git -C "$worktree" rev-parse --path-format=absolute --git-common-dir) ||
-      die "delete: $worktree is no git worktree"
+    # A worktree the app already removed is absent here: its checks and its
+    # removal are both skipped, and the branch judgment rides this session's repo.
+    if [ -d "$worktree" ]; then
+      # shellcheck disable=SC1007 # CDPATH= guards the cd, as at the top of this file
+      worktree=$(CDPATH= cd -- "$worktree" && pwd -P)
+      repo=$(git -C "$worktree" rev-parse --path-format=absolute --git-common-dir) ||
+        die "delete: $worktree is no git worktree"
+      # Refused before the adapter is called: a dirty or locked worktree keeps
+      # the thread, the worktree and the branch all in place.
+      [ -z "$(git -C "$worktree" status --porcelain)" ] ||
+        die "delete: kept worktree $worktree, its thread and its branch: it carries uncommitted changes"
+      if git -C "$repo" worktree list --porcelain |
+        awk -v wt="$worktree" '$1 == "worktree" { p = $2 } p == wt && $1 == "locked" { f = 1 } END { exit !f }'; then
+        die "delete: kept worktree $worktree, its thread and its branch: the worktree is locked"
+      fi
+    fi
   fi
 
   # The branch is judged before anything is removed, so a branch that will
@@ -274,8 +311,10 @@ delete_thread() {
 
   "$adapter" delete "$id" || die "delete: the app refused to delete thread $id"
 
-  if [ -n "$worktree" ]; then
-    # No force flag: a refusal is a leftover to report, never work to discard.
+  # The app may already have removed the worktree with the thread: remove only
+  # what still stands, so the branch cleanup below is never aborted. No force
+  # flag: a refusal is a leftover to report, never work to discard.
+  if [ -n "$worktree" ] && [ -d "$worktree" ]; then
     err=$(git -C "$repo" worktree remove "$worktree" 2>&1) ||
       die "delete: kept worktree $worktree and its branch: $err"
   fi
