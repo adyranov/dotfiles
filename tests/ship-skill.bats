@@ -375,3 +375,66 @@ ticket body line'
   ! git -C "$repo" show-ref --verify --quiet refs/heads/my-feature/04 \
     || fail "the merged branch survived the delete"
 }
+
+# The rendered skill is what every orchestrating harness reads: it names nothing
+# of the dotfiles that install it, and each round-6 decision sits in one place.
+SHIP_SKILL_TMPL="$REPO_ROOT/home/private_dot_config/exact_agents/exact_skills/ship/SKILL.md.tmpl"
+
+@test "the rendered ship skill names no dotfiles, no chezmoi and no retired ship branch" {
+  local file="$BATS_TEST_TMPDIR/ship-generic.md"
+  render_with_data "$SHIP_SKILL_TMPL" "$file" '{"toolchains":{"agy":true}}'
+  ! grep -nE 'chezmoi|dotfiles|mise run check|ship/<ticket>' "$file" \
+    || fail "the rendered skill names the dotfiles or a retired branch: $(grep -nE 'chezmoi|dotfiles|mise run check|ship/<ticket>' "$file")"
+}
+
+@test "the rendered ship skill states routes, escalation, ask-parent, CI, no stacking and Lanes" {
+  local file="$BATS_TEST_TMPDIR/ship-decisions.md"
+  render_with_data "$SHIP_SKILL_TMPL" "$file" '{"toolchains":{"agy":true}}'
+
+  # Routes: one precedence, a model accepted through its harness, and the
+  # reviewer kept out of the worker's model family.
+  grep -qF "the operator's per-run override beats the orchestrator's choice, which beats the role's default row" "$file" \
+    || fail "the route precedence is not stated"
+  grep -qF '`role=harness:model` is accepted when that harness lists the model' "$file" \
+    || fail "harness:model is not accepted when that harness lists the model"
+  grep -qF 'The reviewer is never in the worker'"'"'s model family' "$file" \
+    || fail "the reviewer-family rule is missing"
+
+  # Escalation is not a role: one repair, then the same role on the orchestrator's
+  # own model, then the operator.
+  grep -qF 'Escalation is not a role' "$file" || fail "escalation is not stated as no-role"
+  grep -qF "the same role runs once more on the orchestrator's own model" "$file" \
+    || fail "the escalated attempt is not the same role on the orchestrator's model"
+  grep -qF 'one repair plus one escalated attempt per stage' "$file" \
+    || fail "the cap does not count the escalated attempt"
+  grep -qF 'asks the operator' "$file" || fail "the run does not stop at the operator"
+
+  # Threads never open dialogs: the decision rides ask-parent and the thread ends
+  # blocked for the orchestrator to answer or escalate.
+  grep -qF 'Threads never open dialogs' "$file" || fail "the no-dialog rule is missing"
+  grep -qF 'ship-app ask-parent --message-file <file>' "$file" \
+    || fail "a decision does not ride ask-parent"
+  grep -qF 'ends blocked' "$file" || fail "a thread that asks does not end blocked"
+
+  # CI: the optional line read like Gate:, the workflow dispatched on the pushed
+  # branch, the PR's checks as the fallback, a red cell inside the repair cap.
+  grep -qF '`CI: <workflow file>`' "$file" || fail "the CI line is not named"
+  grep -qF 'gh workflow run <file> --ref <branch>' "$file" \
+    || fail "the CI workflow is not dispatched on the pushed branch"
+  grep -qF 'waits for the checks the draft PR triggers' "$file" \
+    || fail "an absent CI line does not fall back to the PR's checks"
+  grep -qF 'A red cell goes to a repair worker and counts against the cap' "$file" \
+    || fail "a red cell escapes the repair cap"
+
+  # No stacking, and the orchestrator stays out of the primary checkout.
+  grep -qF 'refuses to start when the base is not the default branch and the operator did not name it' "$file" \
+    || fail "stacking on an unnamed base is not refused"
+  grep -qF 'git rev-parse --git-common-dir' "$file" \
+    || fail "the primary-checkout refusal does not test the git dirs"
+  grep -qF 'agent -w <feature> <harness>' "$file" \
+    || fail "the refusal does not name the way to open a Lane"
+
+  # Spawning rides ship-app's assembled form; the ad hoc prompt is the escape hatch.
+  grep -qF 'ship-app spawn --role worker --ticket <root>/issues/<NN>-<slug>.md --spec <root>/spec.md' "$file" \
+    || fail "the worker spawn is not the assembled form"
+}
