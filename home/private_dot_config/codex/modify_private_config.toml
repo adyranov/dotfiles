@@ -1,7 +1,7 @@
 {{- /* chezmoi:modify-template */ -}}
-{{- /* Codex's $CODEX_HOME/config.toml: dotfiles own the sandbox posture and the DCG
-      hook; codex owns its state in the same file (hook trust under hooks.state,
-      [tui], [projects]), which survives an apply.
+{{- /* Codex's $CODEX_HOME/config.toml: dotfiles own the sandbox posture, the DCG
+      hook and the exa MCP server; codex owns its state in the same file (hook
+      trust under hooks.state, [tui], [projects]), which survives an apply.
       Codex's own sandbox is off: macOS Seatbelt cannot nest inside nono, so nono
       is the only sandbox and codex must not try to stack a second one.
       approval_policy "never" keeps codex from prompting inside a thread. */ -}}
@@ -21,13 +21,23 @@
 {{- /* A file that already matches is emitted as is: toToml sorts keys and indents
       nested tables, codex writes them flat, so re-serialising would show a diff
       after every codex save. */ -}}
-{{- $want := dict "s" "danger-full-access" "a" "never" "h" (omit $hooks "state") -}}
-{{- $have := dict "s" (get $cfg "sandbox_mode") "a" (get $cfg "approval_policy") "h" (omit (get $cfg "hooks" | default dict) "state") -}}
+{{- /* Exa is a tool codex calls as orchestrator: the stdio server from the shared
+      MCP catalog, its key arriving only as the nono phantom EXA_API_KEY. The
+      merge keeps every mcp_servers entry codex added itself. */ -}}
+{{- $srv := index .ai.mcp.servers "exa" -}}
+{{- $exa := dict "args" (get $srv "args" | default list) "command" $srv.command -}}
+{{- $haveMcp := dict -}}
+{{- if kindIs "map" (get $cfg "mcp_servers") -}}{{- $haveMcp = get $cfg "mcp_servers" -}}{{- end -}}
+{{- $wantMcp := fromJson (toJson $haveMcp) -}}
+{{- $_ := set $wantMcp "exa" $exa -}}
+{{- $want := dict "s" "danger-full-access" "a" "never" "h" (omit $hooks "state") "m" $wantMcp -}}
+{{- $have := dict "s" (get $cfg "sandbox_mode") "a" (get $cfg "approval_policy") "h" (omit (get $cfg "hooks" | default dict) "state") "m" $haveMcp -}}
 {{- if and (not (empty $cfg)) (eq (toJson $want) (toJson $have)) -}}
 {{-   .chezmoi.stdin -}}
 {{- else -}}
 {{-   $_ := set $cfg "sandbox_mode" "danger-full-access" -}}
 {{-   $_ := set $cfg "approval_policy" "never" -}}
 {{-   $_ := set $cfg "hooks" $hooks -}}
+{{-   $_ := set $cfg "mcp_servers" $wantMcp -}}
 {{-   $cfg | toToml -}}
 {{- end -}}
