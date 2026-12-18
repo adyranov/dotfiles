@@ -35,7 +35,10 @@ for a in "$@"; do
   prev=$a
 done
 case "$1" in
-status) exit "${SHIP_STUB_BB_UP:-1}" ;;
+status)
+  if [ "$2" = "--json" ]; then printf '{"thread":{"parentThreadId":"%s"}}\n' "${SHIP_STUB_BB_PARENT:-}"; fi
+  exit "${SHIP_STUB_BB_UP:-1}"
+  ;;
 thread)
   case "$2" in
   spawn) echo '{"id":"bstub-1"}' ;;
@@ -174,8 +177,13 @@ ship_log_has() { grep -qF -e "$1" "$BATS_TEST_TMPDIR/app.log" 2>/dev/null; }
   [[ "$log" == *"--reasoning-level high"* ]] || fail "the effort was not passed"
   [[ "$log" == *"--title ship-03"* ]] || fail "the title was not passed"
   [[ "$log" == *"--base-branch refs/heads/feat/x"* ]] || fail "the base was not passed"
-  [[ "$log" == *'"name":"ship/03"'* ]] || fail "the branch was not passed to the worktree environment"
-  [[ "$log" == *"--environment-provider git-worktree"* ]] || fail "the thread is not in a worktree environment"
+  [[ "$log" == *"--new-environment worktree"* ]] || fail "the thread is not in a bb worktree environment"
+  [[ "$log" == *"--parent-self"* ]] || fail "the thread has no parent for ask-parent to reach"
+  [[ "$log" == *"--parent-notifications auto"* ]] || fail "the parent is not woken on outcomes"
+  [[ "$log" == *"--permission-mode full"* ]] || fail "the thread does not run unattended"
+  [[ "$log" == *"--environment-provider"* ]] && fail "bb refuses --base-branch alongside --environment-provider: $log"
+  # bb names the worktree branch itself, so the named branch rides in the prompt.
+  ship_log_has "git switch -c ship/03" || fail "the named branch is not carried to the thread: $log"
 
   # bb has no native output schema: the prompt file it spawns from carries the
   # schema and the exact-JSON instruction the contract names. The stub records
@@ -223,4 +231,147 @@ ship_log_has() { grep -qF -e "$1" "$BATS_TEST_TMPDIR/app.log" 2>/dev/null; }
   [ "$status" -ne 0 ] || fail "an unknown harness was spawned: $output"
   [[ "$output" == *"unknown harness"* ]] || fail "the refusal does not name the harness: $output"
   ! ship_log_has "thread spawn" || fail "the unknown harness still spawned a thread: $(cat "$BATS_TEST_TMPDIR/app.log")"
+}
+
+# The ship-app ticket fixtures: a feature directory carrying issues/ and a
+# spec, and a role-brief directory standing in for ~/.config/agents/roles.
+ship_feature() {
+  local feature="$BATS_TEST_TMPDIR/$1"
+  mkdir -p "$feature/issues"
+  ship_write "$feature/issues/03-exa.md" '# 03: Exa everywhere
+
+ticket body line'
+  ship_write "$feature/spec.md" '# the spec'
+  mkdir -p "$BATS_TEST_TMPDIR/roles"
+  ship_write "$BATS_TEST_TMPDIR/roles/worker.md" 'WORKER BRIEF BODY'
+  printf '%s\n%s\n' "$feature/issues/03-exa.md" "$feature/spec.md"
+}
+
+@test "ship-app spawn assembles the brief, the ticket and the spec path, and names the thread" {
+  ship_stub_bin
+  export SHIP_APP=bb SHIP_STUB_BB_UP=0 BB_PROJECT_ID=proj-1
+  local ticket spec
+  { read -r ticket; read -r spec; } < <(ship_feature my-feature)
+  export SHIP_ROLES_DIR="$BATS_TEST_TMPDIR/roles"
+
+  ship_app spawn --role worker --ticket "$ticket" --spec "$spec" --harness pi --base feat/x
+  [ "$status" -eq 0 ] || fail "the assembled spawn failed: $output"
+  [ "$output" = "bstub-1" ] || fail "spawn did not print the thread id: $output"
+  local log
+  log="$(cat "$BATS_TEST_TMPDIR/app.log")"
+  ship_log_has "--title worker 03: Exa everywhere" \
+    || fail "the thread is not titled <role> <NN>: <ticket title>: $log"
+  ship_log_has "--project proj-1" || fail "bb was spawned without --project: $log"
+  ship_log_has "--provider pi" || fail "the harness was not passed: $log"
+  ship_log_has "--base-branch refs/heads/feat/x" || fail "the base was not passed: $log"
+  ship_log_has 'prompt-content: WORKER BRIEF BODY' \
+    || fail "the prompt does not open with the role brief body: $log"
+  ship_log_has "ticket body line" || fail "the ticket is not in the prompt: $log"
+  ship_log_has "Spec: $spec" || fail "the prompt does not name the spec path: $log"
+  ship_log_has "git switch -c my-feature/03" \
+    || fail "the branch <feature>/<NN> is not carried to the thread: $log"
+
+  # A repair names its own branch and needs no base of its own.
+  ship_clear_log
+  ship_app spawn --role worker --ticket "$ticket" --spec "$spec" --repair 1
+  [ "$status" -eq 0 ] || fail "the repair spawn failed: $output"
+  ship_log_has "git switch -c my-feature/03-r1" \
+    || fail "the repair branch is not <feature>/<NN>-r<n>: $(cat "$BATS_TEST_TMPDIR/app.log")"
+
+  # A missing role brief is a refusal, never a thread with an invented role.
+  ship_clear_log
+  export SHIP_ROLES_DIR="$BATS_TEST_TMPDIR/no-roles"
+  ship_app spawn --role worker --ticket "$ticket" --spec "$spec"
+  [ "$status" -ne 0 ] || fail "a thread started without its role brief: $output"
+  [[ "$output" == *"no role brief"* ]] || fail "the refusal does not name the missing brief: $output"
+  ! ship_log_has "thread spawn" || fail "the refused spawn still reached bb: $(cat "$BATS_TEST_TMPDIR/app.log")"
+}
+
+@test "the paseo spawn receives the assembled prompt, the derived title and branch" {
+  ship_stub_bin
+  export SHIP_APP=paseo SHIP_STUB_PASEO_UP=0
+  local ticket spec
+  { read -r ticket; read -r spec; } < <(ship_feature paseo-feature)
+  export SHIP_ROLES_DIR="$BATS_TEST_TMPDIR/roles"
+
+  ship_app spawn --role worker --ticket "$ticket" --spec "$spec" --harness pi --base feat/x
+  [ "$status" -eq 0 ] || fail "the assembled spawn failed: $output"
+  [ "$output" = "pstub-1" ] || fail "spawn did not print the thread id: $output"
+  local log
+  log="$(cat "$BATS_TEST_TMPDIR/app.log")"
+  ship_log_has "--title worker 03: Exa everywhere" || fail "the title is not derived: $log"
+  ship_log_has "--new-branch paseo-feature/03" || fail "the branch is not <feature>/<NN>: $log"
+  ship_log_has "--base refs/heads/feat/x" || fail "the base was not passed: $log"
+  ship_log_has "WORKER BRIEF BODY" || fail "the prompt does not open with the role brief: $log"
+  ship_log_has "ticket body line" || fail "the ticket is not in the prompt: $log"
+  ship_log_has "Spec: $spec" || fail "the prompt does not name the spec path: $log"
+}
+
+@test "ask-parent messages the parent in each app and refuses with a reason when there is none" {
+  ship_stub_bin
+  local msg="$BATS_TEST_TMPDIR/msg.txt"
+  ship_write "$msg" "I need a decision"
+
+  export SHIP_APP=bb SHIP_STUB_BB_UP=0 SHIP_STUB_BB_PARENT=the-parent-1
+  ship_app ask-parent --message-file "$msg"
+  [ "$status" -eq 0 ] || fail "the bb ask-parent failed: $output"
+  ship_log_has "bb thread tell the-parent-1 --message-file $msg" \
+    || fail "the message did not reach the parent: $(cat "$BATS_TEST_TMPDIR/app.log")"
+
+  ship_clear_log
+  export SHIP_STUB_BB_PARENT=
+  ship_app ask-parent --message-file "$msg"
+  [ "$status" -ne 0 ] || fail "a thread with no parent asked anyway: $output"
+  [[ "$output" == *"no parent"* ]] || fail "the refusal does not name the reason: $output"
+  ! ship_log_has "thread tell" || fail "the refused ask still messaged: $(cat "$BATS_TEST_TMPDIR/app.log")"
+
+  export SHIP_APP=paseo SHIP_STUB_PASEO_UP=0 PASEO_PARENT_ID=pstub-parent
+  ship_app ask-parent --message-file "$msg"
+  [ "$status" -eq 0 ] || fail "the paseo ask-parent failed: $output"
+  ship_log_has "paseo send pstub-parent --prompt-file $msg" \
+    || fail "the message did not reach the parent: $(cat "$BATS_TEST_TMPDIR/app.log")"
+
+  ship_clear_log
+  unset PASEO_PARENT_ID
+  ship_app ask-parent --message-file "$msg"
+  [ "$status" -ne 0 ] || fail "a thread with no parent asked anyway: $output"
+  [[ "$output" == *"PASEO_PARENT_ID"* ]] || fail "the refusal does not name the reason: $output"
+}
+
+@test "delete removes the thread and its worktree, and only the merged branch" {
+  ship_stub_bin
+  export SHIP_APP=bb SHIP_STUB_BB_UP=0
+
+  local repo="$BATS_TEST_TMPDIR/repo"
+  mkdir -p "$repo"
+  git -C "$repo" init -q -b main
+  git -C "$repo" config user.email ship@example.invalid
+  git -C "$repo" config user.name ship
+  ship_write "$repo/file.txt" hello
+  git -C "$repo" add file.txt
+  git -C "$repo" commit -qm base
+  git -C "$repo" worktree add -q -b my-feature/03 "$BATS_TEST_TMPDIR/wt-unmerged"
+  git -C "$repo" worktree add -q -b my-feature/04 "$BATS_TEST_TMPDIR/wt-merged"
+  # A branch carrying its own commit is not merged into main.
+  ship_write "$BATS_TEST_TMPDIR/wt-unmerged/work.txt" wip
+  git -C "$BATS_TEST_TMPDIR/wt-unmerged" add work.txt
+  git -C "$BATS_TEST_TMPDIR/wt-unmerged" commit -qm wip
+
+  ship_app delete bstub-1 --worktree "$BATS_TEST_TMPDIR/wt-unmerged" \
+    --branch my-feature/03 --base main
+  [ "$status" -eq 0 ] || fail "the delete failed: $output"
+  ship_log_has "bb thread delete bstub-1 --yes" \
+    || fail "the thread was not deleted: $(cat "$BATS_TEST_TMPDIR/app.log")"
+  [ ! -e "$BATS_TEST_TMPDIR/wt-unmerged" ] || fail "the worktree survived the delete"
+  git -C "$repo" show-ref --verify --quiet refs/heads/my-feature/03 \
+    || fail "the unmerged branch was deleted"
+
+  # The second branch sits at main's tip: merged, so it goes with its worktree.
+  ship_clear_log
+  ship_app delete bstub-2 --worktree "$BATS_TEST_TMPDIR/wt-merged" \
+    --branch my-feature/04 --base main
+  [ "$status" -eq 0 ] || fail "the second delete failed: $output"
+  [ ! -e "$BATS_TEST_TMPDIR/wt-merged" ] || fail "the merged worktree survived the delete"
+  ! git -C "$repo" show-ref --verify --quiet refs/heads/my-feature/04 \
+    || fail "the merged branch survived the delete"
 }

@@ -87,15 +87,205 @@ choose_app() {
   exit 1
 }
 
+# spawn assembles the prompt itself — the shared Role Brief body, the ticket,
+# then a line naming the spec path — and names the thread after the ticket
+# file: title "<role> <NN>: <H1 title>", branch "<feature>/<NN>" (the ticket's
+# grandparent directory is the feature), "<feature>/<NN>-r<n>" for --repair n.
+# --prompt-file is the escape hatch: it skips assembly and takes --title and
+# --branch as given.
+spawn_thread() {
+  role=""
+  ticket=""
+  spec=""
+  repair=""
+  prompt_file=""
+  harness=""
+  model=""
+  effort=""
+  base=""
+  schema_file=""
+  branch=""
+  title=""
+  while [ $# -gt 0 ]; do
+    case $1 in
+    --role)
+      role=$2
+      shift 2
+      ;;
+    --ticket)
+      ticket=$2
+      shift 2
+      ;;
+    --spec)
+      spec=$2
+      shift 2
+      ;;
+    --repair)
+      repair=$2
+      shift 2
+      ;;
+    --prompt-file)
+      prompt_file=$2
+      shift 2
+      ;;
+    --harness)
+      harness=$2
+      shift 2
+      ;;
+    --model)
+      model=$2
+      shift 2
+      ;;
+    --effort)
+      effort=$2
+      shift 2
+      ;;
+    --base)
+      base=$2
+      shift 2
+      ;;
+    --schema-file)
+      schema_file=$2
+      shift 2
+      ;;
+    --branch)
+      branch=$2
+      shift 2
+      ;;
+    --title)
+      title=$2
+      shift 2
+      ;;
+    *)
+      die "spawn: unknown option $1"
+      ;;
+    esac
+  done
+
+  if [ -z "$prompt_file" ]; then
+    [ -n "$role" ] && [ -n "$ticket" ] && [ -n "$spec" ] ||
+      die "spawn needs --role, --ticket and --spec, or --prompt-file as the escape hatch"
+    [ -f "$ticket" ] || die "spawn: no ticket file at $ticket"
+    [ -f "$spec" ] || die "spawn: no spec file at $spec"
+    if [ -n "$repair" ]; then
+      case $repair in *[!0-9]*) die "spawn: --repair needs a number" ;; esac
+    fi
+    [ -z "$branch" ] && [ -z "$title" ] ||
+      die "spawn: --ticket derives --branch and --title; pass --prompt-file to give them"
+
+    ticket_name=${ticket##*/}
+    stem=${ticket_name%.md}
+    nn=${stem%%[!0-9]*}
+    [ -n "$nn" ] || die "spawn: ticket '$ticket_name' starts with no ticket number"
+
+    ticket_title=$(awk '/^# /{sub(/^# /, ""); print; exit}' "$ticket")
+    [ -n "$ticket_title" ] || die "spawn: ticket '$ticket_name' carries no H1 title"
+    ticket_title=$(printf '%s\n' "$ticket_title" | sed "s/^$nn:[[:space:]]*//")
+
+    feature_dir=$(dirname "$(dirname "$ticket")")
+    [ -d "$feature_dir" ] || die "spawn: no feature directory at $feature_dir"
+    feature=$(cd "$feature_dir" && pwd) || die "spawn: cannot read the feature directory $feature_dir"
+    feature_name=${feature##*/}
+
+    branch="$feature_name/$nn"
+    [ -z "$repair" ] || branch="$branch-r$repair"
+    title="$role $nn: $ticket_title"
+
+    roles_dir=${SHIP_ROLES_DIR:-${HOME:?}/.config/agents/roles}
+    brief="$roles_dir/$role.md"
+    [ -f "$brief" ] || die "spawn: no role brief for '$role' at $brief"
+
+    prompt_file=$(mktemp "${TMPDIR:-/tmp}/ship-app-prompt.XXXXXX") ||
+      die "spawn: cannot create the prompt file"
+    {
+      cat "$brief"
+      printf '\n\n'
+      cat "$ticket"
+      printf '\nSpec: %s\n' "$spec"
+    } >"$prompt_file"
+  fi
+
+  set -- spawn --prompt-file "$prompt_file"
+  [ -z "$role" ] || set -- "$@" --role "$role"
+  [ -z "$harness" ] || set -- "$@" --harness "$harness"
+  [ -z "$model" ] || set -- "$@" --model "$model"
+  [ -z "$effort" ] || set -- "$@" --effort "$effort"
+  [ -z "$base" ] || set -- "$@" --base "$base"
+  [ -z "$branch" ] || set -- "$@" --branch "$branch"
+  [ -z "$title" ] || set -- "$@" --title "$title"
+  [ -z "$schema_file" ] || set -- "$@" --schema-file "$schema_file"
+  exec "$adapter" "$@"
+}
+
+# delete removes the thread through the adapter, then its worktree and — only
+# when the branch is merged into the integration branch — the branch itself.
+# An unmerged branch is always kept. It never runs `git worktree prune`:
+# the app owns its own worktree records.
+delete_thread() {
+  id=${1:-}
+  [ -n "$id" ] || die "delete needs a thread id"
+  shift
+  worktree=""
+  branch=""
+  base=""
+  while [ $# -gt 0 ]; do
+    case $1 in
+    --worktree)
+      worktree=$2
+      shift 2
+      ;;
+    --branch)
+      branch=$2
+      shift 2
+      ;;
+    --base)
+      base=$2
+      shift 2
+      ;;
+    *)
+      die "delete: unknown option $1"
+      ;;
+    esac
+  done
+
+  "$adapter" delete "$id" || die "delete: the app refused to delete thread $id"
+
+  repo=$PWD
+  if [ -n "$worktree" ]; then
+    [ -d "$worktree" ] || die "delete: no worktree at $worktree"
+    repo=$(git -C "$worktree" rev-parse --path-format=absolute --git-common-dir) ||
+      die "delete: $worktree is no git worktree"
+    git -C "$repo" worktree remove --force "$worktree" ||
+      die "delete: git refused to remove the worktree $worktree"
+  fi
+
+  if [ -n "$branch" ]; then
+    if [ -z "$base" ]; then
+      base=$(git -C "$repo" symbolic-ref --short HEAD) ||
+        die "delete: HEAD is detached; pass --base to judge $branch merged"
+    fi
+    if git -C "$repo" show-ref --verify --quiet "refs/heads/$branch"; then
+      if git -C "$repo" merge-base --is-ancestor "$branch" "$base"; then
+        git -C "$repo" branch -D "$branch" || die "delete: git refused to delete branch $branch"
+      fi
+    fi
+  fi
+}
+
 verb=${1:-}
-[ -n "$verb" ] || die "usage: ship-app <detect|spawn|model|wait|output|stop|delete> ..."
+[ -n "$verb" ] || die "usage: ship-app <detect|spawn|model|wait|output|stop|delete|ask-parent> ..."
 shift
 
 case $verb in
-detect | spawn | model | wait | output | stop | delete) ;;
+detect | spawn | model | wait | output | stop | delete | ask-parent) ;;
 *) die "unknown verb '$verb'" ;;
 esac
 
 app=$(choose_app) || exit 1
 adapter=$(adapter_for "$app") || die "no adapter for $app"
-exec "$adapter" "$verb" "$@"
+
+case $verb in
+spawn) spawn_thread "$@" ;;
+delete) delete_thread "$@" ;;
+*) exec "$adapter" "$verb" "$@" ;;
+esac

@@ -72,8 +72,8 @@ spawn() {
       ;;
     esac
   done
-  [ -n "$harness" ] && [ -n "$prompt_file" ] && [ -n "$branch" ] && [ -n "$base" ] || {
-    printf 'bb: spawn needs at least --harness, --base, --branch and --prompt-file\n' >&2
+  [ -n "$prompt_file" ] || {
+    printf 'bb: spawn needs at least --prompt-file\n' >&2
     return 2
   }
   [ -f "$prompt_file" ] || {
@@ -86,37 +86,56 @@ spawn() {
     effort=""
   }
   # A bare branch resolves remote-first; the local integration HEAD is the base.
-  case $base in refs/*) base_ref=$base ;; *) base_ref=refs/heads/$base ;; esac
+  [ -z "$base" ] || case $base in refs/*) base_ref=$base ;; *) base_ref=refs/heads/$base ;; esac
 
   prompt=$prompt_file
-  if [ -n "$schema_file" ]; then
-    # bb has no native output schema: the schema rides in the prompt, and the
-    # reply is asked for as exactly that JSON.
+  if [ -n "$branch" ] || [ -n "$schema_file" ]; then
     tmp=$(mktemp)
     cat "$prompt_file" >"$tmp"
-    printf '\n\nReply with exactly this JSON and nothing else:\n%s\n' \
-      "$(cat "$schema_file")" >>"$tmp"
+    # bb's --new-environment worktree names its branch itself, so the named
+    # branch reaches the thread as an instruction to switch before editing.
+    if [ -n "$branch" ]; then
+      printf '\n\nBefore any edit, run git switch -c %s in this worktree: the worktree branch is named by bb, so the branch arrives as this instruction.\n' \
+        "$branch" >>"$tmp"
+    fi
+    if [ -n "$schema_file" ]; then
+      # bb has no native output schema: the schema rides in the prompt, and the
+      # reply is asked for as exactly that JSON.
+      printf '\n\nReply with exactly this JSON and nothing else:\n%s\n' \
+        "$(cat "$schema_file")" >>"$tmp"
+    fi
     trap 'rm -f "$tmp"' EXIT
     prompt=$tmp
   fi
 
   # bb's provider ids are not the harness names: agy is acp-antigravity and
   # claude is claude-code; pi and codex share their names. `bb provider list`
-  # is the source of truth.
-  case $harness in
-  agy) provider=acp-antigravity ;;
-  claude) provider=claude-code ;;
-  pi | codex) provider=$harness ;;
-  *)
-    printf 'bb: unknown harness %s (expected agy, claude, pi or codex)\n' "$harness" >&2
-    return 2
-    ;;
-  esac
-  set -- thread spawn --json --title "$title" --prompt-file "$prompt" \
-    --environment-provider git-worktree \
-    --environment-inputs "$(jq -cn --arg b "$branch" \
-      '{branch:{kind:"named",name:$b}}')" \
-    --base-branch "$base_ref" --provider "$provider"
+  # is the source of truth. No --harness means no --provider: bb remembers the
+  # project's own provider choice.
+  provider=""
+  if [ -n "$harness" ]; then
+    case $harness in
+    agy) provider=acp-antigravity ;;
+    claude) provider=claude-code ;;
+    pi | codex) provider=$harness ;;
+    *)
+      printf 'bb: unknown harness %s (expected agy, claude, pi or codex)\n' "$harness" >&2
+      return 2
+      ;;
+    esac
+  fi
+  # --base-branch is refused alongside --environment-provider, so the worktree
+  # comes from --new-environment worktree instead. The thread parents to this
+  # one and answers with full permissions, so ship-app ask-parent has a parent
+  # to reach and the worker is not stopped on approvals.
+  set -- thread spawn --json --prompt-file "$prompt" \
+    --new-environment worktree \
+    --parent-self --parent-notifications auto \
+    --permission-mode full
+  [ -z "${BB_PROJECT_ID:-}" ] || set -- "$@" --project "$BB_PROJECT_ID"
+  [ -z "$title" ] || set -- "$@" --title "$title"
+  [ -z "$provider" ] || set -- "$@" --provider "$provider"
+  [ -z "$base" ] || set -- "$@" --base-branch "$base_ref"
   [ -z "$model" ] || set -- "$@" --model "$model"
   [ -z "$effort" ] || set -- "$@" --reasoning-level "$effort"
   "$BB_BIN" "$@" | jq -er '.id'
@@ -164,10 +183,39 @@ delete() {
   "$BB_BIN" thread delete "$1" --yes
 }
 
+ask_parent() {
+  message_file=""
+  while [ $# -gt 0 ]; do
+    case $1 in
+    --message-file)
+      message_file=$2
+      shift 2
+      ;;
+    *)
+      printf 'bb: unknown ask-parent option %s\n' "$1" >&2
+      return 2
+      ;;
+    esac
+  done
+  [ -n "$message_file" ] && [ -f "$message_file" ] || {
+    printf 'bb: ask-parent needs an existing --message-file\n' >&2
+    return 2
+  }
+  # bb status names this thread's parent; a thread with no parent has no one
+  # to ask, and that is a failure, never a silent no-op.
+  parent=$("$BB_BIN" status --json 2>/dev/null | jq -r '.thread.parentThreadId // empty' 2>/dev/null) || parent=""
+  [ -n "$parent" ] || {
+    printf 'bb: this thread has no parent to ask: bb status reports no parentThreadId\n' >&2
+    return 1
+  }
+  "$BB_BIN" thread tell "$parent" --message-file "$message_file"
+}
+
 verb=${1:-}
 [ -n "$verb" ] || {
-  printf 'usage: bb.sh <detect|spawn|model|wait|output|stop|delete> ...\n' >&2
+  printf 'usage: bb.sh <detect|spawn|model|wait|output|stop|delete|ask-parent> ...\n' >&2
   exit 2
 }
 shift
+if [ "$verb" = ask-parent ]; then verb=ask_parent; fi
 "$verb" "$@"

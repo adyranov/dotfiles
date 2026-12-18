@@ -18,18 +18,33 @@ this contract; nothing else in the skill folder changes.
 - A harness named `agy` takes no model and no effort — agy threads run agy's
   default model with the role brief in the prompt. The adapter drops `--model`
   and `--effort` itself, so a caller's mistake cannot smuggle them in.
+- Only `spawn` and `delete` get dispatcher logic; every other verb is
+  forwarded to the adapter untouched.
 
 ## Verbs
 
 | Verb | Contract |
 | --- | --- |
 | `detect` | exit 0 when this session runs inside the app or its daemon answers. On failure print, on stderr, the command that starts the daemon — the app's own documented command, never a guessed verb. |
-| `spawn --role R --harness H --model M --effort E --base B --branch N --title T --prompt-file F [--schema-file S]` | start the thread in a new worktree off `B` on branch `N`; print the thread id as the only stdout line. `B` resolves against the local repo (`refs/heads/<name>`), not the remote: the orchestrator merges locally. |
+| `spawn --role R --ticket T --spec S [--harness H --model M --effort E --base B --schema-file F] [--repair n]` | build the prompt, start the thread in a new worktree, print the thread id as the only stdout line. |
+| `spawn --role R --prompt-file F [--title T --branch N --harness H --model M --effort E --base B --schema-file S]` | the escape hatch: the prompt file, title and branch are given, nothing is assembled. |
 | `model <id>` | print the model the thread actually runs — a route read back, never the one that was asked for. Non-zero when the thread reports none. |
 | `wait <id> --timeout S` | exit 0 when the thread is idle; non-zero on error or timeout. `S` is seconds. |
 | `output <id>` | print the thread's final text. |
 | `stop <id>` | cancel a running thread. |
-| `delete <id>` | remove the thread permanently, no prompt. |
+| `delete <id> [--worktree P] [--branch N] [--base B]` | remove the thread permanently, no prompt, then its worktree `P`, then branch `N` only when it is merged into `B` (default: the current branch). An unmerged branch is kept. It never runs `git worktree prune`. |
+| `ask-parent --message-file F` | send the message in `F` to this thread's parent, for a thread that needs a decision. Fail non-zero naming the reason when no parent can be found. |
+
+`ship-app spawn` assembles the prompt itself, in this order: the shared Role
+Brief body, the ticket file's text, then a line `Spec: <path>` naming the spec
+as given. The brief is `<role>.md` under `SHIP_ROLES_DIR`, defaulting to
+`~/.config/agents/roles`; a missing brief or ticket is a refusal, never a
+thread with an invented role. The thread is titled `<role> <NN>: <ticket
+title>`, where `NN` is the leading number of the ticket file's name and the
+title is its H1 with that `NN:` prefix stripped; the branch is
+`<feature>/<NN>`, or `<feature>/<NN>-r<n>` with `--repair n`, where `<feature>`
+is the ticket's grandparent directory — the feature directory that carries
+`issues/`.
 
 App selection in `ship-app`, in order: `SHIP_APP` when set; else the adapter
 whose env marker this session carries (`PASEO_AGENT_ID` → paseo,
@@ -40,31 +55,48 @@ start command.
 
 Optional env: `SHIP_RUN_ID` labels every thread an adapter starts, so a run's
 threads are found for cleanup; apps without labels document the gap.
+`SHIP_ROLES_DIR` points `spawn` at another directory of `<role>.md` briefs.
+`PASEO_PARENT_ID` is how the paseo adapter finds the parent `ask-parent`
+messages.
 
 ## The two adapters today, and their quirks
 
 ### paseo
 
 - `detect`: `paseo status`; start command `paseo daemon start`.
-- `spawn`: `paseo run --no-wait -q` with `--provider` for the harness,
-  `--model`/`--thinking` for model and effort, a native `--output-schema`
-  taking the schema file path, `--env SHIP_APP=paseo`,
+- `spawn`: `paseo run --no-wait -q` with `--title`, `--provider` for the
+  harness, `--model`/`--thinking` for model and effort, a native
+  `--output-schema` taking the schema file path, `--env SHIP_APP=paseo`,
   `--label role=<role>` and `--label ship-run=$SHIP_RUN_ID`, and
-  `--new-workspace worktree --worktree-mode branch-off --base
-  refs/heads/<B> --new-branch <N>`. `-q` prints the id alone.
+  `--new-workspace worktree --worktree-mode branch-off --new-branch <N>` with
+  `--base refs/heads/<B>`. `-q` prints the id alone. Every option is passed
+  only when given: no harness means no `--provider`, no branch means no
+  worktree flags, no base means paseo's own default.
 - `model`: `paseo inspect --json`, falling back to the last 40 log lines —
   inspect has carried no model field on every release seen so far.
 - `wait`/`stop`/`delete` map to `paseo wait/stop/delete`; `output` is the last
   200 log lines, paseo having no single final-output verb.
+- `ask-parent`: `paseo send "$PASEO_PARENT_ID" --prompt-file <file>`; a
+  thread whose environment carries no `PASEO_PARENT_ID` has no parent, and
+  the verb fails naming that.
 
 ### bb
 
 - `detect`: `bb status`; the start command is whatever `bb --help` names, so
   the adapter says that instead of guessing a verb.
-- `spawn`: `bb thread spawn --json` with `--provider`, `--model`,
-  `--reasoning-level` for effort, `--title`, `--prompt-file`, and a
-  `git-worktree` environment whose inputs name the new branch, based on
-  `refs/heads/<B>`. The id is `.id` of the JSON.
+- `spawn`: `bb thread spawn --json --new-environment worktree --parent-self
+  --parent-notifications auto --permission-mode full` with `--title`,
+  `--prompt-file`, `--provider` for the harness, `--model`,
+  `--reasoning-level` for effort, `--base-branch refs/heads/<B>` and
+  `--project "$BB_PROJECT_ID"` when those are set. The id is `.id` of the
+  JSON. `--parent-self` and `--permission-mode full` are what make
+  `ask-parent` and an unattended worker work at all; `--project` is what bb
+  refuses the spawn without.
+- bb refuses `--base-branch` alongside `--environment-provider`, so the
+  worktree comes from `--new-environment worktree` — which names the branch
+  itself. The named branch therefore reaches the thread as a prompt
+  instruction: the adapter appends "run `git switch -c <N>` before any edit"
+  to the prompt file's content.
 - bb has no native output schema: with `--schema-file` the adapter appends the
   schema and "reply with exactly this JSON" to the prompt file's content and
   spawns from the combined file.
@@ -73,3 +105,6 @@ threads are found for cleanup; apps without labels document the gap.
 - `model`: `.executionOptions.model` of `bb thread show --json`; `output`:
   `.output` of `bb thread output --json`; `delete` passes `--yes` because bb
   confirms otherwise.
+- `ask-parent`: the parent is `.thread.parentThreadId` of `bb status --json`;
+  no parent id means the verb fails naming that, then the message goes as
+  `bb thread tell <parent> --message-file <file>`.

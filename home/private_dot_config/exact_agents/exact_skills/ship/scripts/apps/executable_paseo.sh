@@ -73,8 +73,8 @@ spawn() {
       ;;
     esac
   done
-  [ -n "$harness" ] && [ -n "$prompt_file" ] && [ -n "$branch" ] && [ -n "$base" ] || {
-    printf 'paseo: spawn needs at least --harness, --base, --branch and --prompt-file\n' >&2
+  [ -n "$prompt_file" ] || {
+    printf 'paseo: spawn needs at least --prompt-file\n' >&2
     return 2
   }
   [ -f "$prompt_file" ] || {
@@ -87,15 +87,21 @@ spawn() {
     effort=""
   }
   # A bare branch resolves remote-first; the local integration HEAD is the base.
-  case $base in refs/*) base_ref=$base ;; *) base_ref=refs/heads/$base ;; esac
+  [ -z "$base" ] || case $base in refs/*) base_ref=$base ;; *) base_ref=refs/heads/$base ;; esac
 
-  set -- run --no-wait -q --title "$title" --provider "$harness"
+  set -- run --no-wait -q
+  [ -z "$title" ] || set -- "$@" --title "$title"
+  [ -z "$harness" ] || set -- "$@" --provider "$harness"
   [ -z "$model" ] || set -- "$@" --model "$model"
   [ -z "$effort" ] || set -- "$@" --thinking "$effort"
-  set -- "$@" --env "SHIP_APP=paseo" --label "role=$role"
+  [ -z "$role" ] || set -- "$@" --label "role=$role"
+  set -- "$@" --env "SHIP_APP=paseo"
   [ -z "${SHIP_RUN_ID:-}" ] || set -- "$@" --label "ship-run=$SHIP_RUN_ID"
-  set -- "$@" --new-workspace worktree --worktree-mode branch-off \
-    --base "$base_ref" --new-branch "$branch"
+  if [ -n "$branch" ]; then
+    set -- "$@" --new-workspace worktree --worktree-mode branch-off \
+      --new-branch "$branch"
+  fi
+  [ -z "$base" ] || set -- "$@" --base "$base_ref"
   [ -z "$schema_file" ] || set -- "$@" --output-schema "$schema_file"
   set -- "$@" "$(cat "$prompt_file")"
   "$PASEO_BIN" "$@"
@@ -145,10 +151,38 @@ delete() {
   "$PASEO_BIN" delete "$1"
 }
 
+ask_parent() {
+  message_file=""
+  while [ $# -gt 0 ]; do
+    case $1 in
+    --message-file)
+      message_file=$2
+      shift 2
+      ;;
+    *)
+      printf 'paseo: unknown ask-parent option %s\n' "$1" >&2
+      return 2
+      ;;
+    esac
+  done
+  [ -n "$message_file" ] && [ -f "$message_file" ] || {
+    printf 'paseo: ask-parent needs an existing --message-file\n' >&2
+    return 2
+  }
+  # Paseo names a thread's parent only through its own environment variable;
+  # no variable means no known parent, and that is a failure, never a no-op.
+  [ -n "${PASEO_PARENT_ID:-}" ] || {
+    printf 'paseo: PASEO_PARENT_ID is not set, so this thread has no parent to ask\n' >&2
+    return 1
+  }
+  "$PASEO_BIN" send "$PASEO_PARENT_ID" --prompt-file "$message_file"
+}
+
 verb=${1:-}
 [ -n "$verb" ] || {
-  printf 'usage: paseo.sh <detect|spawn|model|wait|output|stop|delete> ...\n' >&2
+  printf 'usage: paseo.sh <detect|spawn|model|wait|output|stop|delete|ask-parent> ...\n' >&2
   exit 2
 }
 shift
+if [ "$verb" = ask-parent ]; then verb=ask_parent; fi
 "$verb" "$@"
