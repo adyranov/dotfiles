@@ -22,13 +22,18 @@
       nested tables, codex writes them flat, so re-serialising would show a diff
       after every codex save. */ -}}
 {{- /* Exa is a tool codex calls as orchestrator: the stdio server from the shared
-      MCP catalog, its key arriving only as the nono phantom EXA_API_KEY. The
-      merge keeps every mcp_servers entry codex added itself. */ -}}
+      MCP catalog, its key arriving only as the nono phantom EXA_API_KEY. Codex
+      forwards only an allowlist of names to a stdio server, so exa lists the
+      proxy and CA variables nono's sandbox really sets for codex, plus the key
+      itself. The merge keeps every mcp_servers entry codex added itself; it
+      copies them by reference so codex's own integer values stay integers. */ -}}
 {{- $srv := index .ai.mcp.servers "exa" -}}
-{{- $exa := dict "args" (get $srv "args" | default list) "command" $srv.command -}}
+{{- $exaEnv := list "EXA_API_KEY" "HTTPS_PROXY" "HTTP_PROXY" "NO_PROXY" "NODE_USE_ENV_PROXY" "NODE_EXTRA_CA_CERTS" "SSL_CERT_FILE" -}}
+{{- $exa := dict "args" (get $srv "args" | default list) "command" $srv.command "env_vars" $exaEnv -}}
 {{- $haveMcp := dict -}}
 {{- if kindIs "map" (get $cfg "mcp_servers") -}}{{- $haveMcp = get $cfg "mcp_servers" -}}{{- end -}}
-{{- $wantMcp := fromJson (toJson $haveMcp) -}}
+{{- $wantMcp := dict -}}
+{{- range $k, $v := $haveMcp -}}{{- $_ := set $wantMcp $k $v -}}{{- end -}}
 {{- $_ := set $wantMcp "exa" $exa -}}
 {{- $want := dict "s" "danger-full-access" "a" "never" "h" (omit $hooks "state") "m" $wantMcp -}}
 {{- $have := dict "s" (get $cfg "sandbox_mode") "a" (get $cfg "approval_policy") "h" (omit (get $cfg "hooks" | default dict) "state") "m" $haveMcp -}}
