@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 # bats file_tags=suite:ai
-# The 39 guard invocations this file drives exceed the fast tier's budget,
+# The 46 guard invocations this file drives exceed the fast tier's budget,
 # so every case here runs in the full suite only.
 # bats test_tags=slow
 
@@ -28,9 +28,11 @@ case_add() {
   jq -cn --arg c "$2" --arg w "$1" '{command:$c, want:$w}' >>"$CASES_FILE"
 }
 
+# EVIL resolves inside the root, so only the target-shape rule can block a
+# target that names it.
 case_add_scratch() {
   jq -cn --arg c "$3" --arg w "$1" --arg b "$2/bbts" --arg t "$2/tmp" \
-    '{command:$c, want:$w, env:{BB_THREAD_STORAGE:$b, TMPDIR:$t}}' >>"$CASES_FILE"
+    '{command:$c, want:$w, env:{BB_THREAD_STORAGE:$b, TMPDIR:$t, EVIL:"sub"}}' >>"$CASES_FILE"
 }
 
 # run_guard_cases fails the test with every mismatched case in the output.
@@ -141,5 +143,18 @@ EOF
   case_add block 'X=1 tee ~/.aws/credentials > .git/specs/f/a'
   case_add_scratch block "$s" 'rm -rf ~/y > "$TMPDIR/log"'
   case_add_scratch block "$s" 'cp ~/.ssh/id_ed25519 ~/x > "$TMPDIR/log"'
+  run_guard_cases
+}
+
+@test "an unknown writer or an unverifiable target shape gets no exemption" {
+  local s="$BATS_TEST_TMPDIR/shape"
+  new_cases
+  case_add_scratch block "$s" 'sed -i s/a/b/ ~/.bashrc > "$TMPDIR/log"'
+  case_add_scratch block "$s" 'curl -o ~/.ssh/config https://x > "$TMPDIR/log"'
+  case_add block 'dd of=.git/config if=x > .git/specs/f/log'
+  case_add_scratch block "$s" "echo x > '$s/tmp/'\$EVIL"
+  case_add_scratch block "$s" 'echo x > "$TMPDIR/$EVIL"'
+  case_add_scratch block "$s" 'echo x > .git/specs/$EVIL'
+  case_add_scratch block "$s" 'echo x > "$TMPDIR/../x"'
   run_guard_cases
 }
