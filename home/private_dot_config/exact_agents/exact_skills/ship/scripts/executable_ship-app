@@ -218,8 +218,10 @@ spawn_thread() {
 }
 
 # delete removes the thread through the adapter, then its worktree and — only
-# when the branch is merged into the integration branch — the branch itself.
-# An unmerged branch is always kept. It never runs `git worktree prune`:
+# when the branch is merged into the --base integration branch — the branch itself.
+# An unmerged branch is kept, a branch without --base is kept, and a worktree
+# git refuses to remove is kept with the command failing: leftovers are
+# reported, never forced. It never runs `git worktree prune`:
 # the app owns its own worktree records.
 delete_thread() {
   id=${1:-}
@@ -255,18 +257,18 @@ delete_thread() {
     [ -d "$worktree" ] || die "delete: no worktree at $worktree"
     repo=$(git -C "$worktree" rev-parse --path-format=absolute --git-common-dir) ||
       die "delete: $worktree is no git worktree"
-    git -C "$repo" worktree remove --force "$worktree" ||
-      die "delete: git refused to remove the worktree $worktree"
+    # No force flag: a refusal is a leftover to report, never work to discard.
+    err=$(git -C "$repo" worktree remove "$worktree" 2>&1) ||
+      die "delete: kept worktree $worktree and its branch: $err"
   fi
 
   if [ -n "$branch" ]; then
     if [ -z "$base" ]; then
-      base=$(git -C "$repo" symbolic-ref --short HEAD) ||
-        die "delete: HEAD is detached; pass --base to judge $branch merged"
+      die "delete: kept branch $branch: --base is required to judge whether it is merged"
     fi
     if git -C "$repo" show-ref --verify --quiet "refs/heads/$branch"; then
       if git -C "$repo" merge-base --is-ancestor "$branch" "$base"; then
-        git -C "$repo" branch -D "$branch" || die "delete: git refused to delete branch $branch"
+        git -C "$repo" branch -d "$branch" || die "delete: git refused to delete branch $branch"
       fi
     fi
   fi

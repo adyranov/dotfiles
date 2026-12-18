@@ -381,6 +381,51 @@ ticket body line'
     || fail "the merged branch survived the delete"
 }
 
+# A temp repo on main with one commit; prints its path.
+ship_git_repo() {
+  local repo="$BATS_TEST_TMPDIR/repo"
+  mkdir -p "$repo"
+  git -C "$repo" init -q -b main
+  git -C "$repo" config user.email ship@example.invalid
+  git -C "$repo" config user.name ship
+  ship_write "$repo/file.txt" hello
+  git -C "$repo" add file.txt
+  git -C "$repo" commit -qm base
+  printf '%s\n' "$repo"
+}
+
+@test "delete keeps a dirty worktree and its branch, and exits non-zero" {
+  ship_stub_bin
+  export SHIP_APP=bb SHIP_STUB_BB_UP=0
+  local repo
+  repo="$(ship_git_repo)"
+  local wt="$BATS_TEST_TMPDIR/wt-dirty"
+  git -C "$repo" worktree add -q -b my-feature/03 "$wt"
+  ship_write "$wt/work.txt" uncommitted work
+
+  ship_app delete bstub-1 --worktree "$wt" --branch my-feature/03 --base main
+  [ "$status" -ne 0 ] || fail "delete exited 0 over a dirty worktree: $output"
+  [ -f "$wt/work.txt" ] || fail "the uncommitted work was discarded"
+  git -C "$repo" show-ref --verify --quiet refs/heads/my-feature/03 \
+    || fail "the branch did not survive the kept worktree"
+  [[ "$output" == *"kept"* ]] || fail "the report does not say the worktree was kept: $output"
+}
+
+@test "delete keeps the branch when --base is missing" {
+  ship_stub_bin
+  export SHIP_APP=bb SHIP_STUB_BB_UP=0
+  local repo
+  repo="$(ship_git_repo)"
+  local wt="$BATS_TEST_TMPDIR/wt-nobase"
+  git -C "$repo" worktree add -q -b my-feature/04 "$wt"
+
+  ship_app delete bstub-1 --worktree "$wt" --branch my-feature/04
+  [ "$status" -ne 0 ] || fail "delete exited 0 without judging the branch: $output"
+  git -C "$repo" show-ref --verify --quiet refs/heads/my-feature/04 \
+    || fail "the branch was deleted without --base"
+  [[ "$output" == *"--base"* ]] || fail "the report does not name --base: $output"
+}
+
 # The rendered skill is what every orchestrating harness reads: it names nothing
 # of the dotfiles that install it, and each round-6 decision sits in one place.
 SHIP_SKILL_TMPL="$REPO_ROOT/home/private_dot_config/exact_agents/exact_skills/ship/SKILL.md.tmpl"
