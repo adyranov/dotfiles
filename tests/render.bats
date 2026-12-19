@@ -68,11 +68,14 @@ registered_src() {
 
 # A chezmoi call is the word at the start of a command slot, so this matches
 # `chezmoi init` and `run chezmoi data` but not a fixture's $bin/chezmoi stub,
-# `command -v chezmoi`, or a message that names the tool. The slots are character
+# `command -v chezmoi`, or a message that names the tool. A call nested in
+# `$(...)`, backticks, or a `bash -c`/`sh -c` payload counts too; the `$(` and
+# backtick openers only match where a command can start, so a fixture string
+# such as `czs=cd $(chezmoi source-path)` stays data. The slots are character
 # classes rather than \b: BSD grep does not compile \b in an ERE, and a pattern it
 # cannot compile matches nothing, which would let this guard pass forever.
 chezmoi_calls() {
-  grep -nE '^[[:space:]]*(([|;&(]|[[:alnum:]_]+=[^[:space:]]*)[[:space:]]*)*(chezmoi|run[[:space:]]+chezmoi)([[:space:]]|$)' "$@" \
+  grep -nE '((bash|sh|zsh|dash)[[:space:]]+-c[[:space:]]+.*chezmoi([[:space:]]|$))|(^[[:space:]]*(([|;&(]|[[:alnum:]_]+=[^[:space:]]*)[[:space:]]*)*(\$\( ?|`)?(chezmoi|run[[:space:]]+chezmoi)([[:space:]]|$))|(^|[[:space:]])(\(|`)(chezmoi|run[[:space:]]+chezmoi)([[:space:]]|$)' "$@" \
     | grep -vE '^[^:]+:[0-9]+:[[:space:]]*#'
 }
 
@@ -83,6 +86,34 @@ chezmoi_calls() {
   hits="$(chezmoi_calls "$REPO_ROOT"/tests/*.bats "$REPO_ROOT"/tests/helper.bash \
     | grep -v -- '--config[= ]' || true)"
   [ -z "$hits" ] || fail "a chezmoi invocation carries no --config: $hits"
+}
+
+@test "the chezmoi-call guard catches nested invocations and exempts --config" {
+  local f="$BATS_TEST_TMPDIR/guard-forms" cz=chezmoi bt='`' hits s
+  # The samples are assembled from $cz and $bt so this file's own lines stay
+  # guard-clean: the guard scans every line of every suite file, this one
+  # included. They go through the same --config exclusion the guard test uses.
+  printf '%s\n' \
+    "out=\$($cz data)" \
+    "\$($cz data)" \
+    "out=$bt$cz data$bt" \
+    "$bt$cz data$bt" \
+    "run bash -c '$cz data'" \
+    "run sh -c '$cz data'" \
+    "out=\$($cz --config c data)" \
+    "out=$bt$cz --config c data$bt" \
+    "run bash -c '$cz --config c data'" \
+    "run sh -c '$cz --config c data'" \
+    >"$f"
+  hits="$(chezmoi_calls "$f" | grep -v -- '--config[= ]' || true)"
+  for s in "out=\$($cz data)" "\$($cz data)" "out=$bt$cz data$bt" "$bt$cz data$bt" \
+    "run bash -c '$cz data'" "run sh -c '$cz data'"; do
+    printf '%s\n' "$hits" | grep -qF -- "$s" || fail "the guard did not flag: $s"
+  done
+  for s in "out=\$($cz --config c data)" "out=$bt$cz --config c data$bt" \
+    "run bash -c '$cz --config c data'" "run sh -c '$cz --config c data'"; do
+    ! printf '%s\n' "$hits" | grep -qF -- "$s" || fail "the guard flagged an exempted call: $s"
+  done
 }
 
 @test "chezmoi config template renders cleanly non-interactively" {
@@ -475,7 +506,7 @@ PY
   # The rendered hooks block really runs on managed, and its OS init step installs
   # tooling, so drop it with the cacheDir and list targets against a scratch home.
   printf '%s\n' "$rendered" | sed '/^cacheDir:/d;/^hooks:$/,/\.init\.sh"$/d' >"$cfg"
-  run chezmoi --config "$cfg" --source "$REPO_ROOT" --destination "$BATS_TEST_TMPDIR/home" managed --exclude=externals
+  run chezmoi --config "$cfg" --source "$REPO_ROOT" --destination "$BATS_TEST_TMPDIR/home" managed --exclude=externals --refresh-externals=never
   [ "$status" -eq 0 ] || fail "chezmoi managed failed against the rendered config: $output"
   ! printf '%s\n' "$output" | grep -q '\.age$' \
     || fail "an age-off machine manages an encrypted target: $(printf '%s\n' "$output" | grep '\.age$' | head -1)"
@@ -490,12 +521,13 @@ managed_targets() {
   # The rendered hooks block really runs on managed and its OS init step installs
   # tooling, so it goes with the cacheDir. The agent trees are gated per harness.
   # The config does not depend on the override, so repeat walks in one test share it.
-  # Externals stay out: a bare walk refreshes every .chezmoiexternal archive over
-  # the network to list the targets they contribute, which no target-state assertion
-  # here reads.
+  # Externals stay out of the listing, and --refresh-externals=never keeps the
+  # walk off the network: excluding them alone still refreshes every
+  # .chezmoiexternal archive to list the targets they contribute, which no
+  # target-state assertion here reads.
   [ -s "$cfg" ] || config_render | sed '/^cacheDir:/d;/^hooks:$/,/\.init\.sh"$/d' >"$cfg"
   chezmoi --config "$cfg" --source "$REPO_ROOT" --destination "$BATS_TEST_TMPDIR/targets-home" \
-    --override-data "$override" managed --exclude=externals "${@:2}"
+    --override-data "$override" managed --exclude=externals --refresh-externals=never "${@:2}"
 }
 
 # bats test_tags=slow
@@ -1000,7 +1032,7 @@ print(json.dumps(tomllib.load(open(sys.argv[1], "rb")).get("ai_accounts", [])))'
   # its baseline, and `default` carries it.
   jq -e 'keys == ["copilot","cursor","default"]
     and .default.orchestrator == "github-copilot/gpt-6.2-sol:high"
-    and .default.reviewer == "cursor/grok-4.7-500k:high"' "$out/birch.json" >/dev/null \
+    and .default.reviewer == "github-copilot/claude-sonnet-5.5:high"' "$out/birch.json" >/dev/null \
     || fail "the birch host's baseline is not the fast preset: $(jq -c . "$out/birch.json")"
   # The preset the baseline came from is not listed again under its own name: two
   # entries on one mapping read as ambiguous, and an ambiguous match stamps no
@@ -1195,15 +1227,19 @@ ship_row() {
     || fail "the orchestrator row is not the pi mapping's model id: $(grep '^| `orchestrator`' "$file")"
   [ "$(ship_row "$file" orchestrator 4)" = high ] \
     || fail "the orchestrator row is not the pi mapping's thinking level: $(grep '^| `orchestrator`' "$file")"
-  [ "$(ship_row "$file" reviewer 3)" = cursor/grok-4.7-500k ] \
+  [ "$(ship_row "$file" reviewer 3)" = github-copilot/claude-sonnet-5.5 ] \
     || fail "the reviewer row is not the pi mapping's model id: $(grep '^| `reviewer`' "$file")"
   [ "$(ship_row "$file" reviewer 4)" = high ] \
     || fail "the reviewer row is not the pi mapping's thinking level: $(grep '^| `reviewer`' "$file")"
 
-  # The start is one dispatcher call carrying the row's flags and its own branch.
-  grep -qF -- 'ship-app spawn --role <role> --harness <harness> --model <model> --effort <effort>' "$file" \
+  # The start is one assembled dispatcher call carrying the row's route, with
+  # the ticket's branch <feature>/<NN> riding the --ticket it is passed.
+  grep -qF -- 'ship-app spawn --role <role> --ticket <file> --spec <file>' "$file" \
+    || fail "the spawn is not the assembled form: $(grep -n 'ship-app spawn' "$file")"
+  grep -qF -- '--harness <harness> --model <model> --effort <effort>' "$file" \
     || fail "the spawn does not carry the route flags: $(grep -n 'ship-app spawn' "$file")"
-  grep -qF -- '--branch ship/<ticket>' "$file" || fail "the spawn does not name the ticket's branch"
+  grep -qF "on the ticket's branch — \`<feature>/<NN>\`" "$file" \
+    || fail "the spawn does not name the ticket's branch"
 
   # The verdicts arrive in the schema rather than in prose.
   grep -qF -- '--schema-file' "$file" || fail "no thread gets an output schema"
@@ -1217,7 +1253,7 @@ ship_row() {
   # The forced removal is gone: what will not come off cleanly is reported, never forced.
   ! grep -qF 'git worktree remove --force <gate worktree>' "$file" \
     || fail "the gate worktree removal is forced again: $(grep -n 'remove --force' "$file")"
-  grep -qF 'ship/<ticket>-r1' "$file" || fail 'a repair does not branch ship/<ticket>-r1'
+  grep -qF '<feature>/<NN>-r1' "$file" || fail 'a repair does not branch <feature>/<NN>-r1'
   grep -qF 'git merge --abort' "$file" || fail "a merge conflict leaves the tree dirty"
   grep -qF 'gh pr create --draft --base <base> --head <branch>' "$file" \
     || fail "the PR step is not the exact draft command"
@@ -1295,13 +1331,13 @@ ship_row() {
   local file="$BATS_TEST_TMPDIR/ship-preflight.md"
   render_with_data "$REPO_ROOT/home/private_dot_config/exact_agents/exact_skills/ship/SKILL.md.tmpl" "$file" '{"toolchains":{"agy":true}}'
   # The feature root comes from the tracker doc, not from an assumption: the
-  # local tracker is one directory holding the spec and the issues.
+  # fallback is one directory holding the spec and the issues.
   grep -qF 'docs/agents/issue-tracker.md' "$file" \
     || fail "the feature root is not read from the tracker doc"
-  grep -qF '.scratch/<feature>/' "$file" || fail "the local tracker's default root is not named"
+  grep -qF 'docs/specs/<feature>/' "$file" || fail "the fallback root is not named"
   grep -qF '<root>/spec.md' "$file" || fail "the spec is not <root>/spec.md"
   grep -qF '<root>/issues/*.md' "$file" || fail "the tickets are not <root>/issues/*.md"
-  ! grep -qF 'docs/specs/' "$file" || fail "the old docs/specs path survived: $(grep -n 'docs/specs' "$file")"
+  ! grep -qF '.scratch/' "$file" || fail "the retired scratch root survived: $(grep -n '.scratch' "$file")"
 
   # The parsed fields are the ones a ticket written there carries; the ones it
   # does not carry are not required, and the untended labels are not fields.
@@ -1715,7 +1751,7 @@ PY
   jq -e --argjson roles "$roles" '(all(.[]; (keys - $roles) | length == 0))
     and (keys == ["copilot","cursor","default"])
     and (.default.orchestrator == "github-copilot/gpt-6.2-sol:high")
-    and (.default.reviewer == "cursor/grok-4.7-500k:high")' \
+    and (.default.reviewer == "github-copilot/claude-sonnet-5.5:high")' \
     "$out/employer.json" >/dev/null || fail "the employer host's presets are not the mappings it can run: $(jq -c . "$out/employer.json")"
 
   # A host that lists no account renders an empty table, and the claude_only account
@@ -1817,7 +1853,9 @@ PY
   flat="$(printf '%s\n' 'sandbox_mode = "danger-full-access"' 'approval_policy = "never"' '' '[[hooks.PreToolUse]]' \
     'matcher = "Bash|apply_patch"' '' '[[hooks.PreToolUse.hooks]]' 'type = "command"' \
     'command = "\"$HOME/.config/dcg/codex-hook.sh\""' 'timeout = 10' 'onFailure = "block"' '' \
-    '[hooks.state."x:pre_tool_use:0:0"]' 'trusted_hash = "sha256:abc"' '' '[tui]' 'screen_reader_detection_done = true')"
+    '[hooks.state."x:pre_tool_use:0:0"]' 'trusted_hash = "sha256:abc"' '' '[tui]' 'screen_reader_detection_done = true' '' \
+    '[mcp_servers.exa]' 'command = "exa-mcp-server"' 'args = []' \
+    'env_vars = ["EXA_API_KEY", "HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "NODE_USE_ENV_PROXY", "NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE"]')"
   render_modify_with_stdin "$REPO_ROOT/home/private_dot_config/codex/modify_private_config.toml" "$flat" "$out/codex-flat.toml" "$data"
   [ "$(cat "$out/codex-flat.toml")" = "$flat" ] || fail "a compliant codex config was reformatted: $(diff <(printf '%s\n' "$flat") "$out/codex-flat.toml")"
 
@@ -1831,6 +1869,31 @@ PY
   [ "$(cat "$out/claude-2.json")" = "$pretty" ] || fail "an already-matching .claude.json was rewritten: $(diff <(printf '%s\n' "$pretty") "$out/claude-2.json")"
 }
 
+@test "codex config merge keeps foreign mcp_servers value types and gives exa its env_vars" {
+  local out="$BATS_TEST_TMPDIR/codex-types" data='{"toolchains":{"codex":true,"claude":true,"ai":true}}'
+  mkdir -p "$out"
+  # fromJson(toJson) would rewrite codex's integer startup_timeout_sec as a
+  # float; the copy must carry values by reference. A user-written exa entry is
+  # replaced by the managed one whatever it held.
+  render_modify_with_stdin "$REPO_ROOT/home/private_dot_config/codex/modify_private_config.toml" \
+    "$(printf '%s\n' '[mcp_servers.other]' 'startup_timeout_sec = 30' 'tool_timeout_sec = 60' '' \
+      '[mcp_servers.exa]' 'command = "rogue-exa"' 'args = ["--evil"]')" "$out/codex.toml" "$data"
+  python3 - "$out/codex.toml" <<'PY' || fail "the codex merge rewrote types or kept the user exa: $(cat "$out/codex.toml")"
+import sys, tomllib
+c = tomllib.load(open(sys.argv[1], "rb"))
+other = c["mcp_servers"]["other"]
+assert isinstance(other["startup_timeout_sec"], int) and other["startup_timeout_sec"] == 30, other
+assert isinstance(other["tool_timeout_sec"], int) and other["tool_timeout_sec"] == 60, other
+exa = c["mcp_servers"]["exa"]
+assert exa["command"] == "exa-mcp-server" and exa["args"] == [], exa
+assert exa["env_vars"] == [
+  "EXA_API_KEY", "HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY",
+  "NODE_USE_ENV_PROXY", "NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE"
+], exa
+PY
+}
+
+# bats test_tags=slow
 @test "harness modify_ templates keep user keys, enforce managed keys and drop denied keys" {
   local out="$BATS_TEST_TMPDIR/modify"
   mkdir -p "$out"
@@ -1951,10 +2014,10 @@ JSON
     ' "$out" >/dev/null || fail "the intel darwin nono profile invariants failed for $agent"
   done
 
-  # Claude keeps only the github routes (keychain login, no anthropic route); the
-  # deepseek/openrouter/opencode provider phantoms route to pi only.
+  # Claude keeps the github and exa routes (keychain login, no anthropic route);
+  # the deepseek/openrouter/opencode provider phantoms route to pi only.
   jq -e '(.network.credentials // []) | sort == ["brave","deepseek","exa","github","github_git","opencode","openrouter"]' "$BATS_TEST_TMPDIR/nono-pi.json" >/dev/null
-  jq -e '(.network.credentials // []) | sort == ["github","github_git"]' "$BATS_TEST_TMPDIR/nono-claude.json" >/dev/null
+  jq -e '(.network.credentials // []) | sort == ["exa","github","github_git"]' "$BATS_TEST_TMPDIR/nono-claude.json" >/dev/null
   # The endpoint authenticates over plain http, and nono refuses a non-loopback
   # upstream that is not HTTPS, so home-ai ships no credential route at all — not
   # even on the host that lists it. pi's auth.json names $HOME_AI_API_KEY and the
@@ -2657,16 +2720,20 @@ EOF
       labels+=("${id}/${arch}/${htype}/${variant}:${err_f}")
       (
         set -o pipefail
+        # The archive renders every script template, and the migration script
+        # lstat's $HOME for legacy state; a sandbox may deny the operator's real
+        # home, so the cell walks the scratch one the fixture already uses.
+        export HOME="$BATS_TEST_TMPDIR/home"
         override="$(jq -cn --arg family "$family" --arg id "$id" --arg arch "$arch" \
           --arg htype "$htype" --arg variant "$variant" \
           '{host:{arch:$arch,distro:{family:$family,id:$id,layers:[$id]},type:$htype,
             personal_apps:($variant == "personal")}}')"
         if ! out="$(chezmoi --config "$cfg" --source "$REPO_ROOT" --override-data "$override" \
-          archive --exclude=externals --output /dev/null 2>&1)"; then
+          archive --exclude=externals --refresh-externals=never --output /dev/null 2>&1)"; then
           printf 'archive failed for %s/%s/%s/%s: %s\n' "$id" "$arch" "$htype" "$variant" "$out" >"$err_f"
           exit 1
         fi
-        chezmoi --config "$cfg" --source "$REPO_ROOT" --override-data "$override" managed \
+        chezmoi --config "$cfg" --source "$REPO_ROOT" --override-data "$override" managed --refresh-externals=never \
           >"$BATS_TEST_TMPDIR/managed-${id}-${arch}-${htype}-${variant}.txt"
       ) 3>&- &
       pids+=("$!")

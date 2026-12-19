@@ -13,6 +13,9 @@
 # The provider groups exist for git and mise transport, so they stay in the floor
 # rather than becoming one agent's grant.
 # - A host is added after a denial, never guessed from what a tool mentions.
+# - The researcher searches and fetches through Exa, so a documentation site
+# carries no grant: Exa fetches the page, and only hosts an installed tool
+# contacts itself stay below.
 # - wikipedia.org stays out: the researcher cites primary sources, not an encyclopaedia.
 
 [ai.sandbox]
@@ -59,7 +62,12 @@ deny = [
 # Built-in nono profiles every agent profile extends after its pack.
 extends = ["mise-dev"]
 # Shared directories every agent may read: git's empty init.templateDir; chezmoi's
-# config, without its age key, so `chezmoi data` and the render tests run; and the
+# config, without its age key, so `chezmoi data` and the render tests run; chezmoi's
+# externals cache, so a session's chezmoi serves externals from the cache the host
+# populated instead of refreshing them over the network (its Go build ignores
+# SSL_CERT_FILE, so a refresh fetch through the proxy fails TLS); the grant does not
+# stop the refresh outright: one older than its refreshPeriod still tries the network
+# and fails there. And the
 # rustup toolchain mise's rust install symlinks into, which mise otherwise sees as
 # missing and tries to reinstall on every `mise run`. Intel Homebrew's own tree,
 # which `brew` links to: without it chezmoi's pre-read hook finds no brew. The
@@ -73,6 +81,7 @@ read = [
   "~/.config/zsh/completions",
   "~/.config/zsh/conf.d",
   "~/.local/share/cargo/bin",
+  "~/.local/share/chezmoi-cache",
   "~/.local/share/rustup"
 ]
 # A host is reachable only through a control master the operator opened outside the
@@ -261,11 +270,13 @@ cloud_aws = [
   "*.dkr.ecr.eu-west-1.amazonaws.com",
   "*.eks.amazonaws.com"
 ]
+# The search providers pi-web-access contacts itself, keyed by its own
+# credential phantoms; api.firecrawl.dev is out because no installed build
+# of pi-web-access contacts it.
 agent_search_providers = [
   "*.exa.ai",
   "*.jina.ai",
   "*.parallel.ai",
-  "api.firecrawl.dev",
   "api.linkup.so",
   "api.tavily.com",
   "google.serper.dev",
@@ -303,21 +314,6 @@ containers = [
   "public.ecr.aws",
   "quay.io",
   "us-docker.pkg.dev"
-]
-docs_reference = [
-  "*.stackoverflow.com",
-  "code.claude.com",
-  "developer.mozilla.org",
-  "doc.rust-lang.org",
-  "docs.github.com",
-  "docs.python.org",
-  "docs.rs",
-  "hexdocs.pm",
-  "man7.org",
-  "nono.sh",
-  "pkg.go.dev",
-  "stackoverflow.com",
-  "www.chezmoi.io"
 ]
 github = ["*.githubusercontent.com", "api.github.com", "codeload.github.com", "github.com"]
 iac_tools = [
@@ -402,11 +398,10 @@ runtime_binaries = [
   "static.rust-lang.org",
   "www.python.org"
 ]
-search = [
-  "api.search.brave.com",
-  "api.stackexchange.com",
-  "hacker-news.firebaseio.com"
-]
+# The brave provider pi-web-access contacts itself (the brave credential's
+# upstream); api.stackexchange.com and hacker-news.firebaseio.com are out
+# because no installed tool contacts them.
+search = ["api.search.brave.com"]
 vuln_advisories = [
   "api.osv.dev",
   "ghcr.io",
@@ -490,9 +485,10 @@ env_var = "DEEPSEEK_API_KEY"
 upstream = "https://api.deepseek.com"
 
 [ai.sandbox.credentials.exa]
-# pi-web-access reads EXA_API_KEY; Exa authenticates with x-api-key, so the proxy
-# injects it and the agent only ever sees the phantom.
-agents = ["pi"]
+# The exa-mcp-server and pi-web-access read EXA_API_KEY, so the phantom lands
+# there; Exa authenticates with x-api-key, so the proxy injects it and the agent
+# only ever sees the phantom.
+agents = ["agy", "claude", "codex", "pi"]
 credential_format = "{}"
 credential_key = "env://EXA_API_KEY"
 env_var = "EXA_API_KEY"

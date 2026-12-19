@@ -94,6 +94,7 @@ const WRITE_AXIS_FLOORS = [
       /(^|\/)\.config\/(?:dcg|nono|agents)(\/|$)/i,
       /(^|\/)\.config\/codex\/(?:AGENTS\.md|config\.toml)$/i,
       /(^|\/)(?:\.gemini|\.config\/gemini)\/config\/hooks\.json$/i,
+      /(^|\/)(?:\.gemini|\.config\/gemini)\/config\/mcp_config\.json$/i,
       /(^|\/)(?:\.gemini|\.config\/gemini)\/AGENTS\.md$/i,
       /(^|\/)(?:\.gemini|\.config\/gemini)\/config\/agents(\/|$)/i,
       /(^|\/)\.mcp\.json$/i,

@@ -29,3 +29,7 @@ custom_paths = ["~/.config/dcg/packs/*.yaml"]
 # by core.git:branch-force-delete, which keeps its deny.
 [policy.rules]
 "core.git:branch-delete" = "log"
+# nono bounds where a write can land, so a truncating redirect to a variable
+# path is allowed and logged. rm -rf with a dynamic path, unlink, and writes
+# under .git/ keep their deny, as does every other git rule.
+"core.filesystem:redirect-truncate-dynamic-path" = "log"

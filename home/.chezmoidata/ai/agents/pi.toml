@@ -37,14 +37,14 @@ reviewer = { model = "cursor/grok-4.7-500k", effort = "high" }
 explorer = { model = "cursor/composer-2.5", effort = "off" }
 researcher = { model = "cursor/composer-2.5", effort = "off" }
 
-# Copilot plus a long-context Cursor reviewer.
+# Cursor does the writing; Copilot conducts, reviews and reads.
 [ai.agents.pi.presets.fast]
 orchestrator = { model = "github-copilot/gpt-6.2-sol", effort = "high" }
-worker = { model = "github-copilot/gpt-6.2-sol", effort = "medium" }
-checker = { model = "github-copilot/gpt-6.1-terra", effort = "medium" }
-reviewer = { model = "cursor/grok-4.7-500k", effort = "high" }
-explorer = { model = "github-copilot/gpt-6.1-terra", effort = "low" }
-researcher = { model = "github-copilot/gpt-6.1-terra", effort = "low" }
+worker = { model = "cursor/composer-2.5", effort = "medium" }
+checker = { model = "cursor/composer-2.5", effort = "medium" }
+reviewer = { model = "github-copilot/claude-sonnet-5.5", effort = "high" }
+explorer = { model = "github-copilot/gpt-6-luna", effort = "low" }
+researcher = { model = "github-copilot/gpt-6-luna", effort = "low" }
 
 # No cloud.
 [ai.agents.pi.presets.home-ai]
@@ -82,7 +82,7 @@ researcher = ["pi-web-access/dist"]
 [ai.agents.pi.roles]
 orchestrator = { model = "opencode-go/deepseek-v4.1-flash", effort = "high" }
 worker = { model = "home-ai/coder", effort = "medium" }
-checker = { model = "opencode-go/deepseek-v4.1-flash", effort = "high" }
+checker = { model = "home-ai/coder", effort = "xhigh" }
 reviewer = { model = "opencode-go/deepseek-v4.1-flash", effort = "max" }
 explorer = { model = "home-ai/coder", effort = "low" }
 researcher = { model = "home-ai/coder", effort = "low" }

@@ -52,6 +52,18 @@ _Avoid_: Fallback, default config
 A local loopback daemon (`paseo` or `bb`) used by an `orchestrator` to spawn, wait on, inspect, and cancel isolated worker, checker, and reviewer threads.
 _Avoid_: Orchestrator UI, daemon, wrapper
 
+**Thread**:
+One **Role**'s isolated session inside a **Control App**, working in its own worktree and named for its role and ticket.
+_Avoid_: Workflow thread, ship thread, job
+
+**Lane**:
+A worktrunk worktree beside the primary checkout where a terminal-launched **Harness** works on one branch, so the primary checkout is never switched or merged into by an agent.
+_Avoid_: Worktree, sandbox dir, workspace
+
+**Role Brief**:
+The harness-neutral instructions of a **Role** that open every **Thread**'s prompt, readable by whichever **Harness** orchestrates.
+_Avoid_: Agent file, persona prompt, system prompt
+
 **Gate**:
 The repository's declared verification command (`Gate: <command>` in `AGENTS.md`), executed by the orchestrator in a detached worktree whose exit code decides pass or fail.
 _Avoid_: Verification role, CI check, test step
@@ -65,5 +77,5 @@ The fail-closed DCG command and file-write hook layer that catches destructive m
 _Avoid_: Sandbox, security boundary, allowlist
 
 **Local Tracker**:
-An uncommitted feature spec and ticket directory under `.scratch/<feature>/` whose text is pasted into thread prompts because worktrees cannot see untracked files.
+An uncommitted feature spec and ticket directory kept in the repository's shared git directory, for repositories that publish no specs, so every **Lane** and **Thread** of that repository reads the same copy.
 _Avoid_: Scratchpad, issue board

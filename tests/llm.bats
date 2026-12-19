@@ -99,3 +99,53 @@ EOF
   [ "$status" -eq 2 ] || fail "unknown subcommand exited $status"
   printf '%s' "$output" | grep -q 'Usage: llm' || fail "no usage on an unknown subcommand: $output"
 }
+
+# The birch (work) profile's pi routes: Cursor writes, Copilot conducts, reviews and reads.
+@test "the birch profile renders pi's work routes, each inside its account's models" {
+  local out="$BATS_TEST_TMPDIR/birch-routes"
+  mkdir -p "$out"
+  render_with_data "$REPO_ROOT/home/private_dot_config/exact_pi/exact_agent/presets.json.tmpl" \
+    "$out/presets.json" \
+    '{"host":{"ai_accounts":["github-copilot","cursor"]},"toolchains":{"pi":true}}'
+
+  # birch cannot run the default mapping, so `fast` — first in preset_order —
+  # becomes its baseline, rendered as `default`.
+  jq -e '
+    .default.orchestrator == "github-copilot/gpt-6.2-sol:high"
+    and .default.worker == "cursor/composer-2.5:medium"
+    and .default.checker == "cursor/composer-2.5:medium"
+    and .default.reviewer == "github-copilot/claude-sonnet-5.5:high"
+    and .default.explorer == "github-copilot/gpt-6-luna:low"
+    and .default.researcher == "github-copilot/gpt-6-luna:low"
+  ' "$out/presets.json" >/dev/null \
+    || fail "birch's rendered routes are not the work mapping: $(jq -c .default "$out/presets.json")"
+
+  # Every rendered preset — the baseline and birch's fallbacks — routes each role
+  # to a model the account's own list serves, so no route dies at launch.
+  python3 - "$REPO_ROOT/home/.chezmoidata/ai/models.toml" "$out/presets.json" <<'PY' || fail "a rendered route names a model outside its account's models"
+import json, pathlib, sys, tomllib
+
+providers = tomllib.loads(pathlib.Path(sys.argv[1]).read_text())["ai"]["providers"]
+presets = json.loads(pathlib.Path(sys.argv[2]).read_text())
+problems = []
+for preset, roles in presets.items():
+    for role, ref in roles.items():
+        account, _, model = ref.partition("/")
+        model = model.partition(":")[0]
+        served = set(providers.get(account, {}).get("enabled_models", []))
+        if model not in served:
+            problems.append(f"{preset}.{role}: {account}/{model} is not in {account}'s enabled_models")
+if problems:
+    sys.exit("\n".join(problems))
+PY
+
+  # Copilot's list is what Copilot lists: gemini-3.8-flash is gone.
+  python3 - "$REPO_ROOT/home/.chezmoidata/ai/models.toml" <<'PY' || fail "github-copilot's enabled_models is not Copilot's list"
+import pathlib, sys, tomllib
+
+enabled = tomllib.loads(pathlib.Path(sys.argv[1]).read_text())["ai"]["providers"]["github-copilot"]["enabled_models"]
+want = ["gpt-6-luna", "gpt-6.1-terra", "gpt-6.2-sol", "claude-sonnet-5.5", "claude-opus-5.5"]
+if enabled != want:
+    sys.exit(f"github-copilot enabled_models {enabled} is not {want}")
+PY
+}

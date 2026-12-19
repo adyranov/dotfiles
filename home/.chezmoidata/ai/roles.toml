@@ -27,7 +27,7 @@ skills = ["*"]
 
 [ai.roles.researcher]
 description = "Researches external primary sources (docs, changelogs, issues, registries); no local files or shell; cites a URL per claim, marked CONFIRMED or UNVERIFIED. Use when the answer lies outside this repo."
-mcps = []
+mcps = ["exa"]
 permission = "research"
 runs_on = ["pi", "claude", "agy"]
 skills = []

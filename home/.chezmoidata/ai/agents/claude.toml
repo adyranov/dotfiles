@@ -1,5 +1,5 @@
 [ai.agents.claude]
-mcp_servers = ["codegraph", "engram"]
+mcp_servers = ["codegraph", "engram", "exa"]
 # Tilde expanded where the managed settings render plansDirectory.
 plans_directory = "~/.local/state/claude/plans"
 

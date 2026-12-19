@@ -5,3 +5,7 @@ command = "codegraph"
 [ai.mcp.servers.engram]
 args = ["mcp", "--tools=agent"]
 command = "engram"
+
+[ai.mcp.servers.exa]
+args = []
+command = "exa-mcp-server"
