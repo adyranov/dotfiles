@@ -966,7 +966,8 @@ PY
     '[agents]' 'default_subagent_model = "gpt-6-luna"' 'default_subagent_reasoning_effort = "low"' '' \
     '[mcp_servers.exa]' 'command = "exa-mcp-server"' 'args = []' \
     'env_vars = ["EXA_API_KEY", "HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "NODE_USE_ENV_PROXY", "NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE"]' '' \
-    '[mcp_servers.engram]' 'command = "engram"' 'args = ["mcp", "--tools=agent"]')"
+    '[mcp_servers.engram]' 'command = "engram"' 'args = ["mcp", "--tools=agent"]' \
+    'env_vars = ["ENGRAM_DATA_DIR", "ENGRAM_PORT", "ENGRAM_URL"]')"
   render_modify_with_stdin "$REPO_ROOT/home/private_dot_config/codex/modify_private_config.toml" "$flat" "$out/codex-flat.toml" "$data"
   [ "$(cat "$out/codex-flat.toml")" = "$flat" ] || fail "a compliant codex config was reformatted: $(diff <(printf '%s\n' "$flat") "$out/codex-flat.toml")"
 
@@ -1005,6 +1006,7 @@ assert exa["env_vars"] == [
 ], exa
 engram = c["mcp_servers"]["engram"]
 assert engram["command"] == "engram" and engram["args"] == ["mcp", "--tools=agent"], engram
+assert engram["env_vars"] == ["ENGRAM_DATA_DIR", "ENGRAM_PORT", "ENGRAM_URL"], engram
 assert c["agents"]["librarian"]["description"] == "codex-owned", c["agents"]
 assert c["agents"]["default_subagent_model"] == roles["explorer"]["model"], c["agents"]
 assert c["agents"]["default_subagent_reasoning_effort"] == roles["explorer"]["effort"], c["agents"]

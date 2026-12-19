@@ -568,7 +568,7 @@ SHIP_SKILL_TMPL="$REPO_ROOT/home/private_dot_config/exact_agents/exact_skills/sh
     || fail "stacking on an unnamed base is not refused"
   grep -qF 'git rev-parse --git-common-dir' "$file" \
     || fail "the primary-checkout refusal does not test the git dirs"
-  grep -qF 'agent -w <feature> <harness>' "$file" \
+  grep -qF 'create a worktree with `wt` and run `agent <harness>`' "$file" \
     || fail "the refusal does not name the way to open a Lane"
 
   # Spawning rides ship-app's assembled form; the ad hoc prompt is the escape hatch.
@@ -1176,6 +1176,10 @@ Tools: aqua/some/tool@1.0, npm:other@2
   run "$SHIP_VERDICT" "$f"
   [ "$status" -eq 2 ] || fail "a non-string finding passed: $output"
 
+  printf '{"verdict":"pass","finding":"ok"}\n{"verdict":"block","finding":"no"}\n' | tee "$f" >/dev/null
+  run "$SHIP_VERDICT" "$f"
+  [ "$status" -eq 2 ] || fail "a multi-object JSON stream passed: $output"
+
   run "$SHIP_VERDICT" "$BATS_TEST_TMPDIR/no-such-file"
   [ "$status" -ne 0 ] || fail "a missing output file passed: $output"
 }
@@ -1209,8 +1213,8 @@ Tools: aqua/some/tool@1.0, npm:other@2
   local sha
   sha=$(git rev-parse HEAD)
 
-  # --separate-stderr: bats merges stderr into $output by default, and the
-  # gate's stdout rides ship-gate's stderr by design; stdout alone is judged.
+  # --separate-stderr: bats merges stderr into $output by default; stdout alone
+  # is judged as one JSON object while combined gate output lands in .stderr.
   run --separate-stderr "$SHIP_GATE" "$sha" --gate 'printf "gate: verbose stdout lines\n" >&1; printf "gate: a warning\n" >&2; exit 5'
   [ "$status" -eq 5 ] || fail "the gate exit code was not propagated: $status $output"
   jq -e . <<<"$output" >/dev/null || fail "stdout does not parse as one JSON object: $output"
@@ -1219,8 +1223,8 @@ Tools: aqua/some/tool@1.0, npm:other@2
   [ "$(jq -r .exit <<<"$output")" = 5 ] || fail "the summary does not carry the exit code: $output"
   [[ "$(jq -r .stderr <<<"$output")" == *"gate: a warning"* ]] ||
     fail "the gate stderr was not captured: $output"
-  [[ "$stderr" == *"gate: verbose stdout lines"* ]] ||
-    fail "the gate stdout did not ride ship-gate stderr: $stderr"
+  [[ "$(jq -r .stderr <<<"$output")" == *"gate: verbose stdout lines"* ]] ||
+    fail "the gate stdout was not captured in .stderr: $output"
 }
 
 # bats test_tags=slow

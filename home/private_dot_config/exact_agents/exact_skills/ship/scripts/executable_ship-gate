@@ -58,34 +58,43 @@ fi
 
 scratch=$(mktemp -d "${TMPDIR:-/tmp}/ship-gate.XXXXXX") || die "cannot create a scratch directory"
 worktree=$scratch/gate
+worktree_added=0
 # shellcheck disable=SC2329 # invoked by the EXIT trap below
 cleanup() {
-  git -C "$repo" worktree remove --force "$worktree" >/dev/null 2>&1 ||
-    printf 'ship-gate: kept the gate worktree %s\n' "$worktree" >&2
-  rm -rf -- "$scratch"
+  if [ "$worktree_added" -eq 1 ]; then
+    if git -C "$repo" worktree remove --force "$worktree" >/dev/null 2>&1; then
+      rm -rf -- "$scratch"
+    else
+      printf 'ship-gate: kept the gate worktree %s\n' "$worktree" >&2
+      rm -f -- "$scratch/run-gate.sh" "$scratch/gate-output.log" "$scratch/gate-output.log.tail"
+    fi
+  else
+    rm -rf -- "$scratch"
+  fi
 }
 trap cleanup EXIT
 
 git -C "$repo" worktree add --detach --quiet "$worktree" "$sha" >/dev/null 2>&1 ||
   die "cannot create a detached worktree at the sha"
+worktree_added=1
 checked=$(git -C "$worktree" rev-parse HEAD) || die "cannot read the worktree's HEAD"
 [ "$checked" = "$sha" ] || die "the worktree holds another commit than the sha"
 
-stderr_file=$scratch/gate-stderr.log
-# The gate's stdout rides to this script's stderr; only its stderr is captured,
-# bounded below. That keeps the JSON summary below the script's only stdout line.
+out_file=$scratch/gate-output.log
+# Capture combined stdout and stderr into the bounded summary while keeping
+# stdout of ship-gate itself strictly reserved for the JSON summary object.
 # The command runs from a file, never an inline shell string.
 gate_script=$scratch/run-gate.sh
 printf '%s\n' "$gate" >"$gate_script"
 set +e
-(cd "$worktree" && sh "$gate_script") 1>&2 2>"$stderr_file"
+(cd "$worktree" && sh "$gate_script") >"$out_file" 2>&1
 gate_exit=$?
 set -eu
 
-tail -c 65536 "$stderr_file" >"$stderr_file.tail" 2>/dev/null || : >"$stderr_file.tail"
+tail -c 65536 "$out_file" >"$out_file.tail" 2>/dev/null || : >"$out_file.tail"
 
 jq -n --arg sha "$sha" --arg gate "$gate" --argjson exit "$gate_exit" \
-  --rawfile stderr "$stderr_file.tail" \
+  --rawfile stderr "$out_file.tail" \
   '{sha: $sha, gate: $gate, exit: $exit, stderr: $stderr}'
 
 exit "$gate_exit"

@@ -29,12 +29,12 @@ fi
 # `bb plugin list` is a server round trip, so it doubles as the probe: a non-zero
 # exit means the daemon is stopped and there is nobody to configure.
 if ! bb plugin list --json >/dev/null 2>&1; then
-  echo "warning: bb daemon is stopped; the agy custom agent is not registered (start bb, then re-run chezmoi apply)" >&2
+  echo "warning: bb daemon is stopped; the agy custom agent is not registered (start bb, then run mise run sync-app-plugins)" >&2
   exit 0
 fi
 
 bb plugin config provider-acp set customAgents {{ list $entry | toJson | shellQuote }} || {
-  echo "warning: bb plugin config failed (see bb's error above), then re-run chezmoi apply" >&2
+  echo "warning: bb plugin config failed (see bb's error above); retry with mise run sync-app-plugins" >&2
   exit 0
 }
 {{- end -}}

@@ -47,7 +47,8 @@ tickets=$(find "$root/issues" -maxdepth 1 -name '*.md' | sort)
 # A label reads as `Label: value` or `**Label:** value`, in any case; awk runs
 # once per ticket file, so the id is the filename's leading digit run.
 records=$(
-  for t in $tickets; do
+  for t in "$root/issues"/*.md; do
+    [ -f "$t" ] || continue
     awk -v file="$t" '
       BEGIN {
         id = file; sub(/.*\//, "", id); sub(/[^0-9].*$/, "", id)
@@ -160,7 +161,7 @@ git_dir=$(git rev-parse --absolute-git-dir 2>/dev/null) ||
 common_dir=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) ||
   die "cannot read the repository's git directory"
 [ "$git_dir" != "$common_dir" ] ||
-  die "the run's checkout is the primary one; open a Lane first: from a terminal, agent -w $feature <harness>, or open a new worktree thread"
+  die "the run's checkout is the primary one; open a Lane first: from a terminal, create a worktree with wt and run agent <harness>, or open a new worktree thread"
 
 branch=$(git symbolic-ref --short -q HEAD 2>/dev/null) || branch=""
 [ -n "$branch" ] || die "the Lane carries no branch"

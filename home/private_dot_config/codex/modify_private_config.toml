@@ -33,7 +33,8 @@
 {{- $exaEnv := list "EXA_API_KEY" "HTTPS_PROXY" "HTTP_PROXY" "NO_PROXY" "NODE_USE_ENV_PROXY" "NODE_EXTRA_CA_CERTS" "SSL_CERT_FILE" -}}
 {{- $exa := dict "args" (get $srv "args" | default list) "command" $srv.command "env_vars" $exaEnv -}}
 {{- $engSrv := index .ai.mcp.servers "engram" -}}
-{{- $engram := dict "args" (get $engSrv "args" | default list) "command" $engSrv.command -}}
+{{- $engEnv := list "ENGRAM_DATA_DIR" "ENGRAM_PORT" "ENGRAM_URL" -}}
+{{- $engram := dict "args" (get $engSrv "args" | default list) "command" $engSrv.command "env_vars" $engEnv -}}
 {{- $haveMcp := dict -}}
 {{- if kindIs "map" (get $cfg "mcp_servers") -}}{{- $haveMcp = get $cfg "mcp_servers" -}}{{- end -}}
 {{- $wantMcp := dict -}}

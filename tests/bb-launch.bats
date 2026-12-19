@@ -57,13 +57,15 @@ BB_ACP_SCRIPT="$REPO_ROOT/home/.chezmoiscripts/toolchains/ai/run_onchange_after_
     fail "the script does not probe the bb daemon before configuring it: $(cat "$out")"
   grep -Fq "warning: bb daemon is stopped" "$out" ||
     fail "a stopped bb daemon does not warn and skip: $(cat "$out")"
+  grep -Fq "mise run sync-app-plugins" "$out" ||
+    fail "a stopped bb daemon does not point to mise run sync-app-plugins: $(cat "$out")"
   local handler
   handler="$(sed -n '/customAgents.*|| {$/,/^}$/p' "$out")"
   grep -Fqx "  exit 0" <<<"$handler" && ! grep -Fq "exit 1" <<<"$handler" ||
     fail "a failed bb plugin config would fail the apply instead of warning: $(cat "$out")"
   # The value is the JSON array bb validates: id antigravity replaces the shipped
   # bare `agy acp` agent, and the command is the launcher, never the raw binary.
-  local json
+  local json sync_json
   json="$(sed -nE "s/.*set customAgents '(.*)' \|\|.*/\1/p" "$out")"
   [ -n "$json" ] || fail "no single-quoted customAgents JSON found: $(cat "$out")"
   printf '%s' "$json" | jq -e --arg home "$HOME" '
@@ -76,6 +78,14 @@ BB_ACP_SCRIPT="$REPO_ROOT/home/.chezmoiscripts/toolchains/ai/run_onchange_after_
     and .[0].dialect == "antigravity"
     and .[0].supportsManualCompaction == true
   ' >/dev/null || fail "the customAgents entry is wrong: $json"
+  # Parity: .mise/tasks/sync-app-plugins must push the exact same customAgents JSON.
+  sync_json="$(bash -c '
+    eval "$(sed -n "/^sync_bb_acp_agent()/,/^}/p" "$1")"
+    bb() { [ "$1" = plugin ] && [ "$2" = config ] && printf "%s\n" "$6"; }
+    sync_bb_acp_agent
+  ' _ "$REPO_ROOT/.mise/tasks/sync-app-plugins")"
+  jq -en --argjson a "$json" --argjson b "$sync_json" '$a == $b' >/dev/null ||
+    fail "sync-app-plugins customAgents drifted from run_onchange_after_85: 85=$json sync=$sync_json"
 }
 
 @test "the bb ACP custom-agent script renders empty without the bb or agy toolchain" {

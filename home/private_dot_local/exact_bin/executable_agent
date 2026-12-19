@@ -259,7 +259,8 @@ pi_rpc_probe() {
 if [ "$AGENT_NAME" = pi ] && pi_rpc_probe "$@"; then
   resolved_home="$(cd "$HOME" 2>/dev/null && pwd -P)" || resolved_home="$HOME"
   if [ "$(pwd -P)" = "$resolved_home" ]; then
-    probe_cwd="$(mktemp -d "${TMPDIR:-/tmp}/agent-pi-probe.XXXXXX")"
+    probe_cwd="${TMPDIR:-/tmp}/agent-pi-probe"
+    mkdir -p "$probe_cwd"
     cd "$probe_cwd"
     note "pi rpc probe: cwd moved from $HOME to $probe_cwd"
   fi
@@ -510,15 +511,12 @@ claude_args() {
     esac
     command -v jq >/dev/null 2>&1 || die "merging a caller's --settings with the guardrails requires jq"
     # The managed manifest carries the forbiddenKeys list rendered from
-    # .chezmoidata; without it only the overlay's own key names are known, and
-    # those are stripped too, so the guardrails win any key they share.
+    # .chezmoidata; fail closed if it is missing or empty so caller --settings
+    # can never smuggle RCE/MCP-bypass keys past the guardrails.
     manifest="$CONFIG_HOME/dcg/claude-managed.json"
-    if [ -f "$manifest" ]; then
-      strip="$(jq -c '(.forbiddenKeys // []) + ["hooks", "permissions", "mcpServers", "env", "sandbox"]' "$manifest")" ||
-        die "unreadable forbiddenKeys manifest: $manifest"
-    else
-      strip='["hooks","permissions","mcpServers","env","sandbox"]'
-    fi
+    [ -r "$manifest" ] || die "merging caller --settings requires $manifest (run chezmoi apply)"
+    strip="$(jq -ce 'if (.forbiddenKeys | type == "array" and length > 0) then .forbiddenKeys + ["hooks", "permissions", "mcpServers", "env", "sandbox"] else error("empty") end' "$manifest")" ||
+      die "unreadable or empty forbiddenKeys manifest: $manifest"
     # del() needs a static path, so the strip rides a reduce chain over each
     # element of the array --slurpfile/--argjson wrap the caller value in.
     if [ -f "$val" ]; then

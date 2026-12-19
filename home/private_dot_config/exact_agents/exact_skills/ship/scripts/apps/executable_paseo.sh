@@ -98,7 +98,7 @@ model() {
   # On Paseo 0.21.1 inspect --json may omit .model while the table prints a
   # Model field: read that before the log fallback.
   m=$("$PASEO_BIN" inspect "$id" 2>/dev/null |
-    sed -n 's/^[[:space:]]*[Mm]odel[:[:space:]]*//p' | head -n 1) || m=""
+    sed -n 's/^[[:space:]]*[Mm]odel[:[:space:]][:[:space:]]*//p' | head -n 1) || m=""
   if [ -n "$m" ]; then
     printf '%s\n' "$m"
     return 0

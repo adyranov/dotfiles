@@ -19,6 +19,8 @@
 # - wikipedia.org stays out: the researcher cites primary sources, not an encyclopaedia.
 
 [ai.sandbox]
+# Shared writable state every harness uses (Engram memory store).
+allow = ["~/.local/share/engram"]
 # Env deny globs removed from every agent environment (nono environment.deny_vars,
 # matched case-insensitively). Route phantoms survive: nono injects credentials
 # after env filtering, so these globs never strip them.
@@ -183,7 +185,6 @@ allow = [
   "~/.local/share/claude/plugins/cache/**/.in_use",
   "~/.local/share/claude/plugins/data",
   "~/.local/share/claude/plugins/store",
-  "~/.local/share/engram",
   "~/.local/state/claude"
 ]
 # Claude locks its config dir via a sibling file; the pack only grants the
@@ -210,7 +211,6 @@ allow = [
   "~/.codegraph",
   "~/.config/ponytail/band",
   "~/.config/rpiv-todo",
-  "~/.local/share/engram",
   "~/.local/state/pi",
   "~/.pi-lens"
 ]

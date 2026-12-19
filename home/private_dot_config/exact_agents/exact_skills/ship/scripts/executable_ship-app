@@ -82,8 +82,7 @@ choose_app() {
     die "control apps answer ($live) and no marker is set; set $choice"
   fi
   printf 'ship-app: no control app answers; start one and retry:\n' >&2
-  # shellcheck disable=SC2059 # hints carry the adapters' own newlines
-  printf "$hints" >&2
+  printf '%b' "$hints" >&2
   exit 1
 }
 
