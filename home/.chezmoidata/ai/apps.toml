@@ -2,9 +2,23 @@
 # The host daemon creates thread environments, so `bb thread spawn` needs it too.
 host_daemon_port = 38887
 port = 38886
+# Declared `bb-official` plugins, installed additively by run_onchange_after_86;
+# `memory` is excluded so Engram stays the one memory store (ADR 0002).
+plugins = ["browser-automation", "tasks", "simple-notes", "github"]
 
 # Control-app server ports. Templates read them here; `ai.sandbox.open_port`
 # repeats the same literals because a .chezmoidata file cannot read this one, and
 # a render test fails if the two sources drift.
 [ai.apps.paseo]
 port = 6767
+# Audited `getpaseo/plugins` entries only (review.score >= 3, ADR 0002);
+# installed additively by run_onchange_after_86, never uninstalled.
+plugins = [
+  "roundreddot/better-paseo",
+  "moyf/sidechat",
+  "aborakati/usage-monitor",
+  "tomgrin10/follow-up",
+  "nightwatcher314/tree-sidebar",
+  "babo-jeonguk/usage-auto-resume",
+  "omercnet/shared-browser"
+]
