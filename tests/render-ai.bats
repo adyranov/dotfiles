@@ -505,9 +505,10 @@ PY
   grep -Fq 'bb --help' "$ship/scripts/apps/executable_bb.sh" \
     || fail "the bb adapter does not point at the verb bb --help names"
 
-  # Paseo takes the schema natively; bb has no such flag and folds it into the prompt.
-  grep -Fq -- '--output-schema' "$ship/scripts/apps/executable_paseo.sh" \
-    || fail "the paseo adapter does not attach the output schema"
+  # Both Paseo (0.21.1 rejects --output-schema with --no-wait) and bb fold the
+  # schema into the prompt.
+  grep -Fq 'Reply with exactly this JSON' "$ship/scripts/apps/executable_paseo.sh" \
+    || fail "the paseo adapter does not fold the schema into the prompt"
   grep -Fq 'Reply with exactly this JSON' "$ship/scripts/apps/executable_bb.sh" \
     || fail "the bb adapter does not fold the schema into the prompt"
 }
@@ -1161,10 +1162,10 @@ PY
       and (all($managed[]; .key | endswith("-thread") | not))
       # paseoTools does not inherit through `extends`, so each provider states it.
       and (all($managed[]; .value.paseoTools.enabled == true))
-      # The Paseo schema (0.19.3) enforces two rules on `extends`: it names a known
-      # id, and an id that is not built in declares its own command and label.
-      and (([.agents.providers[] | select(has("extends")) | .extends] - ["antigravity", "claude", "codex", "pi"]) | length == 0)
-      and (all(.agents.providers[] | select(.extends == "antigravity" or .extends == "codex"); .command != null and .label != null))
+      # Paseo 0.21.1 restricts `extends` to built-in provider ids (or "acp"):
+      # `antigravity` is a bundled plugin provider, so it must NOT set `extends`.
+      and (([.agents.providers[] | select(has("extends")) | .extends] - ["claude", "codex", "pi", "acp"]) | length == 0)
+      and (all(.agents.providers[] | select(.extends == "codex"); .command != null and .label != null))
   ' "$out" >/dev/null \
     || fail "the paseo provider table is wrong: $(jq -c '.agents.providers' "$out")"
   # codex is the built-in id the repo now wraps: it launches through the launcher,
@@ -1173,14 +1174,14 @@ PY
     | .enabled == true and .extends == "codex"
     and .command == [$launcher, "codex"]' "$out" >/dev/null \
     || fail "the codex paseo provider is not the wrapped built-in: $(jq -c '.agents.providers.codex' "$out")"
-  # antigravity overrides Paseo's built-in id instead of a custom acp id, so the
-  # provider keeps Full access and native model discovery, and no duplicate
-  # custom "agy" provider exists.
+  # antigravity overrides Paseo's bundled plugin provider without `extends`
+  # (Paseo 0.21.1 rejects extends="antigravity"), keeping Full access and native
+  # model discovery, and no duplicate custom "agy" provider exists.
   jq -e --arg launcher "$HOME/.local/bin/agent" '(.agents.providers.antigravity
-    | .enabled == true and .extends == "antigravity"
+    | .enabled == true and (has("extends") | not)
     and .command == [$launcher, "agy", "acp"])
     and (.agents.providers | has("agy") | not)' "$out" >/dev/null \
-    || fail "the antigravity paseo provider is not the wrapped built-in: $(jq -c '.agents.providers | {antigravity, agy}' "$out")"
+    || fail "the antigravity paseo provider is not the wrapped bundled plugin: $(jq -c '.agents.providers | {antigravity, agy}' "$out")"
   jq -e '.agents.providers as $p
     | all("copilot", "muse", "opencode", "omp"; $p[.].enabled == false)' "$out" >/dev/null \
     || fail "a built-in paseo provider stayed on: $(jq -c '[.agents.providers | to_entries[] | select(.value.enabled | not) | .key]' "$out")"

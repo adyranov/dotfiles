@@ -6,6 +6,20 @@ port = 38886
 # `memory` is excluded so Engram stays the one memory store (ADR 0002).
 plugins = ["browser-automation", "tasks", "simple-notes", "github"]
 
+# Single source for bb's `provider-acp` `customAgents` entry (consumed by both
+# `run_onchange_after_85_bb-acp-custom-agent` and `mise run sync-app-plugins`).
+# The id must stay "antigravity" so bb drops its bare shipped `agy acp` agent.
+[ai.apps.bb.acp_antigravity]
+args = ["agy", "acp"]
+dialect = "antigravity"
+displayName = "Antigravity"
+id = "antigravity"
+supportsManualCompaction = true
+
+[ai.apps.bb.acp_antigravity.permissionCli]
+full = ["--dangerously-skip-permissions"]
+insertAfterArgs = 1
+
 # Control-app server ports. `agent-network.json.tmpl` derives the sandbox
 # open_port list directly from these values (plus `ai.local.port` in
 # models.toml), so a port moved here moves its grant with it: each port exists

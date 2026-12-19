@@ -46,10 +46,11 @@
 {{- $harnesses = append $harnesses (dict "id" "claude" "harness" "claude" "extends" "claude" "label" "Claude") -}}
 {{- $harnesses = append $harnesses (dict "id" "pi" "harness" "pi" "extends" "pi" "label" "Pi") -}}
 {{- /* agy speaks ACP, and its ACP server is the `agy acp` subcommand, so the
-    subcommand is part of the launch. It overrides Paseo's built-in antigravity id
-    instead of a custom acp id, so the provider keeps Full access and native model
-    discovery. */ -}}
-{{- $harnesses = append $harnesses (dict "id" "antigravity" "harness" "agy" "extends" "antigravity" "label" "Antigravity" "tail" (list "acp")) -}}
+    subcommand is part of the launch. In Paseo 0.21.1 `antigravity` is a bundled
+    plugin provider (not in BUILTIN_PROVIDER_IDS): overriding it without `extends`
+    keeps Full access and native model discovery, whereas `extends: "antigravity"`
+    fails PersistedConfigSchema validation. */ -}}
+{{- $harnesses = append $harnesses (dict "id" "antigravity" "harness" "agy" "label" "Antigravity" "tail" (list "acp")) -}}
 {{- /* codex extends its own built-in id, so the wrapped launch keeps Paseo's
     codex provider shape while the command stays the launcher. */ -}}
 {{- $harnesses = append $harnesses (dict "id" "codex" "harness" "codex" "extends" "codex" "label" "Codex") -}}
@@ -64,8 +65,10 @@
 {{-   $entry := dict
         "command" (concat (list $launcher $h.harness) $tail)
         "enabled" true
-        "extends" $h.extends
         "paseoTools" (dict "enabled" true) -}}
+{{-   if hasKey $h "extends" -}}
+{{-     $_ := set $entry "extends" $h.extends -}}
+{{-   end -}}
 {{-   if not (has $h.id (list "claude" "pi")) -}}
 {{-     $_ := set $entry "label" $h.label -}}
 {{-   end -}}
