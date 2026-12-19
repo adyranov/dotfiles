@@ -82,6 +82,7 @@ agent codex    # Codex CLI; ~/.config/codex (CODEX_HOME)
 - **Shared contract**: `~/.config/agents/AGENTS.md`, `~/.config/agents/skills/`, `roles.toml`, and `mcp.toml` stay uniform across every harness. Subscription Opus runs only in Claude Code.
 - **Claude migration**: with the `claude` toolchain on, apply moves `~/.claude` into `~/.config/claude` (state to `~/.local/state/claude`, plugins to `~/.local/share/claude/plugins`) and leaves `~/.claude` as a symlink. It aborts if `~/.claude/skills` or `~/.claude/CLAUDE.md` (or the `~/.config/claude` equivalents) are real files.
 - **Engram memory daemon**: started in the background on agent launches when its health check fails (`ENGRAM_PORT`, default `7437`).
+- **Control App plugins**: the bb and Paseo plugins are declared in `home/.chezmoidata/ai/apps.toml`; `mise run sync-app-plugins` reconciles them while their daemons run (a stopped daemon is a warning, and `chezmoi apply` skips the step).
 
 ## Local & Cloud Inference
 
@@ -110,7 +111,7 @@ zsh (plain, no framework) with a starship prompt; bash shares the same exports, 
 | `home/.chezmoiignore.tmpl` | Per-host path gating |
 | `home/private_dot_config/` | XDG configs (`shell`, `zsh`, `bash`, `nvim`, `git`, `tmux`, `claude`, `pi`, `dcg`, `nono`, `local-llm`, ...) |
 | `home/private_dot_local/exact_bin/` | User CLIs: `agent`, `agent-ssh`, `llm` |
-| `.mise.toml`, `.mise/tasks/` | Repo tasks: `setup` and `check` in `.mise.toml`; task files `apply`, `build-containers`, `ci`, `deploy`, `docs-tools`, `host-id`, `lint`, `purge`, `test`, `update` |
+| `.mise.toml`, `.mise/tasks/` | Repo tasks: `setup` and `check` in `.mise.toml`; task files `apply`, `build-containers`, `ci`, `deploy`, `docs-tools`, `host-id`, `lint`, `purge`, `sync-app-plugins`, `test`, `update` |
 | `tests/` | Repo-only Bats suites |
 | `containers/` | Multi-arch Dockerfiles; `main` builds, tests and publishes them to GHCR and Docker Hub (`ci-docker.yaml`) |
 
@@ -130,7 +131,7 @@ Test suites (`mise run test` runs the fast tier; `mise run test --all` the full 
 
 | Suite | Scope |
 | --- | --- |
-| `tests/render.bats` | Template rendering, non-interactive init, AI cross-refs, the OS/arch/account render matrix |
+| `tests/render-{core,packages,ai,sandbox}.bats` | Template rendering, non-interactive init, AI cross-refs, the OS/arch/account render matrix, rendered nono profiles (shared `tests/render-helper.bash`) |
 | `tests/packages.bats` | Applied package state, aggregate CLI smoke, Intel MacPorts vs ARM Homebrew routing |
 | `tests/ai.bats` | DCG guards, the `agent` launcher, rendered nono profiles, live sandbox probes |
 | `tests/pi-usage.bats` | The pi footer and usage extensions |
@@ -141,7 +142,7 @@ Test suites (`mise run test` runs the fast tier; `mise run test --all` the full 
 
 - Common phases (`.mise.toml`, `.mise/tasks/`): `mise setup`, `mise check` (read-only), `mise deploy` (human-only: lint → apply → test), `mise update`, `mise purge` (human-only: deep cache purge, refused under `AGENT_SANDBOX`/CI); primitives: `mise lint`, `mise apply`, `mise test`.
 - `mise update` also runs routine cleanup via `topgrade`; removing undeclared packages is manual (`brew bundle cleanup --file=<Brewfile>` lists them; `port unsetrequested <name>`).
-- Run targeted tests: `mise run test -- tests/render.bats` or `mise run test -- --filter-tags suite:ai`.
+- Run targeted tests: `mise run test -- tests/render-ai.bats` or `mise run test -- --filter-tags suite:ai`.
 
 ## 🧰 Toolchains & Tools
 
