@@ -4,8 +4,10 @@
   formatting survive, and each removal is guarded because a JSONC remove on an absent
   path errors. */ -}}
 {{- $ops := list -}}
-{{- range $key := list "apiKeyHelper" "awsAuthRefresh" "awsCredentialExport" "disabledMcpjsonServers" "enableAllProjectMcpServers" "enabledMcpjsonServers" "fileSuggestion" "gcpAuthRefresh" "mcpServers" "otelHeadersHelper" "proxyAuthHelper" "subagentStatusLine" -}}
+{{- range $key := .ai.agents.claude.forbidden_keys -}}
 {{-   $ops = append $ops (dict "op" "removeIfPresent" "key" $key) -}}
 {{- end -}}
+{{- /* .claude.json owns the MCP servers, so the managed settings never carry them. */ -}}
+{{- $ops = append $ops (dict "op" "removeIfPresent" "key" "mcpServers") -}}
 {{- $ops = append $ops (dict "op" "setManaged" "template" "ai/claude/settings.json") -}}
 {{- includeTemplate "base/jsonc/patch" (dict "root" . "ops" $ops) -}}

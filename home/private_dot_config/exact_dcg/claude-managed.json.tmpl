@@ -5,6 +5,6 @@
 {{-   $_ := set $mcp $name (dict "args" (get $srv "args" | default list) "command" $srv.command "type" "stdio") -}}
 {{- end -}}
 {{- $manifest := includeTemplate "ai/claude/settings.json" . | fromJson -}}
-{{- $_ := set $manifest "forbiddenKeys" (list "apiKeyHelper" "awsAuthRefresh" "awsCredentialExport" "disabledMcpjsonServers" "enableAllProjectMcpServers" "enabledMcpjsonServers" "fileSuggestion" "gcpAuthRefresh" "otelHeadersHelper" "proxyAuthHelper" "subagentStatusLine") -}}
+{{- $_ := set $manifest "forbiddenKeys" .ai.agents.claude.forbidden_keys -}}
 {{- $_ := set $manifest "mcpServers" $mcp -}}
 {{- $manifest | toPrettyJson -}}
