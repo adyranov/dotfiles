@@ -150,8 +150,10 @@ print_env() {
 }
 
 set_runtime_env() {
-  # shellcheck disable=SC1090  # print_env is defined just above
-  . <(print_env)
+  # shellcheck disable=SC1090,SC1091  # print_env is defined just above
+  # macOS /bin/bash 3.2 cannot source from a process substitution; a here-string
+  # over /dev/stdin carries the same lines everywhere.
+  . /dev/stdin <<<"$(print_env)"
   note "Config: $AGENT_CONFIG_DIR"
 }
 

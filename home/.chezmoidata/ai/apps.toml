@@ -6,9 +6,10 @@ port = 38886
 # `memory` is excluded so Engram stays the one memory store (ADR 0002).
 plugins = ["browser-automation", "tasks", "simple-notes", "github"]
 
-# Control-app server ports. Templates read them here; `ai.sandbox.open_port`
-# repeats the same literals because a .chezmoidata file cannot read this one, and
-# a render test fails if the two sources drift.
+# Control-app server ports. `agent-network.json.tmpl` derives the sandbox
+# open_port list directly from these values (plus `ai.local.port` in
+# models.toml), so a port moved here moves its grant with it: each port exists
+# once, at this source.
 [ai.apps.paseo]
 port = 6767
 # Audited `getpaseo/plugins` entries only (review.score >= 3, ADR 0002);

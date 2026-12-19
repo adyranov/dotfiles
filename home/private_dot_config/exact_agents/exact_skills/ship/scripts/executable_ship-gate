@@ -72,12 +72,13 @@ checked=$(git -C "$worktree" rev-parse HEAD) || die "cannot read the worktree's 
 [ "$checked" = "$sha" ] || die "the worktree holds another commit than the sha"
 
 stderr_file=$scratch/gate-stderr.log
-# The gate's stdout rides through; only its stderr is captured, bounded below.
+# The gate's stdout rides to this script's stderr; only its stderr is captured,
+# bounded below. That keeps the JSON summary below the script's only stdout line.
 # The command runs from a file, never an inline shell string.
 gate_script=$scratch/run-gate.sh
 printf '%s\n' "$gate" >"$gate_script"
 set +e
-(cd "$worktree" && sh "$gate_script") 2>"$stderr_file"
+(cd "$worktree" && sh "$gate_script") 1>&2 2>"$stderr_file"
 gate_exit=$?
 set -eu
 

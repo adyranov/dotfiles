@@ -3,6 +3,9 @@
 
 load 'helper'
 
+# The ship-gate stdout test uses `run --separate-stderr`; without this bats emits BW02.
+bats_require_minimum_version 1.5.0
+
 SHIP_DIR="$REPO_ROOT/home/private_dot_config/exact_agents/exact_skills/ship"
 SHIP_DISPATCHER="$SHIP_DIR/scripts/executable_ship-app"
 
@@ -1197,6 +1200,27 @@ Tools: aqua/some/tool@1.0, npm:other@2
   run "$SHIP_GATE" "$sha" --gate 'true'
   [ "$status" -eq 0 ] || fail "a passing gate failed: $output"
   [ "$(jq -r .exit <<<"$output")" = 0 ] || fail "the summary does not carry exit 0: $output"
+}
+
+# bats test_tags=slow
+@test "ship-gate keeps the JSON summary its only stdout line when the gate is noisy" {
+  ship_lane_repo >/dev/null
+  cd "$BATS_TEST_TMPDIR/lanerepo"
+  local sha
+  sha=$(git rev-parse HEAD)
+
+  # --separate-stderr: bats merges stderr into $output by default, and the
+  # gate's stdout rides ship-gate's stderr by design; stdout alone is judged.
+  run --separate-stderr "$SHIP_GATE" "$sha" --gate 'printf "gate: verbose stdout lines\n" >&1; printf "gate: a warning\n" >&2; exit 5'
+  [ "$status" -eq 5 ] || fail "the gate exit code was not propagated: $status $output"
+  jq -e . <<<"$output" >/dev/null || fail "stdout does not parse as one JSON object: $output"
+  [ "$(jq -s 'length' <<<"$output")" -eq 1 ] ||
+    fail "stdout is not a single JSON value: $output"
+  [ "$(jq -r .exit <<<"$output")" = 5 ] || fail "the summary does not carry the exit code: $output"
+  [[ "$(jq -r .stderr <<<"$output")" == *"gate: a warning"* ]] ||
+    fail "the gate stderr was not captured: $output"
+  [[ "$stderr" == *"gate: verbose stdout lines"* ]] ||
+    fail "the gate stdout did not ride ship-gate stderr: $stderr"
 }
 
 # bats test_tags=slow

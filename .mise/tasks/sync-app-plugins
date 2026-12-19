@@ -18,6 +18,18 @@ sync_bb() {
         echo "warning: bb plugin install $plugin failed" >&2
     fi
   done
+  # Mirror of run_onchange_after_85_bb-acp-custom-agent, so an apply made while
+  # the daemon was stopped converges here too; keep the entry in step with it.
+  if jq -e '.toolchains.agy' <<<"$data" >/dev/null 2>&1; then
+    sync_bb_acp_agent
+  fi
+}
+
+sync_bb_acp_agent() {
+  local entry
+  entry="$(jq -cn --arg command "$HOME/.local/bin/agent" '[{id: "antigravity", displayName: "Antigravity", command: $command, args: ["agy", "acp"], dialect: "antigravity", supportsManualCompaction: true, permissionCli: {full: ["--dangerously-skip-permissions"], insertAfterArgs: 1}}]')"
+  bb plugin config provider-acp set customAgents "$entry" ||
+    echo "warning: bb plugin config provider-acp set customAgents failed" >&2
 }
 
 sync_paseo() {
