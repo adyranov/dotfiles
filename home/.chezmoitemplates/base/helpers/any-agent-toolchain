@@ -1,12 +1,13 @@
 {{- /*
   any-agent-toolchain — true when any agent toolchain is enabled; the agent set
-  must match the $agents list in .chezmoi.yaml.tmpl.
+  is the one `ai.agents.harnesses` list in .chezmoidata/ai/roles.toml, which
+  .chezmoi.yaml.tmpl reads too.
 
   Input (dict): root — chezmoi data root. Output: JSON bool.
 */ -}}
 {{- $root := .root -}}
 {{- $any := false -}}
-{{- range $a := list "pi" "claude" "agy" "codex" -}}
+{{- range $a := dig "ai" "agents" "harnesses" list $root -}}
 {{-   if get $root.toolchains $a | default false -}}{{- $any = true -}}{{- end -}}
 {{- end -}}
 {{- $any | toJson -}}

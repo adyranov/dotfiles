@@ -1,0 +1,35 @@
+{{- /*
+  pi/agent-file — one pi-subagents agent file: the role's frontmatter over the
+  shared role body. `model:` and `thinking:` are this host's pi model for the
+  role; both are omitted where the host has none, so pi runs its session default.
+
+  Args (dict): root — chezmoi data root; role — the role name; tools — the
+  literal tool list this harness's file grants; acceptance — the role's
+  acceptance role, read-only or writer.
+*/ -}}
+{{- $root := .root -}}
+{{- $role := .role -}}
+{{- $rd := index $root.ai.roles $role -}}
+{{- $m := includeTemplate "ai/role-model" (dict "root" $root "harness" "pi" "role" $role) | mustFromJson -}}
+{{- $exts := includeTemplate "ai/pi/extensions" (dict "root" $root "role" $role) | mustFromJson -}}
+---
+name: {{ $role }}
+description: {{ $rd.description | toJson }}
+advertise: true
+inheritProjectContext: true
+acceptanceRole: {{ .acceptance }}
+subagentOnlyExtensions: {{ $root.chezmoi.homeDir }}/.config/dcg/pi-guard.ts
+tools: {{ join ", " .tools }}
+extensions: {{ if $exts }}{{ join ", " $exts }}{{ else }}[]{{ end }}
+{{- if $m.model }}
+model: {{ $m.model }}
+{{- if $m.effort }}
+thinking: {{ $m.effort | printf "%q" }}
+{{- end }}
+{{- end }}
+{{- if $rd.skills }}
+skills: {{ join ", " $rd.skills }}
+{{- end }}
+---
+
+{{ includeTemplate (printf "ai/roles/%s.md" $role) $root | trim }}

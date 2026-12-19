@@ -1581,11 +1581,10 @@ print(json.dumps(tomllib.load(open(sys.argv[1], "rb"))["ai"]["account_order"]))'
       || fail "the shared brief $role failed to render"
     # pi has no orchestrator file: the main session is the orchestrator.
     local harness dir tmpl rendered compared=0
-    for harness in claude pi agy; do
+    for harness in claude pi; do
       case "$harness" in
         claude) dir="$REPO_ROOT/home/private_dot_config/claude/exact_agents" ;;
         pi) dir="$REPO_ROOT/home/private_dot_config/exact_pi/exact_agent/exact_agents" ;;
-        agy) dir="$REPO_ROOT/home/private_dot_config/gemini/config/exact_agents" ;;
       esac
       tmpl="$dir/${role}.md.tmpl"
       [ -f "$tmpl" ] || continue
@@ -1639,8 +1638,9 @@ PY
   grep -A2 '\[mcp_servers\.exa\]' "$out/codex.toml" | grep -q 'command = "exa-mcp-server"' \
     || fail "codex did not wire the exa MCP server: $(cat "$out/codex.toml")"
 
-  # The researcher grants Exa in the claude and agy frontmatter; pi's researcher
-  # reaches Exa through pi-web-access, which already reads the EXA_API_KEY phantom.
+  # The researcher grants Exa in the claude frontmatter; agy's researcher reaches
+  # it through the global mcp_config.json wired above, and pi's through
+  # pi-web-access, which already reads the EXA_API_KEY phantom.
   accounts="$(python3 -c '
 import json, sys, tomllib
 print(json.dumps(tomllib.load(open(sys.argv[1],"rb"))["ai"]["account_order"]))' "$REPO_ROOT/home/.chezmoidata/ai/models.toml")"
@@ -1649,10 +1649,6 @@ print(json.dumps(tomllib.load(open(sys.argv[1],"rb"))["ai"]["account_order"]))' 
     || fail "the claude researcher failed to render"
   grep -q -- '^  - mcp__exa__\*$' "$out/claude-researcher.md" \
     || fail "the claude researcher grants no Exa tools: $(sed -n '1,20p' "$out/claude-researcher.md")"
-  render_with_data "$REPO_ROOT/home/private_dot_config/gemini/config/exact_agents/researcher.md.tmpl" "$out/agy-researcher.md" "$data" \
-    || fail "the agy researcher failed to render"
-  grep -A2 '^mcpServers:' "$out/agy-researcher.md" | grep -q 'name: exa' \
-    || fail "the agy researcher grants no Exa server: $(sed -n '1,20p' "$out/agy-researcher.md")"
 
   # The shared brief routes the fetch through Exa.
   render_with_data "$REPO_ROOT/home/private_dot_config/exact_agents/exact_roles/researcher.md.tmpl" "$out/shared-researcher.md" "$data" \
@@ -1681,10 +1677,10 @@ print(json.dumps(tomllib.load(open(sys.argv[1],"rb"))["ai"]["account_order"]))' 
 @test "the agy mcp modify template passes a compliant mcp_config.json through byte-identical" {
   local out="$BATS_TEST_TMPDIR/agy-mcp-compliant"
   mkdir -p "$out"
-  # The managed exa entry the template writes, without a trailing newline:
-  # render_modify_with_stdin strips one from the input, so the comparison
-  # below holds on the bytes the template actually sees.
-  printf '%s' '{"mcpServers":{"exa":{"args":[],"command":"exa-mcp-server"}}}' >"$out/compliant.json"
+  # The managed exa and engram entries the template writes, without a trailing
+  # newline: render_modify_with_stdin strips one from the input, so the
+  # comparison below holds on the bytes the template actually sees.
+  printf '%s' '{"mcpServers":{"exa":{"args":[],"command":"exa-mcp-server"},"engram":{"args":["mcp","--tools=agent"],"command":"engram"}}}' >"$out/compliant.json"
   render_modify_with_stdin "$REPO_ROOT/home/private_dot_config/gemini/config/modify_mcp_config.json" "$(cat "$out/compliant.json")" "$out/again.json" \
     || fail "a compliant agy mcp_config.json failed to re-render"
   [[ "$(cat "$out/compliant.json"; printf x)" == "$(cat "$out/again.json"; printf x)" ]] \

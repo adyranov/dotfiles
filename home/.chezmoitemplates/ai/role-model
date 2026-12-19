@@ -8,8 +8,7 @@
 
   A harness whose toolchain is off has no model: its agent files are not managed
   on this host, so a model there would only be a claim about a binary that is
-  not installed. agy names a model id with its effort baked in, never a separate
-  effort; codex states model and effort separately, claude-style.
+  not installed. Every harness states model and effort separately, claude-style.
 
   pi's empty rule: the mapping `ai/pi-baseline` derives here, and the entry's
   account decides. A mapping entry naming an account `host.ai_accounts` does not
