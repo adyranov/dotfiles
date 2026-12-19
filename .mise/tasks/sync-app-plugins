@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+#MISE description="Reconcile declared Control App plugins (bb, paseo) when their daemons run"
+set -euo pipefail
+
+data="$(chezmoi data --format json)"
+
+sync_bb() {
+  local installed
+  # `bb plugin list` is a server round trip, so it doubles as the probe.
+  if ! installed="$(bb plugin list --json 2>/dev/null)"; then
+    echo "warning: bb daemon is stopped; skipping (start bb, then re-run mise run sync-app-plugins)" >&2
+    return 0
+  fi
+  local plugin
+  for plugin in $(jq -r '.ai.apps.bb.plugins[]?' <<<"$data"); do
+    if ! jq -e --arg id "$plugin" '[.plugins[]? | (.id // .pluginId)] | index($id) != null' <<<"$installed" >/dev/null 2>&1; then
+      bb plugin install "$plugin" --yes ||
+        echo "warning: bb plugin install $plugin failed" >&2
+    fi
+  done
+}
+
+sync_paseo() {
+  local installed
+  # `paseo plugin ls` fails when the daemon is stopped, so it doubles as the probe.
+  if ! installed="$(paseo plugin ls --json 2>/dev/null)"; then
+    echo "warning: paseo daemon is stopped; skipping (start paseo, then re-run mise run sync-app-plugins)" >&2
+    return 0
+  fi
+  local plugin
+  for plugin in $(jq -r '.ai.apps.paseo.plugins[]?' <<<"$data"); do
+    if ! jq -e --arg id "$plugin" '[.[]? | (.id // .pluginId)] | index($id) != null' <<<"$installed" >/dev/null 2>&1; then
+      paseo plugin install "$plugin" ||
+        echo "warning: paseo plugin install $plugin failed" >&2
+    fi
+  done
+}
+
+if jq -e '.toolchains.bb' <<<"$data" >/dev/null 2>&1; then
+  if command -v bb >/dev/null 2>&1; then
+    sync_bb
+  else
+    echo "warning: bb is not on PATH although the bb toolchain is enabled; skipping" >&2
+  fi
+fi
+if jq -e '.toolchains.paseo' <<<"$data" >/dev/null 2>&1; then
+  if command -v paseo >/dev/null 2>&1; then
+    sync_paseo
+  else
+    echo "warning: paseo is not on PATH although the paseo toolchain is enabled; skipping" >&2
+  fi
+fi

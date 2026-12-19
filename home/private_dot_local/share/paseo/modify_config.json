@@ -46,37 +46,38 @@
     threads, not the sandbox. */ -}}
 {{- $launcher := printf "%s/.local/bin/agent" $home -}}
 {{- $harnesses := list -}}
-{{- $harnesses = append $harnesses (dict "harness" "claude" "extends" "claude" "label" "Claude") -}}
-{{- $harnesses = append $harnesses (dict "harness" "pi" "extends" "pi" "label" "Pi") -}}
+{{- $harnesses = append $harnesses (dict "id" "claude" "harness" "claude" "extends" "claude" "label" "Claude") -}}
+{{- $harnesses = append $harnesses (dict "id" "pi" "harness" "pi" "extends" "pi" "label" "Pi") -}}
 {{- /* agy speaks ACP, and its ACP server is the `agy acp` subcommand, so the
-    subcommand is part of the launch. */ -}}
-{{- $harnesses = append $harnesses (dict "harness" "agy" "extends" "acp" "label" "Antigravity") -}}
+    subcommand is part of the launch. It overrides Paseo's built-in antigravity id
+    instead of a custom acp id, so the provider keeps Full access and native model
+    discovery. */ -}}
+{{- $harnesses = append $harnesses (dict "id" "antigravity" "harness" "agy" "extends" "antigravity" "label" "Antigravity" "tail" (list "acp")) -}}
 {{- /* codex extends its own built-in id, so the wrapped launch keeps Paseo's
     codex provider shape while the command stays the launcher. */ -}}
-{{- $harnesses = append $harnesses (dict "harness" "codex" "extends" "codex" "label" "Codex") -}}
+{{- $harnesses = append $harnesses (dict "id" "codex" "harness" "codex" "extends" "codex" "label" "Codex") -}}
 {{- $providers := dict -}}
-{{- range $b := list "copilot" "opencode" "omp" -}}
+{{- range $b := list "copilot" "muse" "opencode" "omp" -}}
 {{-   $_ := set $providers $b (dict "enabled" false) -}}
 {{- end -}}
 {{- $profiles := list -}}
 {{- range $h := $harnesses -}}
-{{-   $tail := list -}}
-{{-   if eq $h.extends "acp" -}}{{- $tail = list "acp" -}}{{- end -}}
+{{-   $tail := index $h "tail" | default list -}}
 {{- /* A non-built-in id that sets `extends` must also declare `label`. */ -}}
 {{-   $entry := dict
         "command" (concat (list $launcher $h.harness) $tail)
         "enabled" true
         "extends" $h.extends
         "paseoTools" (dict "enabled" true) -}}
-{{-   if not (has $h.harness (list "claude" "pi")) -}}
+{{-   if not (has $h.id (list "claude" "pi")) -}}
 {{-     $_ := set $entry "label" $h.label -}}
 {{-   end -}}
-{{-   $_ := set $providers $h.harness $entry -}}
+{{-   $_ := set $providers $h.id $entry -}}
 {{-   $profiles = append $profiles (dict
-        "id" $h.harness
+        "id" $h.id
         "name" $h.label
         "notes" "Launches through the launcher; GitHub rights and Paseo's control tools are both on."
-        "provider" $h.harness) -}}
+        "provider" $h.id) -}}
 {{- end -}}
 {{- $_ := set $daemon "agentProfiles" $profiles -}}
 

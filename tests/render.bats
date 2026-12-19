@@ -2251,6 +2251,45 @@ with open(sys.argv[2], "w") as f:
   done
 }
 
+@test "ai/apps.toml declares the curated Control App plugins and no memory plugin" {
+  local bb paseo
+  bb="$(chezmoi_data -c '.ai.apps.bb.plugins')"
+  paseo="$(chezmoi_data -c '.ai.apps.paseo.plugins')"
+  # The exact bb-official set, memory excluded so Engram stays the one memory
+  # store (ADR 0002).
+  [ "$bb" = '["browser-automation","tasks","simple-notes","github"]' ] \
+    || fail "ai/apps.toml declares the wrong bb plugins: $bb"
+  # Audited getpaseo/plugins entries only (review.score >= 3, ADR 0002).
+  [ "$paseo" = '["roundreddot/better-paseo","moyf/sidechat","aborakati/usage-monitor","tomgrin10/follow-up","nightwatcher314/tree-sidebar","babo-jeonguk/usage-auto-resume","omercnet/shared-browser"]' ] \
+    || fail "ai/apps.toml declares the wrong paseo plugins: $paseo"
+  ! grep -qi memory <<<"$bb$paseo" || fail "a memory plugin is declared: bb=$bb paseo=$paseo"
+}
+
+# bats test_tags=slow
+@test "the control-app plugin script installs only the declared plugins and warns when a daemon is stopped" {
+  local out="$BATS_TEST_TMPDIR/app-plugins.sh"
+  render_with_data "$REPO_ROOT/home/.chezmoiscripts/toolchains/ai/run_onchange_after_86_control-app-plugins.sh.tmpl" \
+    "$out" '{"toolchains":{"bb":true,"paseo":true}}' || fail "the plugin script render failed: $(cat "$out" 2>/dev/null)"
+  # The declared lists drive the install loops verbatim, so a plugin the UI
+  # installed is never uninstalled and every declared one is reconciled.
+  grep -Fq "for plugin in browser-automation tasks simple-notes github" "$out" \
+    || fail "the bb plugin loop is not the declared list: $(cat "$out")"
+  grep -Fq "for plugin in roundreddot/better-paseo moyf/sidechat aborakati/usage-monitor tomgrin10/follow-up nightwatcher314/tree-sidebar babo-jeonguk/usage-auto-resume omercnet/shared-browser" "$out" \
+    || fail "the paseo plugin loop is not the declared list: $(cat "$out")"
+  # A stopped daemon is a warning, never a failed apply (ADR 0002).
+  grep -Fq "warning: bb daemon is stopped" "$out" || fail "a stopped bb daemon does not warn: $(cat "$out")"
+  grep -Fq "warning: paseo daemon is stopped" "$out" || fail "a stopped paseo daemon does not warn: $(cat "$out")"
+  ! grep -Fq "exit 1" "$out" || fail "the plugin script fails the apply instead of warning: $(cat "$out")"
+  # Each app renders only when its toolchain is on.
+  render_with_data "$REPO_ROOT/home/.chezmoiscripts/toolchains/ai/run_onchange_after_86_control-app-plugins.sh.tmpl" \
+    "$out" '{"toolchains":{"bb":false,"paseo":true}}' || fail "the paseo-only render failed"
+  grep -Fq "paseo plugin install" "$out" || fail "a paseo host lost the paseo plugin loop: $(cat "$out")"
+  ! grep -Fq "bb plugin install" "$out" || fail "a paseo-only host still installs bb plugins: $(cat "$out")"
+  render_with_data "$REPO_ROOT/home/.chezmoiscripts/toolchains/ai/run_onchange_after_86_control-app-plugins.sh.tmpl" \
+    "$out" '{"toolchains":{"bb":true,"paseo":false}}' || fail "the bb-only render failed"
+  ! grep -Fq "paseo plugin install" "$out" || fail "a bb-only host still installs paseo plugins: $(cat "$out")"
+}
+
 # bats test_tags=slow
 @test "every agent profile carries both control-app ports, from ai/apps.toml" {
   local agent out ports data
@@ -2295,7 +2334,7 @@ with open(sys.argv[2], "w") as f:
   jq -e --arg launcher "$HOME/.local/bin/agent" '
     [.agents.providers | to_entries[] | select(.value.command)] as $managed
     | ($managed | length) == 4
-      and (($managed | map(.key) | sort) == ["agy", "claude", "codex", "pi"])
+      and (($managed | map(.key) | sort) == ["antigravity", "claude", "codex", "pi"])
       # Every launch path is the launcher plus a harness the launcher accepts, so
       # paseo cannot start a binary that skips nono.
       and (all($managed[]; .value.command[0] == $launcher))
@@ -2306,8 +2345,8 @@ with open(sys.argv[2], "w") as f:
       and (all($managed[]; .value.paseoTools.enabled == true))
       # The Paseo schema (0.19.3) enforces two rules on `extends`: it names a known
       # id, and an id that is not built in declares its own command and label.
-      and (([.agents.providers[] | select(has("extends")) | .extends] - ["claude", "pi", "acp", "codex"]) | length == 0)
-      and (all(.agents.providers[] | select(.extends == "acp" or .extends == "codex"); .command != null and .label != null))
+      and (([.agents.providers[] | select(has("extends")) | .extends] - ["antigravity", "claude", "codex", "pi"]) | length == 0)
+      and (all(.agents.providers[] | select(.extends == "antigravity" or .extends == "codex"); .command != null and .label != null))
   ' "$out" >/dev/null \
     || fail "the paseo provider table is wrong: $(jq -c '.agents.providers' "$out")"
   # codex is the built-in id the repo now wraps: it launches through the launcher,
@@ -2316,8 +2355,16 @@ with open(sys.argv[2], "w") as f:
     | .enabled == true and .extends == "codex"
     and .command == [$launcher, "codex"]' "$out" >/dev/null \
     || fail "the codex paseo provider is not the wrapped built-in: $(jq -c '.agents.providers.codex' "$out")"
+  # antigravity overrides Paseo's built-in id instead of a custom acp id, so the
+  # provider keeps Full access and native model discovery, and no duplicate
+  # custom "agy" provider exists.
+  jq -e --arg launcher "$HOME/.local/bin/agent" '(.agents.providers.antigravity
+    | .enabled == true and .extends == "antigravity"
+    and .command == [$launcher, "agy", "acp"])
+    and (.agents.providers | has("agy") | not)' "$out" >/dev/null \
+    || fail "the antigravity paseo provider is not the wrapped built-in: $(jq -c '.agents.providers | {antigravity, agy}' "$out")"
   jq -e '.agents.providers as $p
-    | all("copilot", "opencode", "omp"; $p[.].enabled == false)' "$out" >/dev/null \
+    | all("copilot", "muse", "opencode", "omp"; $p[.].enabled == false)' "$out" >/dev/null \
     || fail "a built-in paseo provider stayed on: $(jq -c '[.agents.providers | to_entries[] | select(.value.enabled | not) | .key]' "$out")"
   # One launch bundle per provider, and each names its own id.
   jq -e '(.daemon.agentProfiles | length) == 4

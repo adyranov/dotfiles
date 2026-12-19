@@ -1,0 +1,44 @@
+{{- /* Declared Control App plugins (ADR 0002) are reconciled additively: a stopped
+  daemon is a warning, never a failed apply, and a plugin the UI installed stays
+  installed — only declared-but-missing plugins are added. */ -}}
+{{- $apps := index .ai "apps" | default dict -}}
+{{- $bbEnabled := and (get .toolchains "bb" | default false) (index $apps "bb" | default dict | dig "plugins" list) -}}
+{{- $paseoEnabled := and (get .toolchains "paseo" | default false) (index $apps "paseo" | default dict | dig "plugins" list) -}}
+{{- if or $bbEnabled $paseoEnabled -}}
+{{- includeTemplate "base/headers/script" (dict "root" .) -}}
+
+{{- if $bbEnabled }}
+if command -v bb >/dev/null 2>&1; then
+  # `bb plugin list` is a server round trip, so it doubles as the probe.
+  if installed="$(bb plugin list --json 2>/dev/null)"; then
+    for plugin in {{ shellQuoteList (index $apps "bb").plugins | join " " }}; do
+      if ! jq -e --arg id "$plugin" '[.plugins[]? | (.id // .pluginId)] | index($id) != null' <<<"$installed" >/dev/null 2>&1; then
+        bb plugin install "$plugin" --yes ||
+          echo "warning: bb plugin install $plugin failed; re-run mise run sync-app-plugins with the daemon running" >&2
+      fi
+    done
+  else
+    echo "warning: bb daemon is stopped; declared bb plugins are not reconciled (start bb, then run mise run sync-app-plugins)" >&2
+  fi
+else
+  echo "warning: bb is not on PATH although the bb toolchain is enabled; declared bb plugins are not reconciled" >&2
+fi
+{{- end }}
+{{- if $paseoEnabled }}
+if command -v paseo >/dev/null 2>&1; then
+  # `paseo plugin ls` fails when the daemon is stopped, so it doubles as the probe.
+  if installed="$(paseo plugin ls --json 2>/dev/null)"; then
+    for plugin in {{ shellQuoteList (index $apps "paseo").plugins | join " " }}; do
+      if ! jq -e --arg id "$plugin" '[.[]? | (.id // .pluginId)] | index($id) != null' <<<"$installed" >/dev/null 2>&1; then
+        paseo plugin install "$plugin" ||
+          echo "warning: paseo plugin install $plugin failed; re-run mise run sync-app-plugins with the daemon running" >&2
+      fi
+    done
+  else
+    echo "warning: paseo daemon is stopped; declared paseo plugins are not reconciled (start paseo, then run mise run sync-app-plugins)" >&2
+  fi
+else
+  echo "warning: paseo is not on PATH although the paseo toolchain is enabled; declared paseo plugins are not reconciled" >&2
+fi
+{{- end }}
+{{- end -}}
