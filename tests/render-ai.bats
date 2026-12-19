@@ -1113,7 +1113,7 @@ PY
   paseo="$(chezmoi_data -c '.ai.apps.paseo.plugins')"
   # The exact bb-official set, memory excluded so Engram stays the one memory
   # store (ADR 0002).
-  [ "$bb" = '["browser-automation","tasks","simple-notes","github"]' ] \
+  [ "$bb" = '["browser-automation","tasks","docs","github"]' ] \
     || fail "ai/apps.toml declares the wrong bb plugins: $bb"
   # Audited getpaseo/plugins entries only (review.score >= 3, ADR 0002).
   [ "$paseo" = '["roundreddot/better-paseo","moyf/sidechat","aborakati/usage-monitor","tomgrin10/follow-up","nightwatcher314/tree-sidebar","babo-jeonguk/usage-auto-resume","omercnet/shared-browser"]' ] \
@@ -1125,11 +1125,19 @@ PY
 @test "the control-app plugin script installs only the declared plugins and warns when a daemon is stopped" {
   local out="$BATS_TEST_TMPDIR/app-plugins.sh"
   render_with_data "$REPO_ROOT/home/.chezmoiscripts/toolchains/ai/run_onchange_after_86_control-app-plugins.sh.tmpl" \
-    "$out" '{"toolchains":{"bb":true,"paseo":true}}' || fail "the plugin script render failed: $(cat "$out" 2>/dev/null)"
+    "$out" '{"toolchains":{"bb":true,"claude":true,"codex":true,"paseo":true}}' || fail "the plugin script render failed: $(cat "$out" 2>/dev/null)"
   # The declared lists drive the install loops verbatim, so a plugin the UI
   # installed is never uninstalled and every declared one is reconciled.
-  grep -Fq "for plugin in browser-automation tasks simple-notes github" "$out" \
+  grep -Fq "for plugin in browser-automation tasks docs github" "$out" \
     || fail "the bb plugin loop is not the declared list: $(cat "$out")"
+  grep -Fq "bb settings general telemetryEnabled false" "$out" \
+    || fail "bb telemetry is not disabled: $(cat "$out")"
+  grep -Fq "bb plugin disable connect" "$out" \
+    || fail "bb connect relay plugin is not disabled: $(cat "$out")"
+  grep -Fq "bb plugin config provider-claude-code set memoryEnabled false" "$out" \
+    || fail "bb claude native memory is not disabled: $(cat "$out")"
+  grep -Fq "bb plugin config provider-codex set memoryEnabled false" "$out" \
+    || fail "bb codex native memory is not disabled: $(cat "$out")"
   grep -Fq "for plugin in roundreddot/better-paseo moyf/sidechat aborakati/usage-monitor tomgrin10/follow-up nightwatcher314/tree-sidebar babo-jeonguk/usage-auto-resume omercnet/shared-browser" "$out" \
     || fail "the paseo plugin loop is not the declared list: $(cat "$out")"
   # A stopped daemon is a warning, never a failed apply (ADR 0002).
@@ -1187,8 +1195,9 @@ PY
     || fail "a built-in paseo provider stayed on: $(jq -c '[.agents.providers | to_entries[] | select(.value.enabled | not) | .key]' "$out")"
   # One launch bundle per provider, and each names its own id.
   jq -e '(.daemon.agentProfiles | length) == 4
-    and (all(.daemon.agentProfiles[]; has("id") and has("name") and has("notes") and (.provider == .id)))' "$out" >/dev/null \
-    || fail "the paseo agentProfiles are wrong: $(jq -c '.daemon.agentProfiles' "$out")"
+    and (all(.daemon.agentProfiles[]; has("id") and has("name") and has("notes") and (.provider == .id)))
+    and .pluginsEnabled == true' "$out" >/dev/null \
+    || fail "the paseo agentProfiles or pluginsEnabled are wrong: $(jq -c '{agentProfiles: .daemon.agentProfiles, pluginsEnabled}' "$out")"
 }
 
 @test "paseo keeps unmanaged config, replaces the managed sections and always binds loopback" {

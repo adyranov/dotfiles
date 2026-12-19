@@ -88,4 +88,10 @@
 {{- $skills := dig "skills" dict $agents -}}
 {{- $_ := set $skills "selection" (dict "mode" "custom" "skills" list) -}}
 {{- $_ := set $agents "skills" $skills -}}
-{{- includeTemplate "base/jsonc/patch" (dict "root" . "ops" (list (dict "op" "set" "key" "agents" "value" $agents) (dict "op" "set" "key" "daemon" "value" $daemon))) -}}
+{{- $ops := list
+      (dict "op" "set" "key" "agents" "value" $agents)
+      (dict "op" "set" "key" "daemon" "value" $daemon) -}}
+{{- if dig "ai" "apps" "paseo" "plugins" list . -}}
+{{-   $ops = append $ops (dict "op" "set" "key" "pluginsEnabled" "value" true) -}}
+{{- end -}}
+{{- includeTemplate "base/jsonc/patch" (dict "root" . "ops" $ops) -}}
