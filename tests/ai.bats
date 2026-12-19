@@ -1128,7 +1128,9 @@ STUB
   local f
   for f in "$HOME/.config/nono/profiles"/*.json; do
     [ -f "$f" ] || continue
-    jq -e '.meta.name and .extends and .filesystem and .network' "$f" >/dev/null || fail "invalid nono profile: $f"
+    # validate resolves the whole extends chain — the pack, mise-dev, agent-base
+    # and agent-network — so one pass covers schema and composition together.
+    nono profile validate "$f" >/dev/null 2>&1 || fail "nono profile validate failed: $f"
   done
   [ -z "${AGENT_SANDBOX:-}" ] || skip "nested sandbox: the live nono probe is host-authoritative"
 

@@ -1972,12 +1972,10 @@ PY
 }
 
 # bats test_tags=slow
-@test "nono profiles render uniform credentials, deny_vars and OAuth scoping" {
-  local agent out="$BATS_TEST_TMPDIR/nono"
-  mkdir -p "$out"
+@test "the shared agent-base and agent-network profiles render the floor every harness extends" {
+  local out data="$BATS_TEST_TMPDIR/nono-host.json"
   # The largest host fixture in the suite, so it lives in a file the render reads
   # with --override-data-file.
-  local data="$BATS_TEST_TMPDIR/nono-host.json"
   cat >"$data" <<'JSON'
 {
   "host": {
@@ -1987,31 +1985,62 @@ PY
   }
 }
 JSON
+  out="$BATS_TEST_TMPDIR/nono-agent-base.json"
+  render_with_data "$REPO_ROOT/home/private_dot_config/nono/exact_profiles/agent-base.json.tmpl" "$out" "$data"
+  jq -e '
+    .meta.name == "agent-base"
+    and ((.filesystem.read // []) | map(endswith("/.config/dcg")) | any)
+    and ((.filesystem.read // []) | map(endswith("/.config/git/hooks-template")) | any)
+    and ((.filesystem.read // []) | index("/opt/local") != null)
+    and ((.filesystem.read_file // []) | map(endswith("/.config/worktrunk/config.toml")) | any)
+    and ((.filesystem.unix_socket_dir // []) | map(endswith("/.local/share/ssh/agent-join")) | any)
+    and ((.filesystem.deny // []) | (map(endswith("/Library/Application Support/Bitwarden CLI")) | any))
+    and ((.environment.deny_vars // []) | index("*_KEY") != null and index("*SECRET*") != null
+      and index("DCG_*") != null and index("BW_*") != null and index("BWS_*") != null
+      and index("PROTON_PASS_*") != null and index("OP_*") != null and index("SSH_AUTH_SOCK") != null)
+    # The token glob strips every *_TOKEN again; the bb bridge token is injected as a
+    # credential instead, so the glob does not need a hole.
+    and ((.environment.deny_vars // []) | index("*_TOKEN") != null)
+    and .environment.case_insensitive_vars == true
+    and (.environment.set_vars.GIT_CONFIG_NOSYSTEM == "1")
+    and (.environment.set_vars.NPM_CONFIG_CACHE | contains("/.cache/sandbox-npm"))
+    and (.environment.set_vars.UV_CACHE_DIR | contains("/.cache/sandbox-uv"))
+    # The shared floor carries no harness delta: the deny wall between harnesses
+    # renders per harness, never here.
+    and ((.filesystem.deny // []) | map(endswith("/.config/gemini") or endswith("/.config/codex")
+      or endswith("/.config/pi") or endswith("/.claude")) | any | not)
+  ' "$out" >/dev/null || fail "the agent-base profile invariants failed"
+
+  out="$BATS_TEST_TMPDIR/nono-agent-network.json"
+  render_with_data "$REPO_ROOT/home/private_dot_config/nono/exact_profiles/agent-network.json.tmpl" "$out" "$data"
+  jq -e '
+    .meta.name == "agent-network"
+    and ((.network.allow_domain // []) | index("api.github.com") != null)
+    # The home-ai endpoint host reaches the floor because this host
+    # lists the account.
+    and ((.network.allow_domain // []) | index("infer01") != null)
+    # The engram daemon and the local model gateway; the control-app ports are
+    # asserted with their drift check below.
+    and ((.network.open_port // []) | index(7437) != null)
+    and ((.network.open_port // []) | index(8321) != null)
+    # CI log storage (the named Blob accounts) is deliberately not allowlisted,
+    # and a multi-tenant apex stays exact: a customer-owned subdomain under one would
+    # make the wildcard an exfiltration destination.
+    and ((.network.allow_domain // []) | map(select(test("blob\\.core\\.windows\\.net"))) | length == 0)
+    and ((.network.allow_domain // []) | map(select(test("^\\*\\.(amazonaws\\.com|googleapis\\.com|aliyuncs\\.com|cloudfront\\.net|workers\\.dev|vercel\\.app|blob\\.core\\.windows\\.net)$"))) | length == 0)
+  ' "$out" >/dev/null || fail "the agent-network profile invariants failed"
+
+  # The harness profiles render only their own deltas: no shared port, no shared
+  # deny_vars, and no write grant on the read-only guard tree.
   for agent in claude pi; do
     out="$BATS_TEST_TMPDIR/nono-${agent}.json"
     render_with_data "$REPO_ROOT/home/private_dot_config/nono/exact_profiles/${agent}.json.tmpl" "$out" "$data"
     jq -e --arg a "$agent" '
       .meta.name == $a
-      and (.extends | index("nolabs-ai/" + $a) != null)
       and ((.filesystem.allow // []) | map(endswith("/.config/dcg")) | any | not)
-      and ((.filesystem.read // []) | map(endswith("/.config/dcg")) | any)
-      and ((.filesystem.read // []) | map(endswith("/.config/git/hooks-template")) | any)
-      and ((.filesystem.read // []) | index("/opt/local") != null)
-      and ((.filesystem.unix_socket_dir // []) | map(endswith("/.local/share/ssh/agent-join")) | any)
-      and ((.filesystem.read_file // []) | map(endswith("/.config/worktrunk/config.toml")) | any)
-      and ((.network.open_port // []) | index(7437) != null)
-      and ((.network.open_port // []) | index(8321) != null)
-      and ((.environment.deny_vars // []) | index("*_KEY") != null and index("*SECRET*") != null
-        and index("DCG_*") != null and index("BW_*") != null and index("BWS_*") != null
-        and index("PROTON_PASS_*") != null and index("OP_*") != null and index("SSH_AUTH_SOCK") != null)
-      # The token glob strips every *_TOKEN again; the bb bridge token is injected as a
-      # credential instead, so the glob does not need a hole.
-      and ((.environment.deny_vars // []) | index("*_TOKEN") != null)
-      and .environment.case_insensitive_vars == true
-      and (.network.custom_credentials.github_git | (.inject_mode == "basic_auth" and .upstream == "https://github.com"
-        and .credential_key == "env://GITHUB_GIT_CREDENTIAL" and (.endpoint_rules | any(.method == "POST" and .path == "/*/*/git-receive-pack"))))
-      and ((.filesystem.deny // []) | (map(endswith("/Library/Application Support/Bitwarden CLI")) | any))
-    ' "$out" >/dev/null || fail "the intel darwin nono profile invariants failed for $agent"
+      and ((.network // {}) | has("open_port") | not)
+      and ((.environment // {}) | has("deny_vars") | not)
+    ' "$out" >/dev/null || fail "the $agent harness profile carries a shared-profile key"
   done
 
   # Claude keeps the github and exa routes (keychain login, no anthropic route);
@@ -2046,74 +2075,56 @@ JSON
     and (.exa.inject_header == "x-api-key") and (.exa.upstream == "https://api.exa.ai")
     and (.deepseek | has("keychain") | not)' "$BATS_TEST_TMPDIR/nono-pi.json" >/dev/null \
     || fail "the pi profile's credential injection is wrong"
-  # The local endpoint is the listing account's own grant: it reaches this host
-  # because home-ai is listed, not because any host runs the catalog's floor.
-  jq -e '(.network.allow_domain // []) | index("infer01") != null' "$BATS_TEST_TMPDIR/nono-pi.json" >/dev/null \
-    || fail "a host that lists home-ai was not granted its endpoint host"
-  # CI log storage (GitHub's named Blob accounts) is deliberately not allowlisted,
-  # and a multi-tenant apex stays exact: a customer-owned subdomain under one would
-  # make the wildcard an exfiltration destination.
-  for agent in claude pi; do
-    jq -e '(.network.allow_domain // []) as $d
-      | ($d | map(select(test("blob\\.core\\.windows\\.net"))) | length) == 0' \
-      "$BATS_TEST_TMPDIR/nono-${agent}.json" >/dev/null || fail "$agent: no blob host may be allowlisted"
-    jq -e '(.network.allow_domain // []) as $d
-      | ($d | map(select(test("^\\*\\.(amazonaws\\.com|googleapis\\.com|aliyuncs\\.com|cloudfront\\.net|workers\\.dev|vercel\\.app|blob\\.core\\.windows\\.net)$"))) | length) == 0' \
-      "$BATS_TEST_TMPDIR/nono-${agent}.json" >/dev/null || fail "$agent: a multi-tenant apex must not be wildcarded"
-  done
-  jq -e '(.environment.set_vars.GIT_CONFIG_NOSYSTEM == "1")
-    and (.environment.set_vars.NPM_CONFIG_CACHE | contains("/.cache/sandbox-npm"))
-    and (.environment.set_vars.UV_CACHE_DIR | contains("/.cache/sandbox-uv"))' "$BATS_TEST_TMPDIR/nono-pi.json" >/dev/null \
-    || fail "the pi profile's sandbox caches are not redirected"
 
   # An account's endpoint host reaches only the hosts that list it, and sessions
   # live in the state dir, which must be a write grant.
-  render_with_data "$REPO_ROOT/home/private_dot_config/nono/exact_profiles/pi.json.tmpl" "$BATS_TEST_TMPDIR/nono-employer.json" '{"host":{"arch":"arm64","distro":{"family":"darwin","id":"darwin"},"ai_accounts":["github-copilot","cursor"]}}'
-  jq -e '(.network.allow_domain // []) | index("infer01") == null' "$BATS_TEST_TMPDIR/nono-employer.json" >/dev/null \
+  render_with_data "$REPO_ROOT/home/private_dot_config/nono/exact_profiles/agent-network.json.tmpl" \
+    "$BATS_TEST_TMPDIR/nono-network-employer.json" '{"host":{"arch":"arm64","distro":{"family":"darwin","id":"darwin"},"ai_accounts":["github-copilot","cursor"]}}'
+  jq -e '(.network.allow_domain // []) | index("infer01") == null' "$BATS_TEST_TMPDIR/nono-network-employer.json" >/dev/null \
     || fail "a host that does not list home-ai was granted its endpoint host"
+  render_with_data "$REPO_ROOT/home/private_dot_config/nono/exact_profiles/pi.json.tmpl" "$BATS_TEST_TMPDIR/nono-employer.json" '{"host":{"arch":"arm64","distro":{"family":"darwin","id":"darwin"},"ai_accounts":["github-copilot","cursor"]}}'
   # The exemption is additive: a host that does not list home-ai gets no key, and
   # the blanket *_KEY deny survives on every profile either way.
-  jq -e '(. | has("env_credentials") | not)
-    and ((.environment.deny_vars // []) | index("*_KEY") != null)' "$BATS_TEST_TMPDIR/nono-employer.json" >/dev/null \
-    || fail "the employer pi profile dropped the *_KEY deny or rendered a home-ai key"
+  jq -e '(. | has("env_credentials") | not)' "$BATS_TEST_TMPDIR/nono-employer.json" >/dev/null \
+    || fail "the employer pi profile rendered a home-ai key"
   jq -e --arg p "$HOME/.local/state/pi" '(.filesystem.allow // []) | index($p) != null' "$BATS_TEST_TMPDIR/nono-employer.json" >/dev/null \
     || fail "the rendered pi profile filesystem.allow lacks $HOME/.local/state/pi"
 }
 
-@test "the agy and codex nono profiles extend the built-in default profile and pull no pack" {
-  local out="$BATS_TEST_TMPDIR/nono-agy.json" pack="$BATS_TEST_TMPDIR/pack-pull.sh"
-  local data='{"host":{"arch":"arm64","distro":{"family":"darwin","id":"darwin"},"ai_accounts":["home-ai"]}}'
-  render_with_data "$REPO_ROOT/home/private_dot_config/nono/exact_profiles/agy.json.tmpl" "$out" "$data"
-  # Antigravity ships no nono pack, so the profile leans on the built-in one.
-  jq -e '.meta.name == "agy"
-    and ((.extends | index("default")) != null)
-    and ([.extends[] | select(startswith("nolabs-ai/"))] | length == 0)' "$out" >/dev/null \
-    || fail "the agy profile does not extend the built-in default profile alone: $(jq -c .extends "$out")"
-  jq -e '(.filesystem.allow // []) | map(endswith("/.config/gemini")) | any' "$out" >/dev/null \
-    || fail "the agy profile cannot write its own config root"
+@test "every harness profile composes its pack with mise-dev and the shared profiles" {
+  local agent pack out data='{"host":{"arch":"arm64","distro":{"family":"darwin","id":"darwin"},"ai_accounts":["home-ai"]}}'
+  for spec in agy:nolabs-ai/antigravity claude:nolabs-ai/claude codex:nolabs-ai/codex pi:nolabs-ai/pi; do
+    agent="${spec%%:*}" pack="${spec#*:}"
+    out="$BATS_TEST_TMPDIR/nono-${agent}.json"
+    render_with_data "$REPO_ROOT/home/private_dot_config/nono/exact_profiles/${agent}.json.tmpl" "$out" "$data"
+    jq -e --arg a "$agent" --arg p "$pack" '
+      .meta.name == $a
+      and .extends[0] == $p
+      and ((.extends | index("mise-dev")) != null)
+      and ((.extends | index("agent-base")) != null)
+      and ((.extends | index("agent-network")) != null)
+    ' "$out" >/dev/null \
+      || fail "the $agent profile does not compose $pack with the shared profiles: $(jq -c .extends "$out")"
+  done
 
-  # codex carries no pack either, and its profile writes its own config root and
-  # nothing else: CODEX_HOME keeps every codex path under it.
-  render_with_data "$REPO_ROOT/home/private_dot_config/nono/exact_profiles/codex.json.tmpl" "$out" "$data"
-  jq -e '.meta.name == "codex"
-    and ((.extends | index("default")) != null)
-    and ([.extends[] | select(startswith("nolabs-ai/"))] | length == 0)' "$out" >/dev/null \
-    || fail "the codex profile does not extend the built-in default profile alone: $(jq -c .extends "$out")"
-  jq -e '(.filesystem.allow // []) | map(endswith("/.config/codex")) | any' "$out" >/dev/null \
+  # The harness deltas still render where they belong.
+  jq -e '(.filesystem.allow // []) | map(endswith("/.config/gemini")) | any' "$BATS_TEST_TMPDIR/nono-agy.json" >/dev/null \
+    || fail "the agy profile cannot write its own config root"
+  jq -e '(.filesystem.allow // []) | map(endswith("/.config/codex")) | any' "$BATS_TEST_TMPDIR/nono-codex.json" >/dev/null \
     || fail "the codex profile cannot write its own config root"
-  jq -e '(.network.allow_domain // []) | index("chatgpt.com") != null' "$out" >/dev/null \
+  jq -e '(.network.allow_domain // []) | index("chatgpt.com") != null' "$BATS_TEST_TMPDIR/nono-codex.json" >/dev/null \
     || fail "the codex profile lacks the ChatGPT backend host"
 
-  # Both agents carry no pack string at all, so the pull loop must not name one
-  # for either.
-  render_with_data "$REPO_ROOT/home/.chezmoiscripts/toolchains/ai/run_onchange_after_84_pull-nono-packs.sh.tmpl" "$pack" \
+  # Every agent carries a pack now, so the pull loop names all four.
+  local packscript="$BATS_TEST_TMPDIR/pack-pull.sh"
+  render_with_data "$REPO_ROOT/home/.chezmoiscripts/toolchains/ai/run_onchange_after_84_pull-nono-packs.sh.tmpl" "$packscript" \
     '{"host":{"type":"personal"},"toolchains":{"agy":true,"ai":true,"claude":true,"codex":true,"pi":true}}'
-  grep -Fqx 'for pack in nolabs-ai/claude nolabs-ai/pi; do' "$pack" \
-    || fail "the pack pull loop does not skip the packless agent: $(grep 'for pack in' "$pack")"
+  grep -Fqx 'for pack in nolabs-ai/antigravity nolabs-ai/claude nolabs-ai/codex nolabs-ai/pi; do' "$packscript" \
+    || fail "the pack pull loop does not name every agent's pack: $(grep 'for pack in' "$packscript")"
 }
 
-@test "the sandbox base renders the claude, pi, agy and codex nono profiles unchanged" {
-  local agent out data="$BATS_TEST_TMPDIR/nono-golden-host.json"
+@test "harness profiles carry only their deltas over the shared profiles" {
+  local agent own others out data="$BATS_TEST_TMPDIR/nono-delta-host.json"
   cat >"$data" <<'JSON'
 {
   "host": {
@@ -2124,15 +2135,34 @@ JSON
 }
 JSON
   for agent in claude pi agy codex; do
-    out="$BATS_TEST_TMPDIR/nono-golden-${agent}.json"
+    # The harness's own config roots and every other harness's, home-relative.
+    case "$agent" in
+      agy) own='[".config/gemini"]'
+        others='[".claude", ".claude.json", ".config/claude", ".config/codex", ".config/pi", ".pi"]' ;;
+      claude) own='[".claude", ".claude.json", ".config/claude"]'
+        others='[".config/gemini", ".config/codex", ".config/pi", ".pi"]' ;;
+      codex) own='[".config/codex"]'
+        others='[".claude", ".claude.json", ".config/claude", ".config/gemini", ".config/pi", ".pi"]' ;;
+      pi) own='[".config/pi", ".pi"]'
+        others='[".claude", ".claude.json", ".config/claude", ".config/codex", ".config/gemini"]' ;;
+    esac
+    out="$BATS_TEST_TMPDIR/nono-delta-${agent}.json"
     render_with_data "$REPO_ROOT/home/private_dot_config/nono/exact_profiles/${agent}.json.tmpl" "$out" "$data"
-    sed -e "s|$HOME|@HOME@|g" -e '${/^$/d;}' "$out" >"$out.norm"
-    # Path lists are sorted after ~ expands, so their order follows the home dir
-    # (/root sorts after /opt); nono ignores order, so arrays compare sorted.
-    # Arch and Fedora images ship no diff, so it only explains a mismatch.
-    [ "$(jq -S 'walk(if type == "array" then sort else . end)' "$REPO_ROOT/tests/fixtures/nono/${agent}.json")" \
-      = "$(jq -S 'walk(if type == "array" then sort else . end)' "$out.norm")" ] \
-      || fail "the $agent nono profile changed from its shared-base snapshot: $(diff -u "$REPO_ROOT/tests/fixtures/nono/${agent}.json" "$out.norm" 2>&1)"
+    jq -e --arg a "$agent" --argjson own "$own" --argjson others "$others" '
+      .meta.name == $a
+      # The deny wall: an agent never denies its own config root and always
+      # denies every other harness'"'"'s.
+      and ((.filesystem.deny // []) as $d
+        | (all($own[]; . as $r | ($d | map(select(endswith($r))) | length) == 0)
+          and all($others[]; . as $r | ($d | map(select(endswith($r))) | length) >= 1)))
+      # The shared floor is not duplicated here: the shared reads, the shared
+      # environment and the shared ports render in agent-base and
+      # agent-network, which the extends chain resolves.
+      and ((.filesystem.read // []) | map(endswith("/.config/git/hooks-template")) | any | not)
+      and ((.environment // {}) | has("deny_vars") | not)
+      and ((.network // {}) | has("open_port") | not)
+    ' "$out" >/dev/null \
+      || fail "the $agent harness profile drifts from its delta shape: $(jq -c '{fs: (.filesystem | keys), net: (.network | keys)}' "$out")"
   done
 }
 
@@ -2144,15 +2174,18 @@ JSON
     || fail "the probe profile failed to render"
   jq -e --arg home "$HOME" '
     .meta.name == "probe"
-    and ((.filesystem.read // []) | (index($home + "/.config/agents") != null)
-      and (index($home + "/.config/dcg") != null)
-      and (index($home + "/Library/Application Support/dcg") != null))
+    # A packless agent leans on the built-in default profile, and the shared
+    # floor rides in through the same extends chain every harness uses.
+    and ((.extends | index("default")) != null)
+    and ((.extends | index("agent-base")) != null)
+    and ((.extends | index("agent-network")) != null)
+    # The deny wall skips the own key of the agent and denies the known harnesses.
     and ((.filesystem.deny // []) | index($home + "/.config/probe") == null)
     and ((.filesystem.deny // []) | index($home + "/.claude") != null)
     and .network.custom_credentials.probe.credential_format == "Bearer {}"
     and .network.custom_credentials.probe.inject_header == "authorization"
   ' "$out" >/dev/null \
-    || fail "a new agent table did not inherit the sandbox base: $(jq -c '{filesystem, probe: .network.custom_credentials.probe}' "$out")"
+    || fail "a new agent table did not inherit the sandbox base: $(jq -c '{extends, filesystem, probe: .network.custom_credentials.probe}' "$out")"
 }
 
 # bats test_tags=slow
@@ -2168,7 +2201,7 @@ JSON
 
   # One host with the claude toolchain and one without: the apply-time script and
   # the update task must name the same packs under the same gate.
-  for spec in 'true|nolabs-ai/claude nolabs-ai/pi' 'false|nolabs-ai/pi'; do
+  for spec in 'true|nolabs-ai/antigravity nolabs-ai/claude nolabs-ai/pi' 'false|nolabs-ai/antigravity nolabs-ai/pi'; do
     host="{\"host\":{\"type\":\"personal\"},\"toolchains\":{\"agy\":true,\"ai\":true,\"claude\":${spec%%|*},\"pi\":true}}"
     want="${spec#*|}"
     chezmoi --config "$(render_config)" --source "$REPO_ROOT" --override-data "$host" data >"$data_json" \
@@ -2291,39 +2324,42 @@ with open(sys.argv[2], "w") as f:
 }
 
 # bats test_tags=slow
-@test "every agent profile carries both control-app ports, from ai/apps.toml" {
-  local agent out ports data
+@test "agent-network derives every localhost port from ai/apps.toml and the catalogs" {
+  local out ports local_port
   ports="$(chezmoi_data -c '[.ai.apps.paseo.port, .ai.apps.bb.port, .ai.apps.bb.host_daemon_port]')"
+  local_port="$(chezmoi_data -r '.ai.local.port')"
   ! jq -e 'index(null)' <<<"$ports" >/dev/null || fail "ai/apps.toml is missing an app port: $ports"
-  data='{"host":{"arch":"arm64","distro":{"family":"darwin","id":"darwin"},"ai_accounts":[]}}'
-  for agent in claude pi agy codex; do
-    out="$BATS_TEST_TMPDIR/app-ports-${agent}.json"
-    render_with_data "$REPO_ROOT/home/private_dot_config/nono/exact_profiles/${agent}.json.tmpl" "$out" "$data"
-    # Any thread may be the one driving the app, so no profile subtracts a port.
-    jq -e --argjson want "$ports" '(.network.open_port // []) as $got
-      | all($want[]; . as $p | $got | index($p) != null)
-      and ($got | index(7437) != null) and ($got | index(8321) != null)' "$out" >/dev/null \
-      || fail "$agent cannot reach a control app or lost a sandbox port: $(jq -c '.network.open_port' "$out"), want $ports"
-  done
+  out="$BATS_TEST_TMPDIR/app-ports.json"
+  render_with_data "$REPO_ROOT/home/private_dot_config/nono/exact_profiles/agent-network.json.tmpl" "$out" \
+    '{"host":{"arch":"arm64","distro":{"family":"darwin","id":"darwin"},"ai_accounts":[]}}'
+  # Any thread may be the one driving the app, so no render subtracts a port;
+  # the engram port is the literal the launcher's ENGRAM_PORT fallback carries.
+  jq -e --argjson want "$ports" --argjson local "$local_port" '(.network.open_port // []) as $got
+    | all($want[]; . as $p | $got | index($p) != null)
+    and ($got | index($local) != null)
+    and ($got | index(7437) != null)' "$out" >/dev/null \
+    || fail "agent-network lost a control-app or gateway port: $(jq -c '.network.open_port' "$out"), want $ports"
+  # No open_port literal survives in sandbox.toml: every port exists once, at the
+  # source that serves it.
+  ! grep -q '^open_port' "$REPO_ROOT/home/.chezmoidata/ai/sandbox.toml" \
+    || fail "sandbox.toml still carries an open_port literal"
 }
 
-@test "agents read chezmoi config, Homebrew and rustup, never the age key, on any OS" {
-  local agent out family data
+@test "the shared base grants chezmoi config, Homebrew and rustup, never the age key, on any OS" {
+  local out family data
   for family in darwin:darwin linux:ubuntu; do
     data="{\"host\":{\"arch\":\"arm64\",\"distro\":{\"family\":\"${family%%:*}\",\"id\":\"${family##*:}\"},\"ai_accounts\":[]}}"
-    for agent in claude pi agy codex; do
-      out="$BATS_TEST_TMPDIR/shared-read-${agent}-${family%%:*}.json"
-      render_with_data "$REPO_ROOT/home/private_dot_config/nono/exact_profiles/${agent}.json.tmpl" "$out" "$data"
-      jq -e --arg home "$HOME" --arg fam "${family%%:*}" '.filesystem as $f
-        | ($f.read | index("/usr/local/Homebrew") != null)
-        and ($f.read | index($home + "/.local/share/rustup") != null)
-        and ($f.read | index($home + "/.local/share/cargo/bin") != null)
-        and (if $fam == "darwin"
-          then ($f.read | index($home + "/.config/chezmoi") != null)
-            and ($f.deny | index($home + "/.config/chezmoi/key.txt") != null)
-          else ([$f.read[]?, $f.read_file[]?] | index($home + "/.config/chezmoi") == null) end)' "$out" >/dev/null \
-        || fail "$agent on ${family%%:*} grants the wrong shared reads: $(jq -c '.filesystem | {read, deny}' "$out")"
-    done
+    out="$BATS_TEST_TMPDIR/shared-read-${family%%:*}.json"
+    render_with_data "$REPO_ROOT/home/private_dot_config/nono/exact_profiles/agent-base.json.tmpl" "$out" "$data"
+    jq -e --arg home "$HOME" --arg fam "${family%%:*}" '.filesystem as $f
+      | ($f.read | index("/usr/local/Homebrew") != null)
+      and ($f.read | index($home + "/.local/share/rustup") != null)
+      and ($f.read | index($home + "/.local/share/cargo/bin") != null)
+      and (if $fam == "darwin"
+        then ($f.read | index($home + "/.config/chezmoi") != null)
+          and ($f.deny | index($home + "/.config/chezmoi/key.txt") != null)
+        else ([$f.read[]?, $f.read_file[]?] | index($home + "/.config/chezmoi") == null) end)' "$out" >/dev/null \
+      || fail "agent-base on ${family%%:*} grants the wrong shared reads: $(jq -c '.filesystem | {read, deny}' "$out")"
   done
 }
 
@@ -2504,22 +2540,26 @@ with open(sys.argv[2], "w") as f:
 }
 
 # bats test_tags=slow
-@test "claude managed settings and the claude nono profile flatten the same egress domains" {
-  # ai/claude/settings.json and base/ai/sandbox/render-profile each flatten the
-  # allow_domain list, so only this compares them: both account lists, the floor
-  # alone and the floor plus an account's endpoint host.
-  local accounts data claude nono i=0
+@test "claude managed settings and the shared network floor flatten the same egress domains" {
+  # ai/claude/settings.json and agent-network each flatten the allow_domain
+  # list, so only this compares them: both account lists, the floor alone and
+  # the floor plus an account's endpoint host. The claude harness delta sits on
+  # top of the floor in the composed profile, so it joins the comparison.
+  local accounts data i=0 claude expected
   for accounts in '[]' '["home-ai","deepseek"]'; do
     i=$((i + 1))
     data="{\"host\":{\"arch\":\"arm64\",\"distro\":{\"family\":\"darwin\",\"id\":\"darwin\"},\"ai_accounts\":$accounts}}"
     render_with_data "$REPO_ROOT/home/.chezmoitemplates/ai/claude/settings.json" "$BATS_TEST_TMPDIR/domains-claude-$i.json" "$data"
-    render_with_data "$REPO_ROOT/home/private_dot_config/nono/exact_profiles/claude.json.tmpl" "$BATS_TEST_TMPDIR/domains-nono-$i.json" "$data"
+    render_with_data "$REPO_ROOT/home/private_dot_config/nono/exact_profiles/agent-network.json.tmpl" "$BATS_TEST_TMPDIR/domains-network-$i.json" "$data"
+    render_with_data "$REPO_ROOT/home/private_dot_config/nono/exact_profiles/claude.json.tmpl" "$BATS_TEST_TMPDIR/domains-claude-profile-$i.json" "$data"
     claude="$(jq -c '.sandbox.network.allowedDomains | sort' "$BATS_TEST_TMPDIR/domains-claude-$i.json")" \
       || fail "the claude managed settings rendered no sandbox.network.allowedDomains"
-    nono="$(jq -c '.network.allow_domain | sort' "$BATS_TEST_TMPDIR/domains-nono-$i.json")" \
-      || fail "the claude nono profile rendered no network.allow_domain"
-    [ "$claude" = "$nono" ] \
-      || fail "egress domains diverged on $accounts: $(jq -c -n --argjson a "$claude" --argjson b "$nono" '{claude_only: ($a - $b), nono_only: ($b - $a)}')"
+    expected="$(jq -cn --slurpfile net "$BATS_TEST_TMPDIR/domains-network-$i.json" \
+      --slurpfile prof "$BATS_TEST_TMPDIR/domains-claude-profile-$i.json" \
+      '($net[0].network.allow_domain + ($prof[0].network.allow_domain // [])) | unique')" \
+      || fail "the shared network floor rendered no allow_domain"
+    [ "$claude" = "$expected" ] \
+      || fail "egress domains diverged on $accounts: $(jq -c -n --argjson a "$claude" --argjson b "$expected" '{claude_only: ($a - $b), shared_only: ($b - $a)}')"
   done
   # The endpoint host is the account's, so the floor-only render (1) lacks it and
   # the render that lists home-ai (2) carries it: neither answer is vacuous.

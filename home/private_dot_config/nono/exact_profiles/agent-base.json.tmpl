@@ -1,0 +1,53 @@
+{{- /* agent-base — the shared nono floor every harness profile extends: the
+  filesystem grants, denies and socket grants common to every agent, and the
+  shared environment. Per-harness deltas render in <agent>.json.tmpl. */ -}}
+{{- $root := . -}}
+{{- $s := $root.ai.sandbox -}}
+{{- $base := index $s "agent_base" | default dict -}}
+{{- $home := trimSuffix "/" $root.chezmoi.homeDir -}}
+{{- $darwin := eq $root.host.distro.family "darwin" -}}
+{{- /* The deny floor the shared grants must not cover off macOS: the shared
+      deny list plus every harness's config roots, because a shared grant above
+      any of them would expose what a harness profile denies. */ -}}
+{{- $allDeny := index $s "deny" | default list -}}
+{{- range $owner, $list := (index $base "deny_roots" | default dict) -}}
+{{-   $allDeny = concat $allDeny $list -}}
+{{- end -}}
+{{- $fs := dict -}}
+{{- range $k := list "allow" "read" "allow_file" "read_file" -}}
+{{-   $paths := list -}}
+{{-   range $p := concat (index $base $k | default list) (index $s $k | default list) -}}
+{{- /* Landlock has no deny, so off macOS a grant above a denied path would expose it. */ -}}
+{{-     $covers := false -}}
+{{-     if not $darwin -}}
+{{-       range $d := $allDeny -}}
+{{-         if hasPrefix (printf "%s/" (trimSuffix "/" $p)) $d -}}{{- $covers = true -}}{{- end -}}
+{{-       end -}}
+{{-     end -}}
+{{-     if $covers -}}{{- continue -}}{{- end -}}
+{{-     $paths = append $paths (ternary (printf "%s/%s" $home (trimPrefix "~/" $p)) $p (hasPrefix "~/" $p)) -}}
+{{-   end -}}
+{{-   if and (eq $k "read") $darwin (has "macports" (get $root.host.distro "layers" | default list)) -}}
+{{-     $paths = append $paths "/opt/local" -}}
+{{-   end -}}
+{{-   if $paths -}}{{- $_ := set $fs $k ($paths | uniq | sortAlpha) -}}{{- end -}}
+{{- end -}}
+{{- /* The deny list and the socket dir are macOS-only: Landlock has no deny, and
+      the list is skipped when rendering Linux profiles. */ -}}
+{{- if $darwin -}}
+{{-   range $k := list "deny" "unix_socket_dir" -}}
+{{-     $paths := list -}}
+{{-     range $p := index $s $k | default list -}}
+{{-       $paths = append $paths (ternary (printf "%s/%s" $home (trimPrefix "~/" $p)) $p (hasPrefix "~/" $p)) -}}
+{{-     end -}}
+{{-     if $paths -}}{{- $_ := set $fs $k ($paths | uniq | sortAlpha) -}}{{- end -}}
+{{-   end -}}
+{{- end -}}
+{{- $setVars := dict -}}
+{{- range $k, $v := (index $s "set_vars" | default dict) -}}
+{{-   $_ := set $setVars $k (ternary (printf "%s/%s" $home (trimPrefix "~/" $v)) $v (hasPrefix "~/" $v)) -}}
+{{- end -}}
+{{- $envCfg := dict "deny_vars" ((index $s "deny_vars" | default list) | uniq | sortAlpha) -}}
+{{- if $setVars -}}{{- $_ := set $envCfg "set_vars" $setVars -}}{{- end -}}
+{{- if index $s "case_insensitive_vars" -}}{{- $_ := set $envCfg "case_insensitive_vars" true -}}{{- end -}}
+{{- (dict "meta" (dict "name" "agent-base") "filesystem" $fs "environment" $envCfg) | toPrettyJson -}}
