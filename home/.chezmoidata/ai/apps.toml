@@ -4,7 +4,7 @@ host_daemon_port = 38887
 port = 38886
 # Declared `bb-official` plugins, installed additively by run_onchange_after_86;
 # `memory` is excluded so Engram stays the one memory store (ADR 0002).
-plugins = ["browser-automation", "tasks", "simple-notes", "github"]
+plugins = ["browser-automation", "tasks", "docs", "github"]
 
 # Single source for bb's `provider-acp` `customAgents` entry (consumed by both
 # `run_onchange_after_85_bb-acp-custom-agent` and `mise run sync-app-plugins`).

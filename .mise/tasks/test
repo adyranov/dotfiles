@@ -26,18 +26,24 @@ for a in ${@+"$@"}; do
 done
 [ "$has_path" -eq 1 ] || args+=("tests")
 
+# bats --jobs needs GNU parallel; moreutils ships a different `parallel`.
+jobs=()
+has_parallel=0
+if [ "$has_jobs" -eq 0 ] && grep -q 'GNU parallel' < <(parallel --version 2>/dev/null || true); then
+  jobs=(--jobs "$(getconf _NPROCESSORS_ONLN 2>/dev/null || printf '2')")
+  has_parallel=1
+fi
+
 fast=()
 if [ "$scoped" -eq 0 ]; then
   fast=(--filter-tags '!slow')
-  budget="${CHECK_DOTFILES_SUITE_TIMEOUT:-45}"
+  default_budget=75
+  if [ "$has_parallel" -eq 1 ] || [ "$has_jobs" -eq 1 ]; then
+    default_budget=45
+  fi
+  budget="${CHECK_DOTFILES_SUITE_TIMEOUT:-$default_budget}"
 else
   budget="${CHECK_DOTFILES_SUITE_TIMEOUT:-120}"
-fi
-
-# bats --jobs needs GNU parallel; moreutils ships a different `parallel`.
-jobs=()
-if [ "$has_jobs" -eq 0 ] && parallel --version 2>/dev/null | grep -q 'GNU parallel'; then
-  jobs=(--jobs "$(getconf _NPROCESSORS_ONLN 2>/dev/null || printf '2')")
 fi
 
 cmd=(bats --timing ${fast[@]+"${fast[@]}"} ${jobs[@]+"${jobs[@]}"} "${args[@]}")

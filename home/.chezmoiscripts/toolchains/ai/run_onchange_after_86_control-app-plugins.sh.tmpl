@@ -12,11 +12,27 @@ if command -v bb >/dev/null 2>&1; then
   # `bb plugin list` is a server round trip, so it doubles as the probe.
   if installed="$(bb plugin list --json 2>/dev/null)"; then
     for plugin in {{ shellQuoteList (index $apps "bb").plugins | join " " }}; do
-      if ! jq -e --arg id "$plugin" '[.plugins[]? | (.id // .pluginId)] | index($id) != null' <<<"$installed" >/dev/null 2>&1; then
+      if ! jq -e --arg id "$plugin" '[.plugins[]? | (.id, .pluginId, (.source // "" | sub("^builtin:"; "")))] | index($id) != null' <<<"$installed" >/dev/null 2>&1; then
         bb plugin install "$plugin" --yes ||
           echo "warning: bb plugin install $plugin failed; re-run mise run sync-app-plugins with the daemon running" >&2
       fi
     done
+    # Align bb's server-DB defaults with Paseo's declarative invariants: no
+    # telemetry, no relay tunnel, and Engram as the sole memory store.
+    bb settings general telemetryEnabled false ||
+      echo "warning: bb settings general telemetryEnabled false failed; re-run mise run sync-app-plugins" >&2
+    if jq -e '[.plugins[]? | select((.id // .pluginId) == "connect" and (.enabled == true or .status == "running"))] | length > 0' <<<"$installed" >/dev/null 2>&1; then
+      bb plugin disable connect ||
+        echo "warning: bb plugin disable connect failed; re-run mise run sync-app-plugins" >&2
+    fi
+{{- if get .toolchains "claude" | default false }}
+    bb plugin config provider-claude-code set memoryEnabled false ||
+      echo "warning: bb plugin config provider-claude-code set memoryEnabled false failed; re-run mise run sync-app-plugins" >&2
+{{- end }}
+{{- if get .toolchains "codex" | default false }}
+    bb plugin config provider-codex set memoryEnabled false ||
+      echo "warning: bb plugin config provider-codex set memoryEnabled false failed; re-run mise run sync-app-plugins" >&2
+{{- end }}
   else
     echo "warning: bb daemon is stopped; declared bb plugins are not reconciled (start bb, then run mise run sync-app-plugins)" >&2
   fi
@@ -29,7 +45,7 @@ if command -v paseo >/dev/null 2>&1; then
   # `paseo plugin ls` fails when the daemon is stopped, so it doubles as the probe.
   if installed="$(paseo plugin ls --json 2>/dev/null)"; then
     for plugin in {{ shellQuoteList (index $apps "paseo").plugins | join " " }}; do
-      if ! jq -e --arg id "$plugin" '[.[]? | (.id // .pluginId)] | index($id) != null' <<<"$installed" >/dev/null 2>&1; then
+      if ! jq -e --arg id "$plugin" '[.[]? | (.id, .pluginId, .installation.identity.registry.id)] | index($id) != null' <<<"$installed" >/dev/null 2>&1; then
         paseo plugin install "$plugin" ||
           echo "warning: paseo plugin install $plugin failed; re-run mise run sync-app-plugins with the daemon running" >&2
       fi

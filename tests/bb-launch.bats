@@ -88,17 +88,17 @@ BB_ACP_SCRIPT="$REPO_ROOT/home/.chezmoiscripts/toolchains/ai/run_onchange_after_
   acp_json="$(chezmoi_data -c '.ai.apps.bb.acp_antigravity')"
   cat >"$stub/chezmoi" <<EOF
 #!/usr/bin/env bash
-printf '{"toolchains":{"bb":true,"agy":true,"paseo":true},"ai":{"apps":{"bb":{"plugins":["browser-automation","tasks"],"acp_antigravity":%s},"paseo":{"plugins":["moyf/sidechat","tomgrin10/follow-up"]}}}}\n' '$acp_json'
+printf '{"toolchains":{"bb":true,"agy":true,"claude":true,"codex":true,"paseo":true},"ai":{"apps":{"bb":{"plugins":["docs","tasks"],"acp_antigravity":%s},"paseo":{"plugins":["moyf/sidechat","tomgrin10/follow-up"]}}}}\n' '$acp_json'
 EOF
   cat >"$stub/bb" <<'EOF'
 #!/usr/bin/env bash
 printf 'bb %s\n' "$*" >>"$SYNC_TEST_LOG"
 if [ "$1" = plugin ] && [ "$2" = list ]; then
   [ "${BB_STOPPED:-0}" = 0 ] || exit 1
-  printf '{"plugins":[{"id":"browser-automation"},{"id":"user-installed"}]}\n'
+  printf '{"plugins":[{"id":"simple-notes","source":"builtin:docs"},{"id":"connect","status":"running","enabled":true},{"id":"user-installed"}]}\n'
   exit 0
 fi
-if [ "$1" = plugin ] && [ "$2" = config ]; then
+if [ "$1" = plugin ] && [ "$2" = config ] && [ "$3" = provider-acp ]; then
   [ "${BB_CONFIG_FAIL:-0}" = 0 ] || exit 1
   printf '%s\n' "$6" >"$SYNC_TEST_ACP_OUT"
   exit 0
@@ -110,7 +110,7 @@ EOF
 printf 'paseo %s\n' "$*" >>"$SYNC_TEST_LOG"
 if [ "$1" = plugin ] && [ "$2" = ls ]; then
   [ "${PASEO_STOPPED:-0}" = 0 ] || exit 1
-  printf '[{"id":"moyf/sidechat"}]\n'
+  printf '[{"id":"paseo-sidechat","installation":{"identity":{"registry":{"id":"moyf/sidechat"}}}}]\n'
   exit 0
 fi
 exit 0
@@ -122,7 +122,11 @@ EOF
     "$REPO_ROOT/.mise/tasks/sync-app-plugins"
   [ "$status" -eq 0 ] || fail "sync-app-plugins failed with live daemons: $output"
   grep -Fqx "bb plugin install tasks --yes" "$log" || fail "missing bb plugin not installed: $(cat "$log")"
-  ! grep -Fq "bb plugin install browser-automation" "$log" || fail "installed bb plugin was re-installed: $(cat "$log")"
+  ! grep -Fq "bb plugin install docs" "$log" || fail "installed bb plugin was re-installed: $(cat "$log")"
+  grep -Fqx "bb settings general telemetryEnabled false" "$log" || fail "bb telemetry was not disabled: $(cat "$log")"
+  grep -Fqx "bb plugin disable connect" "$log" || fail "bb connect relay plugin was not disabled: $(cat "$log")"
+  grep -Fqx "bb plugin config provider-claude-code set memoryEnabled false" "$log" || fail "bb claude native memory was not disabled: $(cat "$log")"
+  grep -Fqx "bb plugin config provider-codex set memoryEnabled false" "$log" || fail "bb codex native memory was not disabled: $(cat "$log")"
   grep -Fqx "paseo plugin install tomgrin10/follow-up" "$log" || fail "missing paseo plugin not installed: $(cat "$log")"
   ! grep -Fq "paseo plugin install moyf/sidechat" "$log" || fail "installed paseo plugin was re-installed: $(cat "$log")"
   jq -e --arg home "$HOME" 'length == 1 and .[0].id == "antigravity" and .[0].command == ($home + "/.local/bin/agent")' \

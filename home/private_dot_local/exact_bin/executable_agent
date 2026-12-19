@@ -282,7 +282,7 @@ ensure_engram() {
     note "Engram: daemon ready"
     return 0
   fi
-  mkdir -p "$ENGRAM_STATE" "$ENGRAM_DATA_DIR"
+  mkdir -p "$ENGRAM_STATE" "$ENGRAM_DATA_DIR" "$HOME/.cache/sandbox-npm" "$HOME/.cache/sandbox-prek"
   note "Engram: starting daemon..."
   nohup engram serve "$ENGRAM_PORT" >>"$ENGRAM_LOG" 2>&1 </dev/null &
   note "Log: $ENGRAM_LOG"

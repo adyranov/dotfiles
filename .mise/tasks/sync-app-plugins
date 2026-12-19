@@ -13,11 +13,27 @@ sync_bb() {
   fi
   local plugin
   for plugin in $(jq -r '.ai.apps.bb.plugins[]?' <<<"$data"); do
-    if ! jq -e --arg id "$plugin" '[.plugins[]? | (.id // .pluginId)] | index($id) != null' <<<"$installed" >/dev/null 2>&1; then
+    if ! jq -e --arg id "$plugin" '[.plugins[]? | (.id, .pluginId, (.source // "" | sub("^builtin:"; "")))] | index($id) != null' <<<"$installed" >/dev/null 2>&1; then
       bb plugin install "$plugin" --yes ||
         echo "warning: bb plugin install $plugin failed" >&2
     fi
   done
+  # Align bb's server-DB defaults with Paseo's declarative invariants: no
+  # telemetry, no relay tunnel, and Engram as the sole memory store.
+  bb settings general telemetryEnabled false ||
+    echo "warning: bb settings general telemetryEnabled false failed" >&2
+  if jq -e '[.plugins[]? | select((.id // .pluginId) == "connect" and (.enabled == true or .status == "running"))] | length > 0' <<<"$installed" >/dev/null 2>&1; then
+    bb plugin disable connect ||
+      echo "warning: bb plugin disable connect failed" >&2
+  fi
+  if jq -e '.toolchains.claude' <<<"$data" >/dev/null 2>&1; then
+    bb plugin config provider-claude-code set memoryEnabled false ||
+      echo "warning: bb plugin config provider-claude-code set memoryEnabled false failed" >&2
+  fi
+  if jq -e '.toolchains.codex' <<<"$data" >/dev/null 2>&1; then
+    bb plugin config provider-codex set memoryEnabled false ||
+      echo "warning: bb plugin config provider-codex set memoryEnabled false failed" >&2
+  fi
   # Derived from the same [ai.apps.bb.acp_antigravity] table as
   # run_onchange_after_85_bb-acp-custom-agent so the entry cannot drift.
   if jq -e '.toolchains.agy' <<<"$data" >/dev/null 2>&1; then
@@ -43,7 +59,7 @@ sync_paseo() {
   fi
   local plugin
   for plugin in $(jq -r '.ai.apps.paseo.plugins[]?' <<<"$data"); do
-    if ! jq -e --arg id "$plugin" '[.[]? | (.id // .pluginId)] | index($id) != null' <<<"$installed" >/dev/null 2>&1; then
+    if ! jq -e --arg id "$plugin" '[.[]? | (.id, .pluginId, .installation.identity.registry.id)] | index($id) != null' <<<"$installed" >/dev/null 2>&1; then
       paseo plugin install "$plugin" ||
         echo "warning: paseo plugin install $plugin failed" >&2
     fi

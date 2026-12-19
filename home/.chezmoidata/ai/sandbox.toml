@@ -19,8 +19,14 @@
 # - wikipedia.org stays out: the researcher cites primary sources, not an encyclopaedia.
 
 [ai.sandbox]
-# Shared writable state every harness uses (Engram memory store).
-allow = ["~/.local/share/engram"]
+# Shared writable state every harness uses: Engram memory store plus the
+# isolated sandbox caches named in [ai.sandbox.set_vars] (pre-created by the
+# launcher so nono never drops them).
+allow = [
+  "~/.cache/sandbox-npm",
+  "~/.cache/sandbox-prek",
+  "~/.local/share/engram"
+]
 # Env deny globs removed from every agent environment (nono environment.deny_vars,
 # matched case-insensitively). Route phantoms survive: nono injects credentials
 # after env filtering, so these globs never strip them.
@@ -97,6 +103,9 @@ unix_socket_dir = ["~/.local/share/ssh/agent-join"]
 # worktrunk's user config: wt refuses to run without it. Read-only on purpose —
 # a writable ~/.config/worktrunk would let an agent plant user-level hooks.
 # The managed shell rc files, per file so .zshrc.local and history stay hidden.
+# Control-app CLI state files: per file so `ship-app` (`paseo`/`bb` CLI) can
+# reach a live loopback daemon without granting `bb.db`, `auth-secret`,
+# `paseo/config.json`, or write access to either app's data dir.
 read_file = [
   "~/.config/bash/bashrc",
   "~/.config/certificates/ca-bundle.pem",
@@ -116,7 +125,12 @@ read_file = [
   "~/.config/worktrunk/config.toml",
   "~/.config/zsh/.zshenv",
   "~/.config/zsh/.zshrc",
-  "~/.gitconfig"
+  "~/.gitconfig",
+  "~/.local/share/bb/config.json",
+  "~/.local/share/bb/env.json",
+  "~/.local/share/paseo/cli-client-id",
+  "~/.local/share/paseo/local-credential",
+  "~/.local/share/paseo/paseo.pid"
 ]
 
 # Shared per-agent base: every agent table inherits its read grants and denies
