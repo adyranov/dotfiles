@@ -539,14 +539,17 @@ PY
   grep -qF "on the ticket's branch — \`<feature>/<NN>\`" "$file" \
     || fail "the spawn does not name the ticket's branch"
 
-  # The verdicts arrive in the schema rather than in prose.
+  # The verdicts arrive in the schema rather than in prose, and the verdict
+  # script is their only reader: a second malformed reply is a block.
   grep -qF -- '--schema-file' "$file" || fail "no thread gets an output schema"
-  grep -qF 'treat it as a block' "$file" \
-    || fail "an ignored schema is not treated as a block"
+  grep -qF 'scripts/ship-verdict' "$file" || fail "the verdict does not ride the verdict script"
+  grep -qF 'a second malformed reply is a block' "$file" \
+    || fail "a malformed verdict is not treated as a block"
 
-  # The orchestrator gates, repairs on a branch of its own and PRs.
-  grep -qF '( cd <gate worktree> && <gate command> ); status=$?' "$file" \
-    || fail "the orchestrator does not run the gate and keep its status"
+  # The orchestrator gates through the gate script on the gated sha, repairs on
+  # a branch of its own and PRs.
+  grep -qF 'scripts/ship-gate <gated sha> --gate' "$file" \
+    || fail "the orchestrator does not gate through the gate script"
   grep -qF 'git worktree remove <path>' "$file" || fail "the verdict worktrees are not removed"
   # The forced removal is gone: what will not come off cleanly is reported, never forced.
   ! grep -qF 'git worktree remove --force <gate worktree>' "$file" \
@@ -625,7 +628,7 @@ PY
     || fail "the evidence re-check does not say why"
 }
 
-@test "the ship preflight parses the issue-tracker skill's own ticket shape" {
+@test "the ship preflight reads the tracker's root and delegates the ticket parsing to the script" {
   local file="$BATS_TEST_TMPDIR/ship-preflight.md"
   render_with_data "$REPO_ROOT/home/private_dot_config/exact_agents/exact_skills/ship/SKILL.md.tmpl" "$file" '{"toolchains":{"agy":true}}'
   # The feature root comes from the tracker doc, not from an assumption: the
@@ -637,44 +640,32 @@ PY
   grep -qF '<root>/issues/*.md' "$file" || fail "the tickets are not <root>/issues/*.md"
   ! grep -qF '.scratch/' "$file" || fail "the retired scratch root survived: $(grep -n '.scratch' "$file")"
 
-  # The parsed fields are the ones a ticket written there carries; the ones it
-  # does not carry are not required, and the untended labels are not fields.
+  # The parsed fields are the ones a ticket written there carries: the criteria
+  # are the checkbox items, and a ticket whose dependencies are unmet waits —
+  # the orchestrator never invents an order.
   ! grep -qF 'depends-on' "$file" || fail "the preflight still reads YAML frontmatter keys"
-  # The tracker doc writes the same labels without the bold wrapper, so both forms
-  # name one field rather than two spellings of different fields.
-  grep -qF '`**Label:** value` or `Label: value`' "$file" \
-    || fail "a label is not stated as bold-or-plain"
-  grep -qF '`Blocked by`, `What to build`, `Files`, `Files to touch`, `Tools` and `Status`' "$file" \
-    || fail "the bold-or-plain labels are not the fields the preflight reads"
-  grep -qF 'None (can start immediately)' "$file" || fail "the no-dependency line is not honoured"
   grep -qF '`- [ ]`' "$file" || fail "criteria are not the checkbox items"
-  grep -qF 'zero-padded' "$file" || fail "the id is not the NN filename prefix"
-  grep -qF '`Files:` or `Files to touch:`' "$file" || fail "owned files are not optional"
-  grep -qF '`Status` is not reliably maintained' "$file" || fail "the untended status label is not named"
+  grep -qF 'you do not invent an order' "$file" \
+    || fail "the orchestrator may invent a ticket order"
 
-  # A dependency is a number or a title from the ticket's own heading, and a token
-  # that is neither is refused rather than read as none.
-  grep -qF 'after stripping the `# <NN>: ` prefix' "$file" \
-    || fail "a Blocked by title is not resolved from the ticket heading"
-  grep -qF 'a partial title, a slug, a typo' "$file" \
+  # The ticket parsing is the preflight script's, not the orchestrator's: the
+  # skill names the script as the entry point, and a Blocked by token that is
+  # neither a number nor a resolvable title is refused, never read as none.
+  grep -qF "Validation is the script's, not yours" "$file" \
+    || fail "the ticket parsing is not delegated to the preflight script"
+  grep -qF 'scripts/ship-preflight <root> --base <branch>' "$file" \
+    || fail "the preflight script is not the named entry point"
+  grep -qF 'a missing line, an unknown token or a cycle is refused, never read as none' "$file" \
     || fail "an unresolved Blocked by token is not refused"
-  grep -qF 'starts work out of order' "$file" \
-    || fail "the refusal does not say why an unresolved blocker is refused"
-
-  # A refusal names the ticket file and the field it lacks.
-  grep -qF 'name the ticket file and the field it is missing' "$file" \
-    || fail "a refusal names neither the file nor the field"
 
   # The Tools line is a field like the others: mise tool specs, checked before
   # any thread starts, and a missing spec is one operator install line, never
   # a worker install.
-  grep -qF '`Tools:` line of comma-separated mise tool specs' "$file" \
-    || fail "the Tools line carries no parse rule: $(grep -n 'Tools' "$file")"
-  grep -qF 'mise where <spec>' "$file" \
+  grep -qF '`Tools:` spec through `mise where`' "$file" \
     || fail "the tool specs are not checked with mise where"
-  grep -qF 'mise install <all missing specs>' "$file" \
+  grep -qF 'one operator `mise install` line' "$file" \
     || fail "missing tool specs do not print one operator install line"
-  grep -qF 'the operator installs declared tools, never a worker' "$file" \
+  grep -qF "a declared tool reaches a worktree only through the operator's preflight \`mise install\` line" "$file" \
     || fail "the tool refusal does not say the operator installs"
   grep -qF 'never runs `mise install`, `mise use` or `mise trust`' "$file" \
     || fail "the worker brief does not forbid installing or trusting tools"
