@@ -688,6 +688,70 @@ STUB
   [ -d "$wt" ] || fail "the locked worktree was removed"
 }
 
+@test "delete refuses an unresolvable --worktree without --branch before the adapter is called" {
+  ship_stub_bin
+  export SHIP_APP=bb SHIP_STUB_BB_UP=0
+  local repo
+  repo="$(ship_git_repo)"
+
+  cd "$repo"
+  ship_app delete bstub-1 --worktree "$BATS_TEST_TMPDIR/wt-nowhere"
+  [ "$status" -ne 0 ] || fail "delete exited 0 with no worktree to check: $output"
+  [[ "$output" == *"no worktree at $BATS_TEST_TMPDIR/wt-nowhere to check"* ]] \
+    || fail "the refusal names no reason: $output"
+  ! ship_log_has "thread delete" \
+    || fail "the adapter was called unchecked: $(cat "$BATS_TEST_TMPDIR/app.log")"
+}
+
+@test "delete refuses a locked worktree whose directory is gone" {
+  ship_stub_bin
+  export SHIP_APP=bb SHIP_STUB_BB_UP=0
+  local repo wt
+  repo="$(ship_git_repo)"
+  wt="$BATS_TEST_TMPDIR/wt-locked-gone"
+  git -C "$repo" worktree add -q -b my-feature/10 "$wt"
+  git -C "$repo" worktree lock "$wt"
+  mv "$wt" "$BATS_TEST_TMPDIR/wt-moved-away"
+
+  cd "$repo"
+  ship_app delete bstub-1 --worktree "$wt" --branch my-feature/10 --base main
+  [ "$status" -ne 0 ] || fail "a locked prunable worktree was deleted: $output"
+  [[ "$output" == *"locked"* ]] || fail "the refusal does not name the lock: $output"
+  ! ship_log_has "thread delete" \
+    || fail "the adapter was called for a locked worktree: $(cat "$BATS_TEST_TMPDIR/app.log")"
+  git -C "$repo" show-ref --verify --quiet refs/heads/my-feature/10 \
+    || fail "the branch did not survive the refused delete"
+}
+
+@test "a reviewer spawn with --branch is refused" {
+  ship_stub_bin
+  export SHIP_APP=bb SHIP_STUB_BB_UP=0 BB_PROJECT_ID=proj-1
+  local ticket spec
+  { read -r ticket; read -r spec; } < <(ship_feature revb-feature)
+  export SHIP_ROLES_DIR="$BATS_TEST_TMPDIR/roles"
+  ship_write "$SHIP_ROLES_DIR/reviewer.md" 'REVIEWER BRIEF BODY'
+
+  ship_app spawn --role reviewer --spec "$spec" --base main --branch revb-feature/x
+  [ "$status" -ne 0 ] || fail "a reviewer spawned with --branch: $output"
+  [[ "$output" == *"a reviewer takes no --branch"* ]] || fail "the refusal names no reason: $output"
+  ! ship_log_has "thread spawn" || fail "the refused spawn reached bb"
+}
+
+@test "a SHIP_RUN_ID with a space or a colon gives a valid paseo branch name" {
+  ship_stub_bin
+  export SHIP_APP=paseo SHIP_STUB_PASEO_UP=0 SHIP_RUN_ID='run 6: a..b'
+  local ticket spec branch
+  { read -r ticket; read -r spec; } < <(ship_feature rid-feature)
+  export SHIP_ROLES_DIR="$BATS_TEST_TMPDIR/roles"
+  ship_write "$SHIP_ROLES_DIR/checker.md" 'CHECKER BRIEF BODY'
+
+  ship_app spawn --role checker --ticket "$ticket" --spec "$spec"
+  [ "$status" -eq 0 ] || fail "the checker spawn failed: $output"
+  branch=$(sed -n 's/.*--new-branch \(ship-ro[^ ]*\).*/\1/p' "$BATS_TEST_TMPDIR/app.log")
+  [[ "$branch" == ship-ro/checker-run-6--a.b-* ]] || fail "the run id is not sanitised: $branch"
+  git check-ref-format --branch "$branch" >/dev/null || fail "git refuses the branch name: $branch"
+}
+
 @test "a repair's checker starts at the repair branch" {
   ship_stub_bin
   export SHIP_APP=bb SHIP_STUB_BB_UP=0 BB_PROJECT_ID=proj-1
