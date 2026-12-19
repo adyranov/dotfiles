@@ -199,6 +199,7 @@ spawn_thread() {
       case $role in
       reviewer)
         [ -n "$base" ] || die "spawn: a reviewer without --ticket needs --base <gated sha or branch>"
+        [ -z "$branch" ] || die "spawn: a reviewer takes no --branch"
         ;;
       worker)
         [ -n "$branch" ] && [ -n "$context_file" ] ||
@@ -239,8 +240,7 @@ spawn_thread() {
 
     prompt_file=$(mktemp "${TMPDIR:-/tmp}/ship-app-prompt.XXXXXX") ||
       die "spawn: cannot create the prompt file"
-    # shellcheck disable=SC2064 # the path is fixed now
-    trap "rm -f -- '$prompt_file'" EXIT
+    trap 'rm -f -- "$prompt_file"' EXIT
     {
       cat "$brief"
       printf '\n\n'
@@ -310,29 +310,29 @@ delete_thread() {
     else
       # A missing path may be a wrong one: the worktree holding --branch is
       # the thread's, and it is checked in its place. None found means
-      # nothing proves the thread's work is safe, so nothing is removed.
+      # nothing proves the thread's work is safe, so nothing is removed; a
+      # caller with no worktree to check omits --worktree.
       list=$(git -C "$repo" worktree list --porcelain) || die "delete: cannot list the worktrees of $repo"
       found=""
       [ -z "$branch" ] || found=$(printf '%s\n' "$list" |
         awk -v b="branch refs/heads/$branch" '/^worktree /{ p = $0; sub(/^worktree /, "", p) } $0 == b { print p; exit }')
-      if [ -n "$found" ]; then
-        worktree=$found
-      elif [ -n "$branch" ]; then
-        die "delete: kept thread $id and branch $branch: no worktree at $worktree, and none has $branch checked out to check"
-      fi
+      [ -n "$found" ] ||
+        die "delete: kept thread $id${branch:+ and branch $branch}: no worktree at $worktree to check${branch:+, and none has $branch checked out}"
+      worktree=$found
+    fi
+    # Refused before the adapter is called: a dirty or locked worktree keeps
+    # the thread, the worktree and the branch all in place. The lock is read
+    # from git's record, so a locked entry whose directory is gone is refused.
+    if printf '%s\n' "$list" |
+      awk -v wt="$worktree" '/^worktree /{ p = $0; sub(/^worktree /, "", p) } p == wt && $1 == "locked" { f = 1 } END { exit !f }'; then
+      die "delete: kept worktree $worktree, its thread and its branch: the worktree is locked"
     fi
     if [ -d "$worktree" ]; then
-      # Refused before the adapter is called: a dirty or locked worktree keeps
-      # the thread, the worktree and the branch all in place. A status git
-      # cannot read is never taken for a clean one.
+      # A status git cannot read is never taken for a clean one.
       dirty=$(git -C "$worktree" status --porcelain) ||
         die "delete: kept worktree $worktree, its thread and its branch: git status failed"
       [ -z "$dirty" ] ||
         die "delete: kept worktree $worktree, its thread and its branch: it carries uncommitted changes"
-      if printf '%s\n' "$list" |
-        awk -v wt="$worktree" '/^worktree /{ p = $0; sub(/^worktree /, "", p) } p == wt && $1 == "locked" { f = 1 } END { exit !f }'; then
-        die "delete: kept worktree $worktree, its thread and its branch: the worktree is locked"
-      fi
     fi
   fi
 

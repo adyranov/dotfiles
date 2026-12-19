@@ -119,7 +119,10 @@ spawn() {
       printf 'paseo: spawn with a base and no branch needs --role to name it\n' >&2
       return 2
     }
-    throwaway="ship-ro/$role-${SHIP_RUN_ID:-$(date +%Y%m%d%H%M%S)}-$$"
+    # The run id reaches a ref name: anything git refuses becomes "-", and
+    # runs of dots squeeze to one, since ".." is no valid ref either.
+    run_id=$(printf '%s' "${SHIP_RUN_ID:-$(date +%Y%m%d%H%M%S)}" | tr -c 'A-Za-z0-9._-' '-' | tr -s .)
+    throwaway="ship-ro/$role-$run_id-$$"
     printf 'paseo: read-only throwaway branch %s at %s\n' "$throwaway" "$base" >&2
     set -- "$@" --new-workspace worktree --worktree-mode branch-off \
       --new-branch "$throwaway"
