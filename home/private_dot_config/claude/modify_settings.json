@@ -3,20 +3,9 @@
   denied keys never survive an apply. Patched in place so the operator's comments and
   formatting survive, and each removal is guarded because a JSONC remove on an absent
   path errors. */ -}}
-{{- /* hujson keeps the original whitespace, so a fresh document starts from a
-  multi-line skeleton and ends through toPrettyJson: hujson's own formatter indents
-  with tabs and pads values into columns, which is not what a fresh file should look
-  like. An existing file is emitted untouched. */ -}}
-{{- $fresh := true -}}
-{{- $doc := "{\n}\n" -}}
-{{- if and (hasKey .chezmoi "stdin") (not (empty (trim .chezmoi.stdin))) -}}{{- $doc = .chezmoi.stdin -}}{{- $fresh = false -}}{{- end -}}
-{{- $jsonc := parseJsonc $doc -}}
-{{- $plain := fromJsonc $doc | default dict -}}
+{{- $ops := list -}}
 {{- range $key := list "apiKeyHelper" "awsAuthRefresh" "awsCredentialExport" "disabledMcpjsonServers" "enableAllProjectMcpServers" "enabledMcpjsonServers" "fileSuggestion" "gcpAuthRefresh" "mcpServers" "otelHeadersHelper" "proxyAuthHelper" "subagentStatusLine" -}}
-{{-   if hasKey $plain $key -}}{{- $jsonc = removeValueAtPathJsonc (printf "/%s" $key) $jsonc -}}{{- end -}}
+{{-   $ops = append $ops (dict "op" "removeIfPresent" "key" $key) -}}
 {{- end -}}
-{{- $managed := includeTemplate "ai/claude/settings.json" . | fromJson -}}
-{{- range $key, $value := $managed -}}
-{{-   $jsonc = addValueAtPathJsonc (printf "/%s" ($key | replace "~" "~0" | replace "/" "~1")) $value $jsonc -}}
-{{- end -}}
-{{- if $fresh -}}{{- fromJsonc (printf "%v" $jsonc) | toPrettyJson -}}{{- else -}}{{- $jsonc -}}{{- end -}}
+{{- $ops = append $ops (dict "op" "setManaged" "template" "ai/claude/settings.json") -}}
+{{- includeTemplate "base/jsonc/patch" (dict "root" . "ops" $ops) -}}

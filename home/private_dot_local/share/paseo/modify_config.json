@@ -5,15 +5,12 @@
     or misspelled key fails the daemon's config load at start. Patched in place, so the
     `agents` and `daemon` trees are rewritten whole while the rest of the file stays
     byte-identical. */ -}}
-{{- /* hujson keeps the original whitespace, so a fresh document starts from a
-  multi-line skeleton and ends through toPrettyJson: hujson's own formatter indents
-  with tabs and pads values into columns, which is not what a fresh file should look
-  like. An existing file is emitted untouched. */ -}}
-{{- $fresh := true -}}
-{{- $doc := "{\n}\n" -}}
-{{- if and (hasKey .chezmoi "stdin") (not (empty (trim .chezmoi.stdin))) -}}{{- $doc = .chezmoi.stdin -}}{{- $fresh = false -}}{{- end -}}
-{{- $jsonc := parseJsonc $doc -}}
-{{- $plain := fromJsonc $doc | default dict -}}
+{{- /* The stored document is read here because the managed trees are rebuilt over
+    what the operator has; the patch partial owns the hujson mechanics. */ -}}
+{{- $plain := dict -}}
+{{- if and (hasKey .chezmoi "stdin") (not (empty (trim .chezmoi.stdin))) -}}
+{{-   $plain = fromJsonc .chezmoi.stdin | default dict -}}
+{{- end -}}
 {{- $home := trimSuffix "/" .chezmoi.homeDir -}}
 {{- $daemon := dig "daemon" dict $plain | deepCopy -}}
 
@@ -88,7 +85,4 @@
 {{- $skills := dig "skills" dict $agents -}}
 {{- $_ := set $skills "selection" (dict "mode" "custom" "skills" list) -}}
 {{- $_ := set $agents "skills" $skills -}}
-
-{{- $jsonc = addValueAtPathJsonc "/agents" $agents $jsonc -}}
-{{- $jsonc = addValueAtPathJsonc "/daemon" $daemon $jsonc -}}
-{{- if $fresh -}}{{- fromJsonc (printf "%v" $jsonc) | toPrettyJson -}}{{- else -}}{{- $jsonc -}}{{- end -}}
+{{- includeTemplate "base/jsonc/patch" (dict "root" . "ops" (list (dict "op" "set" "key" "agents" "value" $agents) (dict "op" "set" "key" "daemon" "value" $daemon))) -}}
