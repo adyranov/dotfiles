@@ -1228,3 +1228,56 @@ Gate: exit 3'
   run "$SHIP_GATE" "$sha" --base nogate2
   [ "$status" -ne 0 ] || fail "a missing Gate: line passed: $output"
 }
+
+# The rendered skill delegates the run's mechanical steps to the ship v2 core
+# scripts, and routes agy like every other harness: ticket 03 verified
+# agy 1.6.1 `--model` / `--effort` live, so the caveats that dropped them are
+# gone and the model ids carry the hyphenated forms the harnesses list.
+@test "the rendered ship skill delegates preflight, verdict validation and the gate to the v2 scripts" {
+  local file="$BATS_TEST_TMPDIR/ship-v2.md"
+  render_with_data "$SHIP_SKILL_TMPL" "$file" '{"toolchains":{"agy":true}}'
+  grep -qF 'scripts/ship-preflight' "$file" || fail "preflight is not delegated"
+  grep -qF 'scripts/ship-verdict' "$file" || fail "verdict validation is not delegated"
+  grep -qF 'scripts/ship-gate' "$file" || fail "the gate is not delegated"
+  grep -qF '{feature, root, spec, tickets_glob, base, gate, branch, tickets}' "$file" \
+    || fail "the preflight JSON summary is not named"
+  grep -qF '{sha, gate, exit, stderr}' "$file" || fail "the gate JSON summary is not named"
+  # The manual forms the scripts replaced are gone.
+  ! grep -qF 'git worktree add --detach <gate worktree>' "$file" \
+    || fail "the manual gate worktree block survived"
+  ! grep -qF 'remove the gate worktree with `git worktree remove' "$file" \
+    || fail "the manual gate-worktree cleanup survived"
+}
+
+@test "the rendered ship skill's harness table routes agy with model and effort" {
+  local file="$BATS_TEST_TMPDIR/ship-agy.md"
+  render_with_data "$SHIP_SKILL_TMPL" "$file" '{"toolchains":{"agy":true}}'
+  grep -qF '| `reviewer` | `agy` | `gemini-4-hydrogen` | `high` |' "$file" \
+    || fail "the agy row does not state its model and effort"
+  ! grep -qF 'takes neither `--model` nor `--thinking`' "$file" \
+    || fail "the retired agy no-model caveat survived"
+  ! grep -qF 'drops them for agy' "$file" || fail "the retired agy drop caveat survived"
+  ! grep -qF 'agy rows are exempt' "$file" || fail "the retired agy exemption survived"
+  ! grep -qF 'and neither for agy' "$file" || fail "the agy exception survived the read order"
+}
+
+@test "the rendered ship skill spells model ids as the harnesses list them" {
+  local file="$BATS_TEST_TMPDIR/ship-models.md"
+  render_with_data "$SHIP_SKILL_TMPL" "$file" '{"toolchains":{"agy":true}}'
+  grep -qF 'reviewer=claude:claude-sonnet-5-5' "$file" \
+    || fail "the override example is not claude-sonnet-5-5"
+  ! grep -qF 'claude-sonnet-5.5' "$file" || fail "the dotted model typo survived"
+}
+
+@test "the rendered ship skill keeps the draft PR body lean and un-attributed" {
+  local file="$BATS_TEST_TMPDIR/ship-pr.md"
+  render_with_data "$SHIP_SKILL_TMPL" "$file" '{"toolchains":{"agy":true}}'
+  grep -qF 'what changed and why' "$file" || fail "the PR body does not state what and why"
+  grep -qF 'the gated sha and its exit code' "$file" \
+    || fail "the PR body does not carry the gate sha and exit code"
+  grep -qF "the checker's and the reviewer's verdicts" "$file" \
+    || fail "the PR body does not carry the verdicts"
+  grep -qF 'No AI attribution' "$file" || fail "AI attribution is not excluded"
+  grep -qF 'no tool or process clutter' "$file" \
+    || fail "tool or process clutter is not excluded"
+}
