@@ -1,17 +1,5 @@
 {{- /* chezmoi:modify-template */ -}}
-{{- /* Patch the document in place: a fromJsonc/toPrettyJson round trip drops comments
-  and reformats the whole file, while an RFC 6902 add still replaces a managed key. */ -}}
-{{- /* hujson keeps the original whitespace, so a fresh document starts from a
-  multi-line skeleton and ends through toPrettyJson: hujson's own formatter indents
-  with tabs and pads values into columns, which is not what a fresh file should look
-  like. An existing file is emitted untouched. */ -}}
-{{- $fresh := true -}}
-{{- $doc := "{\n}\n" -}}
-{{- if and (hasKey .chezmoi "stdin") (not (empty (trim .chezmoi.stdin))) -}}{{- $doc = .chezmoi.stdin -}}{{- $fresh = false -}}{{- end -}}
-{{- $jsonc := parseJsonc $doc -}}
-{{- $managed := includeTemplate "editors/settings.json" . | fromJson -}}
-{{- range $key, $value := $managed -}}
-{{- /* Keys become JSON pointers, so ~ and / must be escaped per RFC 6901, ~ first. */ -}}
-{{-   $jsonc = addValueAtPathJsonc (printf "/%s" ($key | replace "~" "~0" | replace "/" "~1")) $value $jsonc -}}
-{{- end -}}
-{{- if $fresh -}}{{- fromJsonc (printf "%v" $jsonc) | toPrettyJson -}}{{- else -}}{{- $jsonc -}}{{- end -}}
+{{- /* The editor's settings.json: every managed key replaces the user's, and
+  the document is patched in place so comments and the operator's own keys
+  keep their formatting. */ -}}
+{{- includeTemplate "base/jsonc/patch" (dict "root" . "ops" (list (dict "op" "setManaged" "template" "editors/settings.json"))) -}}

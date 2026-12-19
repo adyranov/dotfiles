@@ -5,23 +5,9 @@
   into the existing document and a file that already carries them is emitted
   unchanged. The exa-mcp-server binary reads EXA_API_KEY, which only the nono
   phantom injects; no key is written here. */ -}}
-{{- $fresh := true -}}
-{{- $doc := "{\n}\n" -}}
-{{- if and (hasKey .chezmoi "stdin") (not (empty (trim .chezmoi.stdin))) -}}{{- $doc = .chezmoi.stdin -}}{{- $fresh = false -}}{{- end -}}
-{{- $plain := fromJsonc $doc -}}
-{{- if not (kindIs "map" $plain) -}}{{- fail "mcp_config.json must contain a JSON object" -}}{{- end -}}
-{{- $jsonc := parseJsonc $doc -}}
+{{- $entries := dict -}}
 {{- $srv := index .ai.mcp.servers "exa" -}}
-{{- $exa := dict "args" (get $srv "args" | default list) "command" $srv.command -}}
+{{- $_ := set $entries "exa" (dict "args" (get $srv "args" | default list) "command" $srv.command) -}}
 {{- $engSrv := index .ai.mcp.servers "engram" -}}
-{{- $engram := dict "args" (get $engSrv "args" | default list) "command" $engSrv.command -}}
-{{- $servers := dict -}}
-{{- /* The set below mutates the map in place, so the original is serialised first. */ -}}
-{{- $before := toJson (get $plain "mcpServers") -}}
-{{- if kindIs "map" (get $plain "mcpServers") -}}{{- $servers = get $plain "mcpServers" -}}{{- end -}}
-{{- $_ := set $servers "exa" $exa -}}
-{{- $_ := set $servers "engram" $engram -}}
-{{- if ne $before (toJson $servers) -}}
-{{-   $jsonc = addValueAtPathJsonc "/mcpServers" $servers $jsonc -}}
-{{- end -}}
-{{- if $fresh -}}{{- fromJsonc (printf "%v" $jsonc) | toPrettyJson -}}{{- else -}}{{- $jsonc -}}{{- end -}}
+{{- $_ := set $entries "engram" (dict "args" (get $engSrv "args" | default list) "command" $engSrv.command) -}}
+{{- includeTemplate "base/jsonc/patch" (dict "root" . "ops" (list (dict "op" "mergeIfChanged" "key" "mcpServers" "value" $entries))) -}}

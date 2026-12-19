@@ -4,18 +4,9 @@
   whole wiring. Every foreign hook name survives, and each foreign hook keeps its
   own keys: only the managed entry is written whole. Patched in place so those foreign
   entries keep their formatting. */ -}}
-{{- /* hujson keeps the original whitespace, so a fresh document starts from a
-  multi-line skeleton and ends through toPrettyJson: hujson's own formatter indents
-  with tabs and pads values into columns, which is not what a fresh file should look
-  like. An existing file is emitted untouched. */ -}}
-{{- $fresh := true -}}
-{{- $doc := "{\n}\n" -}}
-{{- if and (hasKey .chezmoi "stdin") (not (empty (trim .chezmoi.stdin))) -}}{{- $doc = .chezmoi.stdin -}}{{- $fresh = false -}}{{- end -}}
-{{- $jsonc := parseJsonc $doc -}}
 {{- /* The wrapper, not guard-core.mjs: agy fails open on a hook error, so the
   deny verdict has to come from a command that survives a missing or crashing
   guard. The same partial feeds agy-managed.json, so the launcher compares the
   live entry against exactly what is written here. */ -}}
 {{- $hook := includeTemplate "ai/dcg/agy-hook.json" . | mustFromJson -}}
-{{- $jsonc = addValueAtPathJsonc "/dcg" $hook $jsonc -}}
-{{- if $fresh -}}{{- fromJsonc (printf "%v" $jsonc) | toPrettyJson -}}{{- else -}}{{- $jsonc -}}{{- end -}}
+{{- includeTemplate "base/jsonc/patch" (dict "root" . "ops" (list (dict "op" "set" "key" "dcg" "value" $hook))) -}}

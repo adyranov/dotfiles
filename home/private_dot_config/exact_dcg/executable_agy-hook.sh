@@ -8,10 +8,16 @@ deny() {
   exit 0
 }
 
-node_dir="${XDG_DATA_HOME:-$HOME/.local/share}/mise/installs/node"
-node="$node_dir/lts/bin/node"
-[ -x "$node" ] || node="$node_dir/latest/bin/node"
-[ -x "$node" ] || node="$(command -v node || true)"
+# The node lookup is shared with the other hook wrappers; a wrapper whose
+# helper file is missing degrades to PATH and still fails closed.
+node=""
+lib="${BASH_SOURCE[0]%/*}/lib-node.sh"
+if [ -r "$lib" ]; then
+  # shellcheck source=/dev/null
+  . "$lib"
+else
+  node="$(command -v node || true)"
+fi
 if [ ! -x "$node" ]; then
   deny "Blocked by DCG: node missing (the agy guard cannot run; fail-closed)"
 fi
