@@ -10,13 +10,14 @@ load 'helper'
 # pattern (productionresultssa*) is rejected at profile load. The orchestrator reads
 # CI logs outside the sandbox until the operator rules on the shared namespace.
 
-@test "every agent profile can read the chezmoi externals cache" {
+@test "the shared agent-base profile can read the chezmoi externals cache" {
   # chezmoi in an agent session must never refresh externals over the network:
   # chezmoi's Go build ignores nono's SSL_CERT_FILE, so a fetch of a MITM'd host
   # (github.com) fails x509. The cache the host populates is the only source a
   # session can serve externals from, so the cache directory must be readable
-  # inside the sandbox; a miss falls through to the network and fails.
-  local agent out data="$BATS_TEST_TMPDIR/nono-cache-host.json"
+  # inside the sandbox; a miss falls through to the network and fails. Every
+  # harness profile extends agent-base, so the shared grant renders there once.
+  local out data="$BATS_TEST_TMPDIR/nono-cache-host.json"
   cat >"$data" <<'JSON'
 {
   "host": {
@@ -26,14 +27,12 @@ load 'helper'
   }
 }
 JSON
-  for agent in claude pi agy codex; do
-    out="$BATS_TEST_TMPDIR/nono-cache-${agent}.json"
-    render_with_data "$REPO_ROOT/home/private_dot_config/nono/exact_profiles/${agent}.json.tmpl" "$out" "$data"
-    jq -e --arg home "$HOME" '
-      (.filesystem.read // []) | index($home + "/.local/share/chezmoi-cache") != null
-    ' "$out" >/dev/null \
-      || fail "the $agent profile cannot read the chezmoi externals cache: a session chezmoi misses the cache, fetches over the network, and fails TLS (chezmoi's Go build ignores SSL_CERT_FILE)"
-  done
+  out="$BATS_TEST_TMPDIR/nono-cache-agent-base.json"
+  render_with_data "$REPO_ROOT/home/private_dot_config/nono/exact_profiles/agent-base.json.tmpl" "$out" "$data"
+  jq -e --arg home "$HOME" '
+    (.filesystem.read // []) | index($home + "/.local/share/chezmoi-cache") != null
+  ' "$out" >/dev/null \
+    || fail "the agent-base profile cannot read the chezmoi externals cache: a session chezmoi misses the cache, fetches over the network, and fails TLS (chezmoi's Go build ignores SSL_CERT_FILE)"
 }
 
 @test "no shared-namespace wildcard enters the egress allowlist" {

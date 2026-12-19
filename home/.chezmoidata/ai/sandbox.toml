@@ -116,11 +116,6 @@ read_file = [
   "~/.config/zsh/.zshrc",
   "~/.gitconfig"
 ]
-# Localhost TCP ports reachable past the proxy: the Paseo daemon, the engram
-# daemon, the local model gateway, the bb server and bb's host daemon. The app
-# ports are the literals in ai/apps.toml, repeated here because a .chezmoidata
-# file cannot read that one; a render test fails if the two sources drift.
-open_port = [6767, 7437, 8321, 38886, 38887]
 
 # Shared per-agent base: every agent table inherits its read grants and denies
 # the config roots of the other harnesses. `deny_roots` is keyed by the harness
@@ -156,9 +151,6 @@ pi = ["~/.config/pi", "~/.pi"]
 # table. An optional `pack_version` beside it pins the fetched ref to
 # `<pack>@<pack_version>` and leaves `pack` clean for `extends`.
 #
-# agy has no pack: Antigravity ships none, so its profile extends the built-in
-# default profile alone.
-#
 # agy offers no path override, so it creates its own state under ~/.gemini, which
 # the XDG migration symlinks into ~/.config/gemini. Seatbelt matches a path as
 # written, so the symlink needs its own grant beside the directory it points at.
@@ -168,6 +160,7 @@ allow = [
   "~/.config/gemini",
   "~/.gemini"
 ]
+pack = "nolabs-ai/antigravity"
 # The token exchange for its Google sign-in, then the Code Assist channel it
 # queries for eligibility. The plain host is in the shared ai_providers group; the
 # daily channel is a sibling, not a subdomain, so it needs its own entry.
@@ -199,14 +192,13 @@ allow_file = ["~/.config/claude.lock"]
 pack = "nolabs-ai/claude"
 read = ["~/.config/claude-powerline", "~/.config/ponytail", "~/.local/share/claude"]
 
-# codex carries no pack either: no nolabs-ai codex pack is published, so its
-# profile extends the built-in default profile alone (agy's shape). Its own
-# sandbox is off (sandbox_mode = "danger-full-access" in its config.toml), so
-# nono is the only sandbox and the profile carries codex's whole filesystem and
-# egress need: its config root, writable, holds auth.json, the session rollouts
-# and the log dir, and CODEX_HOME points there, so nothing else is granted.
+# codex's own sandbox is off (sandbox_mode = "danger-full-access" in its
+# config.toml), so nono is the only sandbox. Its config root, writable, holds
+# auth.json, the session rollouts and the log dir, and CODEX_HOME points there,
+# so nothing else is granted.
 [ai.sandbox.agents.codex]
 allow = ["~/.config/codex"]
+pack = "nolabs-ai/codex"
 # The ChatGPT-plan backend the codex CLI talks to (chatgpt.com/backend-api in
 # its source). auth.openai.com rides the shared *.openai.com grant; a host is
 # named exactly because it is one service, not a namespace.
@@ -229,7 +221,6 @@ allow = [
 # actually work: hash the managed pi files into read-only ~/.config/dcg/ from an
 # after-apply script and have the launcher verify them before launch, the way the
 # guard-tamper check already does.
-deny = ["~/.config/claude/.claude.json"]
 pack = "nolabs-ai/pi"
 read = ["~/.config/ponytail"]
 
@@ -409,50 +400,38 @@ vuln_advisories = [
 ]
 
 [ai.sandbox.claude_builtin]
-# Read-deny paths for Claude Code's built-in sandbox on macOS (Desktop/IDE).
-# The other harnesses' config roots are named literally here: a .chezmoidata
-# file cannot read agent_base.deny_roots, so a render test holds the two equal.
+# The claude-only extras for Claude Code's built-in sandbox read-deny on macOS
+# (Desktop/IDE). The rest of the denyRead list is derived by the settings.json
+# template: every other harness's config root (agent_base.deny_roots) plus the
+# shared sandbox deny list, so this table names only what neither carries.
 deny_read = [
   "~/.aws",
   "~/.azure",
   "~/.bash_history",
   "~/.config/1Password",
-  "~/.config/Bitwarden CLI",
   "~/.config/age",
-  "~/.config/bws",
-  "~/.config/chezmoi/key.txt",
-  "~/.config/codex",
   "~/.config/docker/config.json",
-  "~/.config/gemini",
   "~/.config/git/credentials",
   "~/.config/npm/npmrc",
-  "~/.config/omp",
-  "~/.config/pi/agent/auth.json",
-  "~/.config/proton-pass-cli",
   "~/.config/runpod",
   "~/.config/ssh",
   "~/.gnupg",
   "~/.kube/config",
   "~/.local/share/atuin",
   "~/.local/share/azure",
-  "~/.local/share/bash",
   "~/.local/share/gnupg",
   "~/.local/share/mkcert/rootCA-key.pem",
   "~/.local/share/opencode/auth.json",
   "~/.local/share/pass",
-  "~/.local/share/proton-pass-cli",
   "~/.local/share/shell/ssh-agent.env",
   "~/.local/share/ssh",
-  "~/.local/share/zsh",
   "~/.netrc",
   "~/.npmrc",
   "~/.ssh",
   "~/.zsh_history",
-  "~/Library/Application Support/Bitwarden CLI",
   "~/Library/Application Support/BraveSoftware",
   "~/Library/Application Support/Firefox",
   "~/Library/Application Support/Google/Chrome",
-  "~/Library/Application Support/proton-pass-cli",
   "~/Library/Keychains",
   "~/Library/Safari"
 ]
