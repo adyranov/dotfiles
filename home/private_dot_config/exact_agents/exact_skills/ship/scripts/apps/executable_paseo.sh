@@ -20,84 +20,39 @@ detect() {
 }
 
 spawn() {
-  role=""
-  harness=""
-  model=""
-  effort=""
-  base=""
-  branch=""
-  title=""
-  prompt_file=""
-  schema_file=""
-  while [ $# -gt 0 ]; do
-    case $1 in
-    --role)
-      role=$2
-      shift 2
-      ;;
-    --harness)
-      harness=$2
-      shift 2
-      ;;
-    --model)
-      model=$2
-      shift 2
-      ;;
-    --effort)
-      effort=$2
-      shift 2
-      ;;
-    --base)
-      base=$2
-      shift 2
-      ;;
-    --branch)
-      branch=$2
-      shift 2
-      ;;
-    --title)
-      title=$2
-      shift 2
-      ;;
-    --prompt-file)
-      prompt_file=$2
-      shift 2
-      ;;
-    --schema-file)
-      schema_file=$2
-      shift 2
-      ;;
-    *)
-      printf 'paseo: unknown spawn option %s\n' "$1" >&2
-      return 2
-      ;;
-    esac
-  done
-  [ -n "$prompt_file" ] || {
-    printf 'paseo: spawn needs at least --prompt-file\n' >&2
-    return 2
-  }
-  [ -f "$prompt_file" ] || {
-    printf 'paseo: no prompt file at %s\n' "$prompt_file" >&2
-    return 2
-  }
-  # An agy thread runs agy's default model: it takes neither model nor effort.
-  [ "$harness" = agy ] && {
-    model=""
-    effort=""
-  }
-  # A bare branch resolves remote-first; the local integration HEAD is the base.
-  # A ref or an object id (the gated sha) passes through unchanged.
-  if [ -n "$base" ]; then
-    case $base in
-    refs/*) base_ref=$base ;;
-    *) if printf '%s' "$base" | grep -Eqx '[0-9a-f]{7,40}'; then base_ref=$base; else base_ref=refs/heads/$base; fi ;;
-    esac
+  # The dispatcher parses and normalizes the spawn once and hands the result
+  # over as the environment; this adapter never parses options or a base ref.
+  role=${SHIP_ROLE:-}
+  harness=${SHIP_HARNESS:-}
+  model=${SHIP_MODEL:-}
+  effort=${SHIP_EFFORT:-}
+  base_ref=${SHIP_BASE_REF:-}
+  branch=${SHIP_BRANCH:-}
+  title=${SHIP_TITLE:-}
+  prompt_file=${SHIP_PROMPT_FILE:-}
+  schema_file=${SHIP_SCHEMA_FILE:-}
+
+  # Paseo's provider ids differ from the harness names only for agy, which is
+  # the built-in antigravity provider (ticket 01's override of it).
+  provider=$harness
+  [ "$harness" != agy ] || provider=antigravity
+
+  prompt=$prompt_file
+  if [ -n "$schema_file" ]; then
+    # Paseo 0.21.1 rejects --output-schema combined with --no-wait, and this
+    # spawn always runs --no-wait: the schema rides the prompt instead, and
+    # the reply is asked for as exactly that JSON.
+    tmp=$(mktemp)
+    cat "$prompt_file" >"$tmp"
+    printf '\n\nReply with exactly this JSON and nothing else:\n%s\n' \
+      "$(cat "$schema_file")" >>"$tmp"
+    trap 'rm -f "$tmp"' EXIT
+    prompt=$tmp
   fi
 
   set -- run --no-wait -q
   [ -z "$title" ] || set -- "$@" --title "$title"
-  [ -z "$harness" ] || set -- "$@" --provider "$harness"
+  [ -z "$provider" ] || set -- "$@" --provider "$provider"
   [ -z "$model" ] || set -- "$@" --model "$model"
   [ -z "$effort" ] || set -- "$@" --thinking "$effort"
   [ -z "$role" ] || set -- "$@" --label "role=$role"
@@ -109,7 +64,7 @@ spawn() {
   if [ -n "$branch" ]; then
     set -- "$@" --new-workspace worktree --worktree-mode branch-off \
       --new-branch "$branch"
-  elif [ -n "$base" ]; then
+  elif [ -n "$base_ref" ]; then
     # A read-only role takes no branch of its own. Paseo has no detached mode,
     # and checkout-branch on the ticket branch collides with the worker's
     # checkout of it, which git refuses: branch off the base onto a throwaway,
@@ -123,13 +78,12 @@ spawn() {
     # runs of dots squeeze to one, since ".." is no valid ref either.
     run_id=$(printf '%s' "${SHIP_RUN_ID:-$(date +%Y%m%d%H%M%S)}" | tr -c 'A-Za-z0-9._-' '-' | tr -s .)
     throwaway="ship-ro/$role-$run_id-$$"
-    printf 'paseo: read-only throwaway branch %s at %s\n' "$throwaway" "$base" >&2
+    printf 'paseo: read-only throwaway branch %s at %s\n' "$throwaway" "$base_ref" >&2
     set -- "$@" --new-workspace worktree --worktree-mode branch-off \
       --new-branch "$throwaway"
   fi
-  [ -z "$base" ] || set -- "$@" --base "$base_ref"
-  [ -z "$schema_file" ] || set -- "$@" --output-schema "$schema_file"
-  set -- "$@" "$(cat "$prompt_file")"
+  [ -z "$base_ref" ] || set -- "$@" --base "$base_ref"
+  set -- "$@" "$(cat "$prompt")"
   "$PASEO_BIN" "$@"
 }
 
@@ -141,7 +95,15 @@ model() {
     printf '%s\n' "$m"
     return 0
   fi
-  # inspect carries no model field on every release seen so far: the log names it.
+  # On Paseo 0.21.1 inspect --json may omit .model while the table prints a
+  # Model field: read that before the log fallback.
+  m=$("$PASEO_BIN" inspect "$id" 2>/dev/null |
+    sed -n 's/^[[:space:]]*[Mm]odel[:[:space:]]*//p' | head -n 1) || m=""
+  if [ -n "$m" ]; then
+    printf '%s\n' "$m"
+    return 0
+  fi
+  # The table carries no model field on older releases: the log names it.
   "$PASEO_BIN" logs "$id" --tail 40 2>/dev/null | grep -i -m1 model
 }
 

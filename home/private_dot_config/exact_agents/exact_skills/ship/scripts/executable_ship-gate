@@ -1,0 +1,90 @@
+#!/usr/bin/env sh
+# ship-gate — runs the declared Gate: command on a fresh detached worktree at
+# <sha>, so the gate judges the gated commit and nothing else. The command is
+# --gate when given (the line read once from the base branch), else the Gate:
+# line of <base>:AGENTS.md, --base defaulting to the repository's default
+# branch. It verifies the checked-out SHA, captures the gate's exact exit code
+# and a bounded tail of its stderr, removes the worktree, and prints one JSON
+# summary {sha, gate, exit, stderr} as the only stdout line, exiting with the
+# gate's own code. Internal failures exit 2 with the reason on stderr.
+set -eu
+
+die() {
+  printf 'ship-gate: %s\n' "$*" >&2
+  exit 2
+}
+
+sha=""
+opt_gate=""
+opt_base=""
+while [ $# -gt 0 ]; do
+  case $1 in
+  --gate)
+    [ $# -ge 2 ] || die "--gate needs a command"
+    opt_gate=$2
+    shift 2
+    ;;
+  --base)
+    [ $# -ge 2 ] || die "--base needs a branch"
+    opt_base=$2
+    shift 2
+    ;;
+  --*) die "unknown option $1" ;;
+  *)
+    [ -z "$sha" ] || die "unexpected argument $1"
+    sha=$1
+    shift
+    ;;
+  esac
+done
+[ -n "$sha" ] || die "usage: ship-gate <sha> [--gate <command> [--base <branch>]]"
+
+repo=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) ||
+  die "not inside a git repository"
+repo=${repo%/.git}
+sha=$(git -C "$repo" rev-parse --verify --quiet "$sha^{commit}") ||
+  die "no commit at the sha"
+
+gate=$opt_gate
+if [ -z "$gate" ]; then
+  base=$opt_base
+  if [ -z "$base" ]; then
+    base=$(git -C "$repo" symbolic-ref --short -q refs/remotes/origin/HEAD 2>/dev/null | sed 's|^origin/||') || base=""
+    [ -n "$base" ] || die "cannot determine the default branch; name the gate with --gate or the base with --base"
+  fi
+  gate=$(git -C "$repo" show "$base:AGENTS.md" 2>/dev/null | awk '/^Gate: /{sub(/^Gate: /, ""); print; exit}')
+  [ -n "$gate" ] || die "the base's AGENTS.md carries no 'Gate: <command>' line"
+fi
+
+scratch=$(mktemp -d "${TMPDIR:-/tmp}/ship-gate.XXXXXX") || die "cannot create a scratch directory"
+worktree=$scratch/gate
+# shellcheck disable=SC2329 # invoked by the EXIT trap below
+cleanup() {
+  git -C "$repo" worktree remove --force "$worktree" >/dev/null 2>&1 ||
+    printf 'ship-gate: kept the gate worktree %s\n' "$worktree" >&2
+  rm -rf -- "$scratch"
+}
+trap cleanup EXIT
+
+git -C "$repo" worktree add --detach --quiet "$worktree" "$sha" >/dev/null 2>&1 ||
+  die "cannot create a detached worktree at the sha"
+checked=$(git -C "$worktree" rev-parse HEAD) || die "cannot read the worktree's HEAD"
+[ "$checked" = "$sha" ] || die "the worktree holds another commit than the sha"
+
+stderr_file=$scratch/gate-stderr.log
+# The gate's stdout rides through; only its stderr is captured, bounded below.
+# The command runs from a file, never an inline shell string.
+gate_script=$scratch/run-gate.sh
+printf '%s\n' "$gate" >"$gate_script"
+set +e
+(cd "$worktree" && sh "$gate_script") 2>"$stderr_file"
+gate_exit=$?
+set -eu
+
+tail -c 65536 "$stderr_file" >"$stderr_file.tail" 2>/dev/null || : >"$stderr_file.tail"
+
+jq -n --arg sha "$sha" --arg gate "$gate" --argjson exit "$gate_exit" \
+  --rawfile stderr "$stderr_file.tail" \
+  '{sha: $sha, gate: $gate, exit: $exit, stderr: $stderr}'
+
+exit "$gate_exit"
