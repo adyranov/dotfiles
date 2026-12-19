@@ -56,6 +56,10 @@ _Avoid_: Orchestrator UI, daemon, wrapper
 One **Role**'s isolated session inside a **Control App**, working in its own worktree and named for its role and ticket.
 _Avoid_: Workflow thread, ship thread, job
 
+**Native Subagent**:
+An in-session child agent spawned natively by a **Harness** (without a **Control App** or separate worktree) to run a **Role** or ad-hoc in-session task.
+_Avoid_: Subagent, inline worker, child thread
+
 **Lane**:
 A worktrunk worktree beside the primary checkout where a terminal-launched **Harness** works on one branch, so the primary checkout is never switched or merged into by an agent.
 _Avoid_: Worktree, sandbox dir, workspace
