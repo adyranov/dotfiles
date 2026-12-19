@@ -1685,6 +1685,6 @@ print(json.dumps(tomllib.load(open(sys.argv[1],"rb"))["ai"]["account_order"]))' 
   printf '%s' '{"mcpServers":{"exa":{"args":[],"command":"exa-mcp-server"}}}' >"$out/compliant.json"
   render_modify_with_stdin "$REPO_ROOT/home/private_dot_config/gemini/config/modify_mcp_config.json" "$(cat "$out/compliant.json")" "$out/again.json" \
     || fail "a compliant agy mcp_config.json failed to re-render"
-  cmp "$out/compliant.json" "$out/again.json" \
+  [[ "$(cat "$out/compliant.json"; printf x)" == "$(cat "$out/again.json"; printf x)" ]] \
     || fail "a compliant agy mcp_config.json was rewritten"
 }
