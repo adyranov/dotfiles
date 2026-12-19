@@ -1,0 +1,198 @@
+#!/usr/bin/env sh
+# ship-preflight — the deterministic checks a ship run must pass before its
+# first thread starts. Validates <root>/spec.md, <root>/issues/*.md, the
+# "Blocked by" DAG (unknown tokens and cycles refused), every "Tools:" spec
+# through `mise where`, a non-primary Lane checkout, the integration branch,
+# the base branch, the base's `Gate:` line and `gh auth status`. On success it
+# prints one structured JSON summary and exits 0; every refusal names its
+# reason on stderr and exits 1.
+set -eu
+
+die() {
+  printf 'ship-preflight: %s\n' "$*" >&2
+  exit 1
+}
+
+root=""
+opt_base=""
+while [ $# -gt 0 ]; do
+  case $1 in
+  --base)
+    [ $# -ge 2 ] || die "--base needs a branch"
+    opt_base=$2
+    shift 2
+    ;;
+  --*) die "unknown option $1" ;;
+  *)
+    [ -z "$root" ] || die "unexpected argument $1"
+    root=$1
+    shift
+    ;;
+  esac
+done
+[ -n "$root" ] || die "usage: ship-preflight <root> [--base <branch>]"
+[ -d "$root" ] || die "no feature directory at $root"
+# shellcheck disable=SC1007 # CDPATH= guards the cd, as in ship-app
+root=$(CDPATH= cd -- "$root" && pwd) || die "cannot read the feature directory $root"
+feature=${root##*/}
+
+[ -f "$root/spec.md" ] || die "no spec at $root/spec.md"
+[ -d "$root/issues" ] || die "no issues directory at $root/issues"
+
+tickets=$(find "$root/issues" -maxdepth 1 -name '*.md' | sort)
+[ -n "$tickets" ] || die "$root/issues carries no ticket"
+
+# One line per ticket, tab-separated: id, title, Blocked-by value (empty when
+# the field is absent), Tools value, criteria count, ticket path.
+# A label reads as `Label: value` or `**Label:** value`, in any case; awk runs
+# once per ticket file, so the id is the filename's leading digit run.
+records=$(
+  for t in "$root/issues"/*.md; do
+    [ -f "$t" ] || continue
+    awk -v file="$t" '
+      BEGIN {
+        id = file; sub(/.*\//, "", id); sub(/[^0-9].*$/, "", id)
+        title = ""; blocked = ""; tools = ""; crit = 0
+      }
+      /^# / && title == "" {
+        line = $0; sub(/^# [0-9]+:[[:space:]]*/, "", line); title = line
+      }
+      tolower($0) ~ /^\*\*(blocked by|tools):/ || tolower($0) ~ /^(blocked by|tools):/ {
+        label = tolower($0); sub(/^\*\*/, "", label); sub(/:.*/, "", label)
+        value = $0; sub(/^[^:]*:[[:space:]]*/, "", value); sub(/^\*\*[[:space:]]*/, "", value); sub(/\*\*$/, "", value)
+        if (label == "blocked by") blocked = value
+        else tools = value
+      }
+      /^- \[ \]/ { crit++ }
+      END {
+        print id "\t" title "\t" blocked "\t" tools "\t" crit "\t" file
+      }
+    ' "$t"
+  done
+)
+
+# Field checks, Blocked by resolution and the cycle check in one pass: a
+# ticket without a Blocked by line or without a - [ ] criterion is refused by
+# name; a token that is neither a ticket number, the None line, nor a ticket
+# title (exact, case-insensitive, whitespace-normalised, after stripping the
+# "# <NN>: " prefix) is refused rather than read as none; tickets the graph
+# never drains are the cycle. Records pass through on stdout for later stages.
+records=$(
+  printf '%s\n' "$records" | awk -F '\t' '
+    {
+      n++
+      id[n] = $1; blocked[n] = $3; tools[n] = $4; crit[n] = $5; file[n] = $6
+      norm = tolower($2); gsub(/[ \t]+/, " ", norm); gsub(/^ | $/, "", norm)
+      tmap[norm] = $1
+    }
+    END {
+      for (i = 1; i <= n; i++) {
+        if (blocked[i] == "") {
+          printf "ship-preflight: the ticket %s has no Blocked by line\n", file[i] > "/dev/stderr"
+          exit 1
+        }
+        if (crit[i] + 0 == 0) {
+          printf "ship-preflight: the ticket %s carries no - [ ] criteria\n", file[i] > "/dev/stderr"
+          exit 1
+        }
+      }
+      for (i = 1; i <= n; i++) {
+        m = split(blocked[i], toks, ",")
+        for (j = 1; j <= m; j++) {
+          tok = toks[j]; gsub(/^[ \t]+/, "", tok); gsub(/[ \t]+$/, "", tok)
+          if (tok == "" || tok == "None" || tok == "None (can start immediately)") continue
+          if (tok ~ /^[0-9]+$/) {
+            dep = ""; found = 0
+            for (k = 1; k <= n; k++) if (id[k] + 0 == tok + 0) { dep = id[k]; found = 1 }
+            if (!found) {
+              printf "ship-preflight: the ticket %s is Blocked by %s, which resolves to no ticket\n", file[i], tok > "/dev/stderr"
+              exit 1
+            }
+          } else {
+            norm = tolower(tok); gsub(/[ \t]+/, " ", norm); gsub(/^ | $/, "", norm)
+            if (!(norm in tmap)) {
+              printf "ship-preflight: the ticket %s is Blocked by %s, which resolves to no ticket\n", file[i], tok > "/dev/stderr"
+              exit 1
+            }
+            dep = tmap[norm]
+          }
+          edges = edges id[i] " " dep "\n"
+          adj[id[i]] = adj[id[i]] " " dep
+          indeg[dep]++
+        }
+      }
+      for (i = 1; i <= n; i++) if (!(id[i] in indeg)) indeg[id[i]] = 0
+      q = 0
+      for (i = 1; i <= n; i++) if (indeg[id[i]] == 0) queue[++q] = id[i]
+      lo = 1; done = 0
+      while (lo <= q) {
+        node = queue[lo++]; done++
+        m = split(adj[node], deps, " ")
+        for (i = 1; i <= m; i++) if (--indeg[deps[i]] == 0) queue[++q] = deps[i]
+      }
+      if (done < n) {
+        cycle = ""
+        for (i = 1; i <= n; i++) if (indeg[id[i]] > 0) cycle = cycle (cycle == "" ? "" : ", ") id[i]
+        printf "ship-preflight: the Blocked by graph carries a cycle through: %s\n", cycle > "/dev/stderr"
+        exit 1
+      }
+      for (i = 1; i <= n; i++)
+        print id[i] "\t" blocked[i] "\t" tools[i] "\t" file[i]
+    }
+  '
+)
+
+# Every Tools: spec must be installed; the missing ones print as one operator
+# install line, never a worker install.
+missing=$(printf '%s\n' "$records" | cut -f3 | tr ',' '\n' |
+  sed 's/^[[:space:]]*//; s/[[:space:]]*$//' |
+  while IFS= read -r spec; do
+    [ -n "$spec" ] || continue
+    mise where "$spec" >/dev/null 2>&1 || printf '%s\n' "$spec"
+  done)
+if [ -n "$missing" ]; then
+  specs=$(printf '%s' "$missing" | tr '\n' ' ' | sed 's/ $//')
+  die "missing tool specs: $specs — the operator installs declared tools, never a worker: mise install $specs"
+fi
+
+# The orchestrator never works in the primary checkout.
+git_dir=$(git rev-parse --absolute-git-dir 2>/dev/null) ||
+  die "the feature directory is not inside a git repository"
+common_dir=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) ||
+  die "cannot read the repository's git directory"
+[ "$git_dir" != "$common_dir" ] ||
+  die "the run's checkout is the primary one; open a Lane first: from a terminal, create a worktree with wt and run agent <harness>, or open a new worktree thread"
+
+branch=$(git symbolic-ref --short -q HEAD 2>/dev/null) || branch=""
+[ -n "$branch" ] || die "the Lane carries no branch"
+[ "$branch" != "$feature" ] ||
+  die "the integration branch is named exactly $feature: git cannot hold both it and the ticket branches $feature/<NN>; suggest feat/$feature"
+
+# The base is the operator's --base, else the repository's default branch.
+if [ -n "$opt_base" ]; then
+  base=$opt_base
+else
+  base=$(git symbolic-ref --short -q refs/remotes/origin/HEAD 2>/dev/null | sed 's|^origin/||') || base=""
+  [ -n "$base" ] || die "cannot determine the default branch; name one with --base"
+fi
+git rev-parse --verify --quiet "$base^{commit}" >/dev/null ||
+  die "no commit at the base branch '$base'"
+
+# The Gate: line is read once, from the base branch, never the working copy.
+gate=$(git show "$base:AGENTS.md" 2>/dev/null | awk '/^Gate: /{sub(/^Gate: /, ""); print; exit}')
+[ -n "$gate" ] || die "$base:AGENTS.md carries no 'Gate: <command>' line; add the gate this repo's tooling already implies there"
+
+gh auth status >/dev/null 2>&1 ||
+  die "gh auth status fails: the run ends in a draft PR, so a gh that cannot authenticate strands it after the gate has passed"
+
+ticket_ids=$(printf '%s\n' "$records" | cut -f1 | sort | tr '\n' ' ' | sed 's/ $//')
+jq -n \
+  --arg feature "$feature" \
+  --arg root "$root" \
+  --arg spec "$root/spec.md" \
+  --arg glob "$root/issues/*.md" \
+  --arg base "$base" \
+  --arg gate "$gate" \
+  --arg branch "$branch" \
+  --arg tickets "$ticket_ids" \
+  '{feature: $feature, root: $root, spec: $spec, tickets_glob: $glob, base: $base, gate: $gate, branch: $branch, tickets: ($tickets | split(" "))}'

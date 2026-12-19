@@ -8,7 +8,7 @@ Test only behavior something else depends on (rendered tool configs, guard/sandb
 
 | To change or cover | Edit |
 | --- | --- |
-| Template rendering, init, profiles/keys, AI cross-refs, OS/arch/distro render matrix | `tests/render.bats` |
+| Template rendering, init, profiles/keys, AI cross-refs, OS/arch/distro render matrix | `tests/render-{core,packages,ai,sandbox}.bats` |
 | Applied packages, CLI smoke, Intel MacPorts vs ARM Homebrew routing | `tests/packages.bats` |
 | DCG guards, `agent` launcher, nono profiles, harness parity, live sandbox probes | `tests/ai.bats` |
 | Pi footer and `/usage` extensions | `tests/pi-usage.bats` |
@@ -22,7 +22,7 @@ Test only behavior something else depends on (rendered tool configs, guard/sandb
 
 - `mise run test` — fast tier (`!slow`, 45 s cap).
 - `mise run test --all` — full suite (120 s cap).
-- Scoped runs (`mise run test -- tests/render.bats`, `--filter '<regex>'`, `--filter-tags <tag>`) drop `!slow` and use the 120 s cap.
+- Scoped runs (`mise run test -- tests/render-ai.bats`, `--filter '<regex>'`, `--filter-tags <tag>`) drop `!slow` and use the 120 s cap.
 - Tag `slow` on anything that exceeds the fast budget (per-file subprocesses, applied packages, network, live sandboxes). `CHECK_DOTFILES_SUITE_TIMEOUT` overrides the cap (CI uses 240 s fast, 420 s host, 600 s WSL); an overrun is a suite bug.
 
 ## Shell startup benchmark

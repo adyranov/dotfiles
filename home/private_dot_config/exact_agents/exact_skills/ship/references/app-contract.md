@@ -1,9 +1,18 @@
 # The ship-app adapter contract
 
 `scripts/ship-app` is the skill's only door to a control app: it picks the app
-and execs one adapter, `scripts/apps/<app>.sh`, with the same verb and options.
-A new control app — T3 Code, Orca, ... — is one adapter script implementing
-this contract; nothing else in the skill folder changes.
+and calls one adapter, `scripts/apps/<app>.sh`, with the same verb. A new
+control app — T3 Code, Orca, ... — is one adapter script implementing this
+contract; nothing else in the skill folder changes.
+
+For `spawn`, the dispatcher owns the options: it parses them, checks the
+prompt file, and normalizes `--base` to a ref, then hands the result to the
+adapter as the environment — `SHIP_PROMPT_FILE`, `SHIP_ROLE`, `SHIP_HARNESS`,
+`SHIP_MODEL`, `SHIP_EFFORT`, `SHIP_BASE_REF` (already a `refs/*` ref or a
+pass-through object id, never a bare branch), `SHIP_BRANCH`, `SHIP_TITLE` and
+`SHIP_SCHEMA_FILE` — and calls the adapter's `spawn` with no options. No
+adapter parses spawn options or normalizes a base ref. Every other verb keeps
+its options on the command line, forwarded untouched.
 
 ## Rules every adapter follows
 
@@ -15,9 +24,10 @@ this contract; nothing else in the skill folder changes.
   in the adapter come last, so the adapter runs from the unapplied source tree
   too.
 - `jq` is available wherever a verb needs to read an app's JSON.
-- A harness named `agy` takes no model and no effort — agy threads run agy's
-  default model with the role brief in the prompt. The adapter drops `--model`
-  and `--effort` itself, so a caller's mistake cannot smuggle them in.
+- A harness named `agy` takes its model and effort through: ticket 03's live
+  check verified `agy` 1.6.1 `--model` / `--effort`, so no adapter strips them
+  any more. Only the provider mapping stays app-specific — Paseo's built-in
+  provider for agy is `antigravity`, bb's is `acp-antigravity`.
 - Only `spawn` and `delete` get dispatcher logic; every other verb is
   forwarded to the adapter untouched.
 
@@ -26,7 +36,7 @@ this contract; nothing else in the skill folder changes.
 | Verb | Contract |
 | --- | --- |
 | `detect` | exit 0 when this session runs inside the app or its daemon answers. On failure print, on stderr, the command that starts the daemon — the app's own documented command, never a guessed verb. |
-| `spawn --role R --ticket T --spec S [--harness H --model M --effort E --base B --schema-file F --context-file C] [--repair n]` | build the prompt, start the thread in a new worktree, print the thread id as the only stdout line. `checker` and `reviewer` derive no branch: the thread starts at `--base`, or at the ticket's branch — the repair's `<feature>/<NN>-r<n>` with `--repair n` — when no base is given. |
+| `spawn --role R --ticket T --spec S [--harness H --model M --effort E --base B --schema-file F --context-file C] [--repair n]` | parse and normalize the options once, build the prompt, start the thread in a new worktree through the adapter's env handoff, print the thread id as the only stdout line. `checker` and `reviewer` derive no branch: the thread starts at `--base`, or at the ticket's branch — the repair's `<feature>/<NN>-r<n>` with `--repair n` — when no base is given. |
 | `spawn --role reviewer --spec S --base B [--context-file C ...]` | a reviewer without a ticket: the prompt is the brief, the optional notes and the spec line, titled `reviewer: <feature>`, where `<feature>` is the spec's directory. `--base` is required; `--branch` is refused. |
 | `spawn --role worker --spec S --branch N --context-file C [--base B ...]` | a post-gate repair worker without a ticket: the prompt is the brief, the notes and the spec line, titled `worker: <N>`, on branch `N`. `--branch` and `--context-file` are required. |
 | `spawn --role R --prompt-file F [--title T --branch N --harness H --model M --effort E --base B --schema-file S]` | the escape hatch: the prompt file, title and branch are given, nothing is assembled. |
@@ -74,12 +84,13 @@ messages.
 
 - `detect`: `paseo status`; start command `paseo daemon start`.
 - `spawn`: `paseo run --no-wait -q` with `--title`, `--provider` for the
-  harness, `--model`/`--thinking` for model and effort, a native
-  `--output-schema` taking the schema file path, `--env SHIP_APP=paseo`,
+  harness — `agy` mapping to Paseo's built-in `antigravity` provider —
+  `--model`/`--thinking` for model and effort, `--env SHIP_APP=paseo`,
   `--label role=<role>` and `--label ship-run=$SHIP_RUN_ID`, and
   `--new-workspace worktree --worktree-mode branch-off --new-branch <N>` with
-  `--base refs/heads/<B>` for a bare branch `<B>`; a `refs/*` base or a hex
-  object id (the gated sha) passes through unchanged. Inside a Paseo session the orchestrator's own agent
+  `--base` set to the normalized ref the dispatcher hands over (a bare branch
+  arrives as `refs/heads/<B>`; a `refs/*` base or a hex object id — the gated
+  sha — passes through unchanged). Inside a Paseo session the orchestrator's own agent
   id is forwarded as `--env PASEO_PARENT_ID=$PASEO_AGENT_ID`, so the thread's
   `ask-parent` reaches its parent. Paseo has no detached worktree mode, and
   `checkout-branch` on the ticket branch collides with the worker's checkout
@@ -91,8 +102,13 @@ messages.
   <throwaway> --base <its base>` removes it. `-q` prints the id alone. Every option is
   passed only when given: no harness means no `--provider`, no branch means no
   branch-off flags, no base means paseo's own default.
-- `model`: `paseo inspect --json`, falling back to the last 40 log lines —
-  inspect has carried no model field on every release seen so far.
+- Paseo 0.21.1 rejects `--output-schema` combined with `--no-wait`, and the
+  spawn always runs `--no-wait`: with `--schema-file` the adapter folds the
+  schema and "reply with exactly this JSON" into the prompt file's content and
+  spawns from the combined file, the way bb does.
+- `model`: `paseo inspect --json`, then the `Model` field of the `paseo
+  inspect` table — 0.21.1's `--json` may omit `.model` while the table prints
+  it — falling back to the last 40 log lines.
 - `wait`/`stop`/`delete` map to `paseo wait/stop/delete`; `output` is the last
   200 log lines, paseo having no single final-output verb.
 - `ask-parent`: `paseo send "$PASEO_PARENT_ID" --prompt-file <file>`; a
@@ -106,8 +122,8 @@ messages.
 - `spawn`: `bb thread spawn --json --new-environment worktree --parent-self
   --parent-notifications auto --permission-mode full` with `--title`,
   `--prompt-file`, `--provider` for the harness, `--model`,
-  `--reasoning-level` for effort, `--base-branch refs/heads/<B>` (a `refs/*`
-  base or a hex object id passes through unchanged) and
+  `--reasoning-level` for effort, `--base-branch` with the normalized base ref
+  the dispatcher hands over and
   `--permission-mode full`, which is what keeps an unattended worker from
   stopping on approvals. The id is `.id` of the JSON. An unset `BB_PROJECT_ID`
   fails the spawn early — bb refuses it without a project — telling the

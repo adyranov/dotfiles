@@ -82,8 +82,7 @@ choose_app() {
     die "control apps answer ($live) and no marker is set; set $choice"
   fi
   printf 'ship-app: no control app answers; start one and retry:\n' >&2
-  # shellcheck disable=SC2059 # hints carry the adapters' own newlines
-  printf "$hints" >&2
+  printf '%b' "$hints" >&2
   exit 1
 }
 
@@ -92,7 +91,8 @@ choose_app() {
 # file: title "<role> <NN>: <H1 title>", branch "<feature>/<NN>" (the ticket's
 # grandparent directory is the feature), "<feature>/<NN>-r<n>" for --repair n.
 # --prompt-file is the escape hatch: it skips assembly and takes --title and
-# --branch as given.
+# --branch as given. The normalized options ride to the adapter as the
+# SHIP_* environment, never as options the adapter would parse again.
 spawn_thread() {
   role=""
   ticket=""
@@ -253,17 +253,38 @@ spawn_thread() {
     } >"$prompt_file"
   fi
 
-  set -- spawn --prompt-file "$prompt_file"
-  [ -z "$role" ] || set -- "$@" --role "$role"
-  [ -z "$harness" ] || set -- "$@" --harness "$harness"
-  [ -z "$model" ] || set -- "$@" --model "$model"
-  [ -z "$effort" ] || set -- "$@" --effort "$effort"
-  [ -z "$base" ] || set -- "$@" --base "$base"
-  [ -z "$branch" ] || set -- "$@" --branch "$branch"
-  [ -z "$title" ] || set -- "$@" --title "$title"
-  [ -z "$schema_file" ] || set -- "$@" --schema-file "$schema_file"
+  [ -f "$prompt_file" ] || die "spawn: no prompt file at $prompt_file"
+
+  # A bare branch resolves remote-first; the local integration HEAD is the
+  # base. A ref or an object id (the gated sha) passes through unchanged.
+  base_ref=""
+  if [ -n "$base" ]; then
+    case $base in
+    refs/*) base_ref=$base ;;
+    *)
+      if printf '%s' "$base" | grep -Eqx '[0-9a-f]{7,40}'; then
+        base_ref=$base
+      else
+        base_ref=refs/heads/$base
+      fi
+      ;;
+    esac
+  fi
+
+  # The adapter reads the normalized spawn from its environment: option
+  # parsing, the prompt-file check and the base normalization happen here,
+  # once, so no adapter repeats them.
   # No exec: the EXIT trap outlives the adapter and removes the prompt file.
-  "$adapter" "$@"
+  SHIP_PROMPT_FILE=$prompt_file \
+    SHIP_ROLE=$role \
+    SHIP_HARNESS=$harness \
+    SHIP_MODEL=$model \
+    SHIP_EFFORT=$effort \
+    SHIP_BASE_REF=$base_ref \
+    SHIP_BRANCH=$branch \
+    SHIP_TITLE=$title \
+    SHIP_SCHEMA_FILE=$schema_file \
+    "$adapter" spawn
 }
 
 # delete removes the thread through the adapter, then its worktree and — only

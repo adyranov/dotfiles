@@ -1,4 +1,9 @@
-{{- /* base/ai/sandbox/render-profile — nono profile JSON for one agent.
+{{- /* base/ai/sandbox/render-profile — nono profile JSON for one agent's delta.
+  The shared floor renders elsewhere and rides in via `extends`: agent-base holds
+  the shared filesystem and environment, agent-network the shared egress floor
+  and the localhost ports. This template renders only what is specific to the
+  harness: the deny wall between harnesses, the harness's own grants, its
+  credential routes, and its environment deltas.
   Args (dict): root — template data root; agent — agent name.
 */ -}}
 {{- $root := .root -}}
@@ -7,7 +12,7 @@
 {{- $a := index (index $s "agents" | default dict) $agent | default dict -}}
 {{- /* Not every agent has an upstream pack: a packless one extends the built-in
       default profile instead. */ -}}
-{{- $extends := concat (list (index $a "pack" | default "default")) (index $s "extends" | default list) -}}
+{{- $extends := concat (list (index $a "pack" | default "default")) (index $s "extends" | default list) (list "agent-base" "agent-network") -}}
 {{- $home := trimSuffix "/" $root.chezmoi.homeDir -}}
 {{- $base := index $s "agent_base" | default dict -}}
 {{- /* Every agent denies the other harnesses' config roots, never its own key. */ -}}
@@ -19,12 +24,9 @@
 {{- $allDeny := concat (index $s "deny" | default list) $agentDeny -}}
 
 {{- $fs := dict -}}
-{{- range $k := list "allow" "read" "allow_file" "read_file" "deny" "unix_socket_dir" -}}
-{{-   if and (or (eq $k "deny") (eq $k "unix_socket_dir")) (ne $root.host.distro.family "darwin") -}}{{- continue -}}{{- end -}}
-{{-   $agentPaths := index $a $k | default list -}}
-{{-   if eq $k "deny" -}}{{- $agentPaths = $agentDeny -}}{{- end -}}
+{{- range $k := list "allow" "read" "allow_file" -}}
 {{-   $paths := list -}}
-{{-   range $p := concat (index $base $k | default list) (index $s $k | default list) $agentPaths -}}
+{{-   range $p := index $a $k | default list -}}
 {{- /* Landlock has no deny, so off macOS a grant above a denied path would expose it. */ -}}
 {{-     $covers := false -}}
 {{-     if ne $root.host.distro.family "darwin" -}}
@@ -35,29 +37,22 @@
 {{-     if $covers -}}{{- continue -}}{{- end -}}
 {{-     $paths = append $paths (ternary (printf "%s/%s" $home (trimPrefix "~/" $p)) $p (hasPrefix "~/" $p)) -}}
 {{-   end -}}
-{{-   if and (eq $k "read") (eq $root.host.distro.family "darwin") (has "macports" (get $root.host.distro "layers" | default list)) -}}
-{{-     $paths = append $paths "/opt/local" -}}
-{{-   end -}}
 {{-   if $paths -}}{{- $_ := set $fs $k ($paths | uniq | sortAlpha) -}}{{- end -}}
 {{- end -}}
-
-{{- /* Flatten ai.sandbox.allow_domain, the optional agent allow_domain, and the
-      host each listed account's base_url names, with the scheme, port and path
-      stripped (http://infer01:8080/v1 grants infer01). The floor is literal in
-      sandbox.toml; an account's egress host is the one grant that follows the
-      account. */ -}}
-{{- $hosts := list -}}
-{{- range $_, $list := (index $s "allow_domain" | default dict) -}}{{- $hosts = concat $hosts $list -}}{{- end -}}
-{{- $hosts = concat $hosts (index $a "allow_domain" | default list) -}}
-{{- range $id := dig "host" "ai_accounts" list $root -}}
-{{-   with get (index $root.ai.providers $id | default dict) "base_url" -}}
-{{-     $hosts = append $hosts (regexReplaceAll "^(?:[A-Za-z][A-Za-z0-9+.-]*://)?([^/:]+).*$" . "${1}") -}}
+{{- /* The deny list is macOS-only (Landlock has no deny; agent-base skips it off
+      macOS too): the other harnesses' roots plus the agent's own extras. */ -}}
+{{- if and $agentDeny (eq $root.host.distro.family "darwin") -}}
+{{-   $denyPaths := list -}}
+{{-   range $p := $agentDeny -}}
+{{-     $denyPaths = append $denyPaths (ternary (printf "%s/%s" $home (trimPrefix "~/" $p)) $p (hasPrefix "~/" $p)) -}}
 {{-   end -}}
+{{-   $_ := set $fs "deny" ($denyPaths | uniq | sortAlpha) -}}
 {{- end -}}
-{{- $hosts = $hosts | uniq | sortAlpha -}}
 
-{{- /* Localhost ports reachable past the proxy are literal in sandbox.toml. */ -}}
-{{- $ports := index $s "open_port" | default list -}}
+{{- /* The harness's own egress adds to the floor agent-network renders; the
+      account-scoped endpoint hosts ride there too, because an account's host
+      follows the account and reaches every profile the account is listed on. */ -}}
+{{- $hosts := index $a "allow_domain" | default list -}}
 
 {{- $credDefaults := index $s "credential_defaults" | default dict -}}
 {{- $names := list -}}
@@ -76,16 +71,19 @@
 {{-   end -}}
 {{- end -}}
 
-{{- $network := dict "allow_domain" $hosts -}}
-{{- if $ports -}}{{- $_ := set $network "open_port" ($ports | uniq) -}}{{- end -}}
+{{- $network := dict -}}
+{{- if $hosts -}}{{- $_ := set $network "allow_domain" ($hosts | uniq | sortAlpha) -}}{{- end -}}
 {{- if $names -}}
 {{-   $_ := set $network "credentials" ($names | sortAlpha) -}}
 {{-   $_ := set $network "custom_credentials" $routes -}}
 {{- end -}}
 
-{{- $setVars := dict -}}
-{{- range $k, $v := (index $s "set_vars" | default dict) -}}
-{{-   $_ := set $setVars $k (ternary (printf "%s/%s" $home (trimPrefix "~/" $v)) $v (hasPrefix "~/" $v)) -}}
+{{- /* The shared deny_vars, set_vars and case_insensitive_vars render in
+      agent-base; nono appends a child's deny_vars to its bases, so a harness
+      names only its own extras, if any. */ -}}
+{{- $envCfg := dict -}}
+{{- if index $a "deny_vars" -}}
+{{-   $_ := set $envCfg "deny_vars" ((index $a "deny_vars") | uniq | sortAlpha) -}}
 {{- end -}}
 {{- /* Env exemption (nono env_credentials): deny_vars beats allow_vars, so a
       variable the agent must hold is injected after that filtering. `account`
@@ -98,15 +96,9 @@
 {{-   end -}}
 {{- end -}}
 
-{{- $envCfg := dict "deny_vars" (concat (index $s "deny_vars" | default list) (index $a "deny_vars" | default list) | uniq | sortAlpha) -}}
-{{- if $setVars -}}{{- $_ := set $envCfg "set_vars" $setVars -}}{{- end -}}
-{{- if index $s "case_insensitive_vars" -}}{{- $_ := set $envCfg "case_insensitive_vars" true -}}{{- end -}}
-{{- $profile := dict
-      "meta" (dict "name" $agent)
-      "extends" $extends
-      "filesystem" $fs
-      "network" $network
-      "environment" $envCfg
--}}
+{{- $profile := dict "meta" (dict "name" $agent) "extends" $extends -}}
+{{- if $fs -}}{{- $_ := set $profile "filesystem" $fs -}}{{- end -}}
+{{- if $network -}}{{- $_ := set $profile "network" $network -}}{{- end -}}
+{{- if $envCfg -}}{{- $_ := set $profile "environment" $envCfg -}}{{- end -}}
 {{- if $envCreds -}}{{- $_ := set $profile "env_credentials" $envCreds -}}{{- end -}}
 {{- $profile | toPrettyJson -}}

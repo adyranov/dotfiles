@@ -27,78 +27,16 @@ spawn() {
     printf 'bb: BB_PROJECT_ID is unset: run ship from a bb thread, or set BB_PROJECT_ID\n' >&2
     return 1
   }
-  harness=""
-  model=""
-  effort=""
-  base=""
-  branch=""
-  title=""
-  prompt_file=""
-  schema_file=""
-  while [ $# -gt 0 ]; do
-    case $1 in
-    --role)
-      shift 2
-      ;;
-    --harness)
-      harness=$2
-      shift 2
-      ;;
-    --model)
-      model=$2
-      shift 2
-      ;;
-    --effort)
-      effort=$2
-      shift 2
-      ;;
-    --base)
-      base=$2
-      shift 2
-      ;;
-    --branch)
-      branch=$2
-      shift 2
-      ;;
-    --title)
-      title=$2
-      shift 2
-      ;;
-    --prompt-file)
-      prompt_file=$2
-      shift 2
-      ;;
-    --schema-file)
-      schema_file=$2
-      shift 2
-      ;;
-    *)
-      printf 'bb: unknown spawn option %s\n' "$1" >&2
-      return 2
-      ;;
-    esac
-  done
-  [ -n "$prompt_file" ] || {
-    printf 'bb: spawn needs at least --prompt-file\n' >&2
-    return 2
-  }
-  [ -f "$prompt_file" ] || {
-    printf 'bb: no prompt file at %s\n' "$prompt_file" >&2
-    return 2
-  }
-  # An agy thread runs agy's default model: it takes neither model nor effort.
-  [ "$harness" = agy ] && {
-    model=""
-    effort=""
-  }
-  # A bare branch resolves remote-first; the local integration HEAD is the base.
-  # A ref or an object id (the gated sha) passes through unchanged.
-  if [ -n "$base" ]; then
-    case $base in
-    refs/*) base_ref=$base ;;
-    *) if printf '%s' "$base" | grep -Eqx '[0-9a-f]{7,40}'; then base_ref=$base; else base_ref=refs/heads/$base; fi ;;
-    esac
-  fi
+  # The dispatcher parses and normalizes the spawn once and hands the result
+  # over as the environment; this adapter never parses options or a base ref.
+  harness=${SHIP_HARNESS:-}
+  model=${SHIP_MODEL:-}
+  effort=${SHIP_EFFORT:-}
+  base_ref=${SHIP_BASE_REF:-}
+  branch=${SHIP_BRANCH:-}
+  title=${SHIP_TITLE:-}
+  prompt_file=${SHIP_PROMPT_FILE:-}
+  schema_file=${SHIP_SCHEMA_FILE:-}
 
   prompt=$prompt_file
   if [ -n "$branch" ] || [ -n "$schema_file" ]; then
@@ -149,7 +87,7 @@ spawn() {
     set -- "$@" --parent-self --parent-notifications auto
   [ -z "$title" ] || set -- "$@" --title "$title"
   [ -z "$provider" ] || set -- "$@" --provider "$provider"
-  [ -z "$base" ] || set -- "$@" --base-branch "$base_ref"
+  [ -z "$base_ref" ] || set -- "$@" --base-branch "$base_ref"
   [ -z "$model" ] || set -- "$@" --model "$model"
   [ -z "$effort" ] || set -- "$@" --reasoning-level "$effort"
   "$BB_BIN" "$@" | jq -er '.id'

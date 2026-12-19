@@ -1,19 +1,8 @@
 {{- /* chezmoi:modify-template */ -}}
 {{- /* bb's ~/.local/share/bb/config.json: only sharedSkillRoots is managed. bb's own settings,
     customModels and anything else it stores survive, because dotfiles own
-    declarative settings and bb owns its app state. Patched in place so that state keeps
-    its formatting. */ -}}
-{{- /* hujson keeps the original whitespace, so a fresh document starts from a
-  multi-line skeleton and ends through toPrettyJson: hujson's own formatter indents
-  with tabs and pads values into columns, which is not what a fresh file should look
-  like. An existing file is emitted untouched. */ -}}
-{{- $fresh := true -}}
-{{- $doc := "{\n}\n" -}}
-{{- if and (hasKey .chezmoi "stdin") (not (empty (trim .chezmoi.stdin))) -}}{{- $doc = .chezmoi.stdin -}}{{- $fresh = false -}}{{- end -}}
-{{- $jsonc := parseJsonc $doc -}}
-{{- /* set, not mergeOverwrite: a nested merge would keep a root the operator added
-    by hand, and the whole point of the key is that one shared skill source is the
-    only thing bb loads. Docs resolve `user` roots from the home directory, so the
-    entry is home-relative rather than absolute or tilde-prefixed. */ -}}
-{{- $jsonc = addValueAtPathJsonc "/sharedSkillRoots" (dict "user" (list ".config/agents/skills") "project" list) $jsonc -}}
-{{- if $fresh -}}{{- fromJsonc (printf "%v" $jsonc) | toPrettyJson -}}{{- else -}}{{- $jsonc -}}{{- end -}}
+    declarative settings and bb owns its app state. Docs resolve `user` roots from the home
+    directory, so the entry is home-relative rather than absolute or tilde-prefixed, and a
+    nested merge is not an option: a root the operator added by hand has to lose, because
+    the whole point of the key is that one shared skill source is the only thing bb loads. */ -}}
+{{- includeTemplate "base/jsonc/patch" (dict "root" . "ops" (list (dict "op" "set" "key" "sharedSkillRoots" "value" (dict "user" (list ".config/agents/skills") "project" list)))) -}}

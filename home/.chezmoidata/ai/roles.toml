@@ -2,6 +2,12 @@
 # Children one session may run at once, for every harness.
 subagent_limit = 8
 
+# The harnesses the AI stack manages. `.chezmoi.yaml.tmpl` derives its `ai`
+# toolchain implication and base/helpers/any-agent-toolchain gates on this one
+# list, so neither repeats the set.
+[ai.agents]
+harnesses = ["pi", "claude", "agy", "codex"]
+
 # A role is harness-neutral: what it does, what it may touch, and where ship runs
 # it. `runs_on` is in priority order and ship uses the first harness installed on
 # the host; each harness maps every role to its own model in agents/<harness>.toml.

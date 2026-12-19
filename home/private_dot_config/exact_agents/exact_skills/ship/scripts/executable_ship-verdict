@@ -1,0 +1,33 @@
+#!/usr/bin/env sh
+# ship-verdict — strict validation of a checker's or reviewer's output against
+# the schema {"verdict": "block"|"pass", "finding": "..."}. A valid document
+# prints its verdict — exactly `pass` or `block` — as the only stdout line and
+# exits 0. Malformed output (prose, extra keys, a verdict outside the enum, a
+# non-string finding) exits 2 with a bounded retry hint on stderr: the caller
+# retries the thread once with that instruction, and a second malformed reply
+# is a block. Any other failure exits 1.
+set -eu
+
+die() {
+  printf 'ship-verdict: %s\n' "$*" >&2
+  exit 1
+}
+
+[ $# -eq 1 ] || die "usage: ship-verdict <output-file>"
+[ -f "$1" ] || die "no output file at $1"
+
+verdict=$(jq -s -e -r '
+  if length != 1 then error("not a single JSON value")
+  else .[0] |
+    if type != "object" then error("not an object")
+    elif (keys | sort) != ["finding", "verdict"] then error("keys are not exactly finding and verdict")
+    elif (.verdict | IN("block", "pass") | not) then error("verdict is not block or pass")
+    elif (.finding | type) != "string" then error("finding is not a string")
+    else .verdict
+    end
+  end' -- "$1" 2>/dev/null) || {
+  printf 'ship-verdict: the output is not the agreed JSON. Reply once more with exactly this object and nothing else: {"verdict": "block"|"pass", "finding": "..."} — a reply that ignores the schema is treated as a block.\n' >&2
+  exit 2
+}
+
+printf '%s\n' "$verdict"

@@ -325,7 +325,7 @@ bats_require_minimum_version 1.5.0
   # The wrapper is stubbed to answer nothing: this test is the wiring check, and
   # the agy guard test above owns the verdicts.
   printf '// guard\n' >"$xdg/dcg/agy-guard.mjs"
-  printf '#!/bin/sh\nexit 0\n' >"$xdg/dcg/agy-hook.sh"
+  printf '#!/bin/sh\ncat >/dev/null\nexit 0\n' >"$xdg/dcg/agy-hook.sh"
   printf '#!/bin/sh\nprintf "agy argv %%s\\n" "$*"\n' >"$BATS_TEST_TMPDIR/bin/agy"
   chmod +x "$xdg/dcg/agy-hook.sh" "$BATS_TEST_TMPDIR/bin/agy"
   git -C "$BATS_TEST_TMPDIR" init -q repo
@@ -392,7 +392,7 @@ bats_require_minimum_version 1.5.0
   local hooks="$xdg/gemini/config/hooks.json"
   local manifest="$xdg/dcg/agy-managed.json"
   printf '// guard\n' >"$xdg/dcg/agy-guard.mjs"
-  printf '#!/bin/sh\nexit 0\n' >"$xdg/dcg/agy-hook.sh"
+  printf '#!/bin/sh\ncat >/dev/null\nexit 0\n' >"$xdg/dcg/agy-hook.sh"
   printf '#!/bin/sh\nprintf "agy argv %%s\\n" "$*"\n' >"$BATS_TEST_TMPDIR/bin/agy"
   chmod +x "$xdg/dcg/agy-hook.sh" "$BATS_TEST_TMPDIR/bin/agy"
   git -C "$BATS_TEST_TMPDIR" init -q repo
@@ -488,7 +488,7 @@ bats_require_minimum_version 1.5.0
   # The wrapper is stubbed to answer nothing: this test is the wiring check, and
   # the codex guard test above owns the verdicts.
   printf '// guard\n' >"$xdg/dcg/codex-guard.mjs"
-  printf '#!/bin/sh\nexit 0\n' >"$xdg/dcg/codex-hook.sh"
+  printf '#!/bin/sh\ncat >/dev/null\nexit 0\n' >"$xdg/dcg/codex-hook.sh"
   printf '#!/bin/sh\nprintf "codex argv %%s\\n" "$*"\n' >"$BATS_TEST_TMPDIR/bin/codex"
   chmod +x "$xdg/dcg/codex-hook.sh" "$BATS_TEST_TMPDIR/bin/codex"
   git -C "$BATS_TEST_TMPDIR" init -q repo
@@ -682,7 +682,7 @@ bats_require_minimum_version 1.5.0
       [ -n "$cmd_path" ] && ln -sf "$cmd_path" "$dir/$cmd"
     done
   }
-  thin_path "$BATS_TEST_TMPDIR/no-node-bin" uname git tput readlink sh jq
+  thin_path "$BATS_TEST_TMPDIR/no-node-bin" uname git tput readlink sh bash jq
   run env PATH="$BATS_TEST_TMPDIR/no-node-bin" XDG_DATA_HOME="$BATS_TEST_TMPDIR/empty-data" \
     XDG_CONFIG_HOME="$fake_cfg" "$bin" claude --no-sandbox -- --version
   [ "$status" -ne 0 ] || fail "expected the launcher to fail closed when node is missing"
@@ -694,7 +694,7 @@ bats_require_minimum_version 1.5.0
   [[ "$output" == *"jq"* ]] || fail "expected the refusal to mention jq: $output"
 
   # Off a container the container is not a boundary, so a missing nono must refuse.
-  thin_path "$BATS_TEST_TMPDIR/no-nono-bin" uname git tput readlink sh jq node awk grep tr
+  thin_path "$BATS_TEST_TMPDIR/no-nono-bin" uname git tput readlink sh bash jq node awk grep tr
   printf '#!/bin/sh\necho container-ok\n' >"$BATS_TEST_TMPDIR/no-nono-bin/pi"
   chmod +x "$BATS_TEST_TMPDIR/no-nono-bin/pi"
   printf '// pi\n' >"$fake_cfg/dcg/pi-guard.ts"
@@ -829,6 +829,29 @@ bats_require_minimum_version 1.5.0
   cd "$fake_home/work/proj"
   run env HOME="$fake_home" XDG_CONFIG_HOME="$fake_home/.config" "$bin" claude hello
   [[ "$output" != *"Refusing to launch"* ]] || fail "a project directory was refused: $output"
+}
+
+# bats test_tags=slow
+@test "agent pi --mode rpc probes from \$HOME in a temp cwd while an interactive launch stays refused" {
+  launcher_fixture
+  cd "$BATS_TEST_TMPDIR/home"
+
+  # An interactive launch from home keeps the refusal.
+  launch_unsandboxed pi -- hello
+  [ "$status" -ne 0 ] || fail "launch from home exited 0: $output"
+  [[ "$output" == *"Refusing to launch from home directory"* ]] || fail "expected the home refusal: $output"
+
+  # Paseo's provider discovery probes `agent pi --mode rpc` from $HOME with no
+  # project cwd. The probe moves to a temp cwd instead of refusing: it still
+  # runs sandboxed and guarded, and the home directory is granted to nothing.
+  launch_unsandboxed pi --mode rpc
+  [ "$status" -eq 0 ] || fail "the rpc probe from home failed: $output"
+  [[ "$output" == *"-- pi --extension "* && "$output" == *"--mode rpc"* ]] \
+    || fail "the probe did not reach pi with its guard extension and mode: $output"
+  [[ "$output" != *"Refusing to launch"* ]] || fail "the rpc probe was refused: $output"
+  [[ "$output" != *"nono cwd $BATS_TEST_TMPDIR/home"* ]] || fail "the rpc probe kept the home cwd: $output"
+  [[ "$output" == *"nono argv run --profile pi --allow-cwd"* ]] || fail "the probe did not run sandboxed: $output"
+  [[ "$output" == *"--extension"* ]] || fail "the rpc probe ran without its guard extension: $output"
 }
 
 # The launcher's sandbox fixtures: a stub PATH that records nono's argv and cwd,
@@ -1093,7 +1116,7 @@ STUB
   chmod +x "$stub/curl" "$stub/engram" "$stub/pi"
   cd "$repo"
 
-  local env_prefix=(env -u AGENT_SANDBOX START_LOG="$starts" PROBE_LOG="$probes" PATH="$stub:$PATH"
+  local env_prefix=(env -u AGENT_SANDBOX -u ENGRAM_URL START_LOG="$starts" PROBE_LOG="$probes" PATH="$stub:$PATH"
     HOME="$fake_home" XDG_CONFIG_HOME="$fake_cfg" XDG_STATE_HOME="$fake_home/.local/state"
     XDG_DATA_HOME="$fake_home/.local/share" ENGRAM_PORT=59439)
 
@@ -1128,7 +1151,9 @@ STUB
   local f
   for f in "$HOME/.config/nono/profiles"/*.json; do
     [ -f "$f" ] || continue
-    jq -e '.meta.name and .extends and .filesystem and .network' "$f" >/dev/null || fail "invalid nono profile: $f"
+    # validate resolves the whole extends chain — the pack, mise-dev, agent-base
+    # and agent-network — so one pass covers schema and composition together.
+    nono profile validate "$f" >/dev/null 2>&1 || fail "nono profile validate failed: $f"
   done
   [ -z "${AGENT_SANDBOX:-}" ] || skip "nested sandbox: the live nono probe is host-authoritative"
 
@@ -1579,11 +1604,10 @@ print(json.dumps(tomllib.load(open(sys.argv[1], "rb"))["ai"]["account_order"]))'
       || fail "the shared brief $role failed to render"
     # pi has no orchestrator file: the main session is the orchestrator.
     local harness dir tmpl rendered compared=0
-    for harness in claude pi agy; do
+    for harness in claude pi; do
       case "$harness" in
         claude) dir="$REPO_ROOT/home/private_dot_config/claude/exact_agents" ;;
         pi) dir="$REPO_ROOT/home/private_dot_config/exact_pi/exact_agent/exact_agents" ;;
-        agy) dir="$REPO_ROOT/home/private_dot_config/gemini/config/exact_agents" ;;
       esac
       tmpl="$dir/${role}.md.tmpl"
       [ -f "$tmpl" ] || continue
@@ -1637,8 +1661,9 @@ PY
   grep -A2 '\[mcp_servers\.exa\]' "$out/codex.toml" | grep -q 'command = "exa-mcp-server"' \
     || fail "codex did not wire the exa MCP server: $(cat "$out/codex.toml")"
 
-  # The researcher grants Exa in the claude and agy frontmatter; pi's researcher
-  # reaches Exa through pi-web-access, which already reads the EXA_API_KEY phantom.
+  # The researcher grants Exa in the claude frontmatter; agy's researcher reaches
+  # it through the global mcp_config.json wired above, and pi's through
+  # pi-web-access, which already reads the EXA_API_KEY phantom.
   accounts="$(python3 -c '
 import json, sys, tomllib
 print(json.dumps(tomllib.load(open(sys.argv[1],"rb"))["ai"]["account_order"]))' "$REPO_ROOT/home/.chezmoidata/ai/models.toml")"
@@ -1647,10 +1672,6 @@ print(json.dumps(tomllib.load(open(sys.argv[1],"rb"))["ai"]["account_order"]))' 
     || fail "the claude researcher failed to render"
   grep -q -- '^  - mcp__exa__\*$' "$out/claude-researcher.md" \
     || fail "the claude researcher grants no Exa tools: $(sed -n '1,20p' "$out/claude-researcher.md")"
-  render_with_data "$REPO_ROOT/home/private_dot_config/gemini/config/exact_agents/researcher.md.tmpl" "$out/agy-researcher.md" "$data" \
-    || fail "the agy researcher failed to render"
-  grep -A2 '^mcpServers:' "$out/agy-researcher.md" | grep -q 'name: exa' \
-    || fail "the agy researcher grants no Exa server: $(sed -n '1,20p' "$out/agy-researcher.md")"
 
   # The shared brief routes the fetch through Exa.
   render_with_data "$REPO_ROOT/home/private_dot_config/exact_agents/exact_roles/researcher.md.tmpl" "$out/shared-researcher.md" "$data" \
@@ -1679,10 +1700,10 @@ print(json.dumps(tomllib.load(open(sys.argv[1],"rb"))["ai"]["account_order"]))' 
 @test "the agy mcp modify template passes a compliant mcp_config.json through byte-identical" {
   local out="$BATS_TEST_TMPDIR/agy-mcp-compliant"
   mkdir -p "$out"
-  # The managed exa entry the template writes, without a trailing newline:
-  # render_modify_with_stdin strips one from the input, so the comparison
-  # below holds on the bytes the template actually sees.
-  printf '%s' '{"mcpServers":{"exa":{"args":[],"command":"exa-mcp-server"}}}' >"$out/compliant.json"
+  # The managed exa and engram entries the template writes, without a trailing
+  # newline: render_modify_with_stdin strips one from the input, so the
+  # comparison below holds on the bytes the template actually sees.
+  printf '%s' '{"mcpServers":{"exa":{"args":[],"command":"exa-mcp-server"},"engram":{"args":["mcp","--tools=agent"],"command":"engram"}}}' >"$out/compliant.json"
   render_modify_with_stdin "$REPO_ROOT/home/private_dot_config/gemini/config/modify_mcp_config.json" "$(cat "$out/compliant.json")" "$out/again.json" \
     || fail "a compliant agy mcp_config.json failed to re-render"
   [[ "$(cat "$out/compliant.json"; printf x)" == "$(cat "$out/again.json"; printf x)" ]] \

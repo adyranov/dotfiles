@@ -1,0 +1,74 @@
+{{- /* base/jsonc/patch — render a JSONC document patched in place.
+  A fromJsonc/toPrettyJson round trip drops comments and reformats the whole
+  file, so the document is parsed as hujson and every managed change is one
+  RFC 6902 op: a managed key still overwrites what the user had, while the
+  rest of the file keeps its bytes. hujson keeps the original whitespace, so
+  a fresh document starts from a multi-line skeleton and ends through
+  toPrettyJson: hujson's own formatter indents with tabs and pads values into
+  columns, which is not what a fresh file should look like. An existing file
+  is emitted untouched.
+
+  Input (dict):
+    root — the template data root (required)
+    ops  — the ordered operations below (required)
+
+  Every operation addresses a top-level object key; the pointer is escaped
+  per RFC 6901, ~ first:
+    set             — "key" and "value": one add, replacing the user's
+    setManaged      — "template": that template's rendered JSON object is
+                      merged in, one add per key
+    removeIfPresent — "key": removed only when it exists, because a JSONC
+                      remove on an absent path errors
+    mergeIfChanged  — "key" and "value": the entries merge into the stored
+                      map at the key and are added only when the result
+                      differs, so an apply over an unchanged file writes
+                      nothing
+*/ -}}
+{{- $root := .root -}}
+{{- $fresh := true -}}
+{{- $doc := "{\n}\n" -}}
+{{- if and (hasKey $root.chezmoi "stdin") (not (empty (trim $root.chezmoi.stdin))) -}}
+{{-   $doc = $root.chezmoi.stdin -}}
+{{-   $fresh = false -}}
+{{- end -}}
+{{- $jsonc := parseJsonc $doc -}}
+{{- $plain := fromJsonc $doc -}}
+{{- if not (kindIs "map" $plain) -}}
+{{-   fail "the document must contain a JSON object" -}}
+{{- end -}}
+{{- range $op := .ops -}}
+{{-   $kind := index $op "op" -}}
+{{-   if eq $kind "setManaged" -}}
+{{-     range $key, $value := mustFromJson (includeTemplate (index $op "template") $root) -}}
+{{-       $jsonc = addValueAtPathJsonc (printf "/%s" ($key | replace "~" "~0" | replace "/" "~1")) $value $jsonc -}}
+{{-     end -}}
+{{-   else if eq $kind "set" -}}
+{{-     $jsonc = addValueAtPathJsonc (printf "/%s" ((index $op "key") | replace "~" "~0" | replace "/" "~1")) (index $op "value") $jsonc -}}
+{{-   else if eq $kind "removeIfPresent" -}}
+{{-     $key := index $op "key" -}}
+{{-     if hasKey $plain $key -}}
+{{-       $jsonc = removeValueAtPathJsonc (printf "/%s" ($key | replace "~" "~0" | replace "/" "~1")) $jsonc -}}
+{{-     end -}}
+{{-   else if eq $kind "mergeIfChanged" -}}
+{{-     $key := index $op "key" -}}
+{{- /* The entries mutate the stored map in place, so it is serialised first. */ -}}
+{{-     $before := toJson (get $plain $key) -}}
+{{-     $merged := dict -}}
+{{-     if kindIs "map" (get $plain $key) -}}
+{{-       $merged = get $plain $key -}}
+{{-     end -}}
+{{-     range $name, $entry := index $op "value" -}}
+{{-       $_ := set $merged $name $entry -}}
+{{-     end -}}
+{{-     if ne $before (toJson $merged) -}}
+{{-       $jsonc = addValueAtPathJsonc (printf "/%s" ($key | replace "~" "~0" | replace "/" "~1")) $merged $jsonc -}}
+{{-     end -}}
+{{-   else -}}
+{{-     fail (printf "base/jsonc/patch: unknown op %q" $kind) -}}
+{{-   end -}}
+{{- end -}}
+{{- if $fresh -}}
+{{-   fromJsonc (printf "%v" $jsonc) | toPrettyJson -}}
+{{- else -}}
+{{-   $jsonc -}}
+{{- end -}}

@@ -3,6 +3,9 @@
 
 load 'helper'
 
+# The ship-gate stdout test uses `run --separate-stderr`; without this bats emits BW02.
+bats_require_minimum_version 1.5.0
+
 SHIP_DIR="$REPO_ROOT/home/private_dot_config/exact_agents/exact_skills/ship"
 SHIP_DISPATCHER="$SHIP_DIR/scripts/executable_ship-app"
 
@@ -128,7 +131,7 @@ ship_log_has() { grep -qF -e "$1" "$BATS_TEST_TMPDIR/app.log" 2>/dev/null; }
   [[ "$output" == *"bb --help"* ]] || fail "the refusal does not print bb's start command: $output"
 }
 
-@test "the paseo adapter passes harness, model, effort, base, branch and title, and the schema file" {
+@test "the paseo adapter passes harness, model, effort, base, branch and title, and folds the schema into the prompt" {
   ship_stub_bin
   local prompt="$BATS_TEST_TMPDIR/prompt.txt" schema="$BATS_TEST_TMPDIR/schema.json"
   ship_write "$prompt" 'brief and ticket'
@@ -145,19 +148,24 @@ ship_log_has() { grep -qF -e "$1" "$BATS_TEST_TMPDIR/app.log" 2>/dev/null; }
   ship_log_has "--thinking high" || fail "the effort was not passed"
   ship_log_has "--base refs/heads/feat/x" || fail "the base was not passed"
   ship_log_has "--new-branch ship/03" || fail "the branch was not passed"
-  ship_log_has "--output-schema $schema" || fail "the schema was not attached"
   ship_log_has "--env SHIP_APP=paseo" || fail "the thread does not carry SHIP_APP"
   ship_log_has "--label ship-run=run-7" || fail "the run label is missing"
   ship_log_has "brief and ticket" || fail "the prompt file's text is not the prompt"
+  # Paseo 0.21.1 rejects --output-schema combined with --no-wait, and the spawn
+  # always runs --no-wait: the schema rides the prompt, asked for as that JSON.
+  ! ship_log_has "--output-schema" || fail "the schema rode --output-schema beside --no-wait: $(cat "$BATS_TEST_TMPDIR/app.log")"
+  ship_log_has "Reply with exactly this JSON" || fail "the schema fold does not ask for exactly this JSON: $(cat "$BATS_TEST_TMPDIR/app.log")"
+  ship_log_has '{"type":"object"}' || fail "the schema is not in the prompt: $(cat "$BATS_TEST_TMPDIR/app.log")"
 
-  # An agy thread takes no model and no effort, whoever asked for them.
+  # Ticket 03's live check passed for agy 1.6.1 --model / --effort: the agy
+  # thread carries them, on Paseo's built-in antigravity provider.
   ship_clear_log
   ship_app spawn --role worker --harness agy --model gemini-4-carbon-low --effort high \
     --base feat/x --branch ship/04 --title ship-04 --prompt-file "$prompt"
   [ "$status" -eq 0 ] || fail "the agy spawn failed: $output"
-  ! ship_log_has "--model "|| fail "the agy thread carries a model: $(cat "$BATS_TEST_TMPDIR/app.log")"
-  ! ship_log_has "--thinking "|| fail "the agy thread carries an effort: $(cat "$BATS_TEST_TMPDIR/app.log")"
-  ship_log_has "--provider agy" || fail "the agy spawn is not on the agy provider"
+  ship_log_has "--model gemini-4-carbon-low" || fail "the agy thread drops its model: $(cat "$BATS_TEST_TMPDIR/app.log")"
+  ship_log_has "--thinking high" || fail "the agy thread drops its effort: $(cat "$BATS_TEST_TMPDIR/app.log")"
+  ship_log_has "--provider antigravity" || fail "the agy spawn is not on the antigravity provider: $(cat "$BATS_TEST_TMPDIR/app.log")"
 }
 
 # bats test_tags=slow
@@ -560,7 +568,7 @@ SHIP_SKILL_TMPL="$REPO_ROOT/home/private_dot_config/exact_agents/exact_skills/sh
     || fail "stacking on an unnamed base is not refused"
   grep -qF 'git rev-parse --git-common-dir' "$file" \
     || fail "the primary-checkout refusal does not test the git dirs"
-  grep -qF 'agent -w <feature> <harness>' "$file" \
+  grep -qF 'create a worktree with `wt` and run `agent <harness>`' "$file" \
     || fail "the refusal does not name the way to open a Lane"
 
   # Spawning rides ship-app's assembled form; the ad hoc prompt is the escape hatch.
@@ -922,4 +930,382 @@ STUB
   ship_log_has "## Orchestrator notes" || fail "the context carries no notes heading: $log"
   ship_log_has "gate stderr: the gate failed on the merged tree" \
     || fail "the context file's text is not in the prompt: $log"
+}
+
+# The three deterministic core scripts ship v2 added: preflight, verdict and
+# gate. They run from the source tree like the dispatcher does.
+SHIP_PREFLIGHT="$SHIP_DIR/scripts/executable_ship-preflight"
+SHIP_VERDICT="$SHIP_DIR/scripts/executable_ship-verdict"
+SHIP_GATE="$SHIP_DIR/scripts/executable_ship-gate"
+
+# Stub mise and gh for the preflight tests: `mise where <spec>` succeeds
+# unless SHIP_STUB_MISE_MISSING names the spec; `gh auth status` succeeds
+# unless SHIP_STUB_GH_FAIL is set.
+ship_core_stub_bin() {
+  local stub="$BATS_TEST_TMPDIR/corebin"
+  mkdir -p "$stub"
+  ship_write "$stub/mise" '#!/bin/sh
+[ "$1" = where ] || exit 0
+case " ${SHIP_STUB_MISE_MISSING:-} " in *" $2 "*) exit 1 ;; esac
+exit 0'
+  ship_write "$stub/gh" '#!/bin/sh
+exit "${SHIP_STUB_GH_FAIL:-0}"'
+  chmod +x "$stub/mise" "$stub/gh"
+}
+
+# A Lane repo for the preflight tests: a primary checkout on main whose
+# AGENTS.md carries a Gate: line, a worktree on feat/my-feature, and a
+# feature directory with one clean ticket inside the worktree. Prints the repo
+# path; the tests cd into the worktree and run from there.
+ship_lane_repo() {
+  local repo="$BATS_TEST_TMPDIR/lanerepo"
+  mkdir -p "$repo"
+  git -C "$repo" init -q -b main
+  git -C "$repo" config user.email ship@example.invalid
+  git -C "$repo" config user.name ship
+  ship_write "$repo/AGENTS.md" '# Repo
+
+Gate: mise run check'
+  git -C "$repo" add -A
+  git -C "$repo" commit -qm base
+  git -C "$repo" worktree add -q -b feat/my-feature "$BATS_TEST_TMPDIR/lanewt"
+  mkdir -p "$BATS_TEST_TMPDIR/lanewt/specs/my-feature/issues"
+  ship_write "$BATS_TEST_TMPDIR/lanewt/specs/my-feature/spec.md" '# the spec'
+  ship_write "$BATS_TEST_TMPDIR/lanewt/specs/my-feature/issues/01-a.md" '# 01: A
+
+Blocked by: None (can start immediately)
+
+- [ ] one'
+  printf '%s\n' "$repo"
+}
+
+# Run ship-preflight against the fixture feature directory with the stub bin
+# on PATH; the tests cd into the checkout that should answer.
+ship_preflight() {
+  run env PATH="$BATS_TEST_TMPDIR/corebin:$PATH" \
+    "$SHIP_PREFLIGHT" "$BATS_TEST_TMPDIR/lanewt/specs/my-feature" "$@"
+}
+
+# bats test_tags=slow
+@test "ship-preflight prints the JSON summary on a clean Lane" {
+  ship_core_stub_bin
+  ship_lane_repo >/dev/null
+  cd "$BATS_TEST_TMPDIR/lanewt"
+
+  ship_preflight --base main
+  [ "$status" -eq 0 ] || fail "the clean preflight failed: $output"
+  [ "$(jq -r .feature <<<"$output")" = my-feature ] || fail "the feature is not named: $output"
+  [ "$(jq -r .base <<<"$output")" = main ] || fail "the base is not named: $output"
+  [ "$(jq -r .gate <<<"$output")" = "mise run check" ] || fail "the gate is not read from the base: $output"
+  [ "$(jq -r .branch <<<"$output")" = feat/my-feature ] || fail "the branch is not named: $output"
+  [ "$(jq -r '.tickets | join(",")' <<<"$output")" = 01 ] || fail "the tickets are not listed: $output"
+}
+
+# bats test_tags=slow
+@test "ship-preflight refuses a missing spec, an empty issues dir, and missing fields" {
+  ship_core_stub_bin
+  ship_lane_repo >/dev/null
+  cd "$BATS_TEST_TMPDIR/lanewt"
+  local root="$BATS_TEST_TMPDIR/lanewt/specs/my-feature"
+
+  rm "$root/spec.md"
+  ship_preflight --base main
+  [ "$status" -ne 0 ] || fail "a missing spec passed: $output"
+  [[ "$output" == *"no spec"* ]] || fail "the refusal does not name the spec: $output"
+
+  ship_write "$root/spec.md" '# the spec'
+  rm "$root/issues/01-a.md"
+  ship_preflight --base main
+  [ "$status" -ne 0 ] || fail "an empty issues dir passed: $output"
+  [[ "$output" == *"carries no ticket"* ]] || fail "the refusal does not name the empty dir: $output"
+
+  ship_write "$root/issues/01-a.md" '# 01: A
+
+- [ ] one'
+  ship_preflight --base main
+  [ "$status" -ne 0 ] || fail "a ticket without a Blocked by line passed: $output"
+  [[ "$output" == *"has no Blocked by line"* ]] || fail "the refusal does not name the field: $output"
+
+  ship_write "$root/issues/01-a.md" '# 01: A
+
+Blocked by: None (can start immediately)'
+  ship_preflight --base main
+  [ "$status" -ne 0 ] || fail "a ticket without criteria passed: $output"
+  [[ "$output" == *"carries no - [ ] criteria"* ]] || fail "the refusal does not name the criteria: $output"
+}
+
+# bats test_tags=slow
+@test "ship-preflight refuses a Blocked by cycle and an unknown token, and resolves titles" {
+  ship_core_stub_bin
+  ship_lane_repo >/dev/null
+  cd "$BATS_TEST_TMPDIR/lanewt"
+  local root="$BATS_TEST_TMPDIR/lanewt/specs/my-feature"
+
+  # A cycle: 02 blocked by 03, 03 blocked by 02.
+  ship_write "$root/issues/02-b.md" '# 02: B
+
+Blocked by: 03
+
+- [ ] two'
+  ship_write "$root/issues/03-c.md" '# 03: C
+
+Blocked by: 02
+
+- [ ] three'
+  ship_preflight --base main
+  [ "$status" -ne 0 ] || fail "a Blocked by cycle passed: $output"
+  [[ "$output" == *"cycle"* ]] || fail "the refusal does not name the cycle: $output"
+
+  # An unknown token is refused, never read as none.
+  rm "$root/issues/03-c.md"
+  ship_write "$root/issues/02-b.md" '# 02: B
+
+Blocked by: 99
+
+- [ ] two'
+  ship_preflight --base main
+  [ "$status" -ne 0 ] || fail "an unknown Blocked by token passed: $output"
+  [[ "$output" == *"resolves to no ticket"* ]] || fail "the refusal does not name the token: $output"
+
+  # A title resolves case-insensitively and whitespace-normalised.
+  ship_write "$root/issues/02-b.md" '# 02: B
+
+Blocked by: a
+
+- [ ] two'
+  ship_preflight --base main
+  [ "$status" -eq 0 ] || fail "a Blocked by title was refused: $output"
+}
+
+# bats test_tags=slow
+@test "ship-preflight refuses the primary checkout, a clashing branch, a missing gate and gh" {
+  ship_core_stub_bin
+  ship_lane_repo >/dev/null
+
+  # The primary checkout is never the run's.
+  cd "$BATS_TEST_TMPDIR/lanerepo"
+  ship_preflight --base main
+  [ "$status" -ne 0 ] || fail "the primary checkout passed: $output"
+  [[ "$output" == *"primary"* ]] || fail "the refusal does not name the primary checkout: $output"
+
+  # An integration branch named exactly <feature> clashes with the tickets.
+  git -C "$BATS_TEST_TMPDIR/lanerepo" worktree add -q -b my-feature "$BATS_TEST_TMPDIR/clashwt"
+  cp -R "$BATS_TEST_TMPDIR/lanewt/specs" "$BATS_TEST_TMPDIR/clashwt/specs"
+  cd "$BATS_TEST_TMPDIR/clashwt"
+  run "$SHIP_PREFLIGHT" "$BATS_TEST_TMPDIR/clashwt/specs/my-feature" --base main
+  [ "$status" -ne 0 ] || fail "the clashing branch passed: $output"
+  [[ "$output" == *"named exactly my-feature"* ]] || fail "the refusal does not name the clash: $output"
+
+  # The base's AGENTS.md must carry the Gate: line.
+  cd "$BATS_TEST_TMPDIR/lanewt"
+  printf '# Repo\n' | tee "$BATS_TEST_TMPDIR/lanerepo/AGENTS.md" >/dev/null
+  git -C "$BATS_TEST_TMPDIR/lanerepo" add -A
+  git -C "$BATS_TEST_TMPDIR/lanerepo" commit -qm "drop the gate"
+  ship_preflight --base main
+  [ "$status" -ne 0 ] || fail "a missing Gate: line passed: $output"
+  [[ "$output" == *"Gate:"* ]] || fail "the refusal does not name the Gate line: $output"
+
+  # gh must authenticate: the run ends in a draft PR.
+  ship_write "$BATS_TEST_TMPDIR/lanerepo/AGENTS.md" '# Repo
+
+Gate: mise run check'
+  git -C "$BATS_TEST_TMPDIR/lanerepo" add -A
+  git -C "$BATS_TEST_TMPDIR/lanerepo" commit -qm "restore the gate"
+  export SHIP_STUB_GH_FAIL=1
+  ship_preflight --base main
+  unset SHIP_STUB_GH_FAIL
+  [ "$status" -ne 0 ] || fail "a failing gh auth status passed: $output"
+  [[ "$output" == *"gh auth status"* ]] || fail "the refusal does not name gh: $output"
+}
+
+# bats test_tags=slow
+@test "ship-preflight refuses a missing Tools: spec with one operator install line" {
+  ship_core_stub_bin
+  ship_lane_repo >/dev/null
+  cd "$BATS_TEST_TMPDIR/lanewt"
+  local root="$BATS_TEST_TMPDIR/lanewt/specs/my-feature"
+  ship_write "$root/issues/01-a.md" '# 01: A
+
+Blocked by: None (can start immediately)
+Tools: aqua/some/tool@1.0, npm:other@2
+
+- [ ] one'
+
+  export SHIP_STUB_MISE_MISSING="aqua/some/tool@1.0 npm:other@2"
+  ship_preflight --base main
+  unset SHIP_STUB_MISE_MISSING
+  [ "$status" -ne 0 ] || fail "a missing tool spec passed: $output"
+  [[ "$output" == *"mise install aqua/some/tool@1.0 npm:other@2"* ]] ||
+    fail "the refusal does not print one operator install line: $output"
+}
+
+@test "ship-verdict accepts the two verdicts and refuses anything else with a retry hint" {
+  local f="$BATS_TEST_TMPDIR/verdict.json"
+
+  printf '{"verdict":"pass","finding":"all criteria met"}' | tee "$f" >/dev/null
+  run "$SHIP_VERDICT" "$f"
+  [ "$status" -eq 0 ] || fail "a pass verdict failed: $output"
+  [ "$output" = pass ] || fail "the verdict is not printed alone: $output"
+
+  printf '{"verdict":"block","finding":"the first unmet criterion"}' | tee "$f" >/dev/null
+  run "$SHIP_VERDICT" "$f"
+  [ "$status" -eq 0 ] || fail "a block verdict failed: $output"
+  [ "$output" = block ] || fail "the verdict is not printed alone: $output"
+
+  # Prose is malformed: one bounded retry hint, then the caller blocks.
+  printf 'The code looks good to me' | tee "$f" >/dev/null
+  run "$SHIP_VERDICT" "$f"
+  [ "$status" -eq 2 ] || fail "prose did not exit 2: $status $output"
+  [[ "$output" == *"Reply once more"* ]] || fail "the retry hint is missing: $output"
+
+  # A verdict outside the enum, a missing finding, an extra key and a
+  # non-string finding are all the same schema being ignored.
+  printf '{"verdict":"maybe","finding":"x"}' | tee "$f" >/dev/null
+  run "$SHIP_VERDICT" "$f"
+  [ "$status" -eq 2 ] || fail "a verdict outside the enum passed: $output"
+
+  printf '{"verdict":"pass"}' | tee "$f" >/dev/null
+  run "$SHIP_VERDICT" "$f"
+  [ "$status" -eq 2 ] || fail "a missing finding passed: $output"
+
+  printf '{"verdict":"pass","finding":"x","extra":1}' | tee "$f" >/dev/null
+  run "$SHIP_VERDICT" "$f"
+  [ "$status" -eq 2 ] || fail "an extra key passed: $output"
+
+  printf '{"verdict":"pass","finding":42}' | tee "$f" >/dev/null
+  run "$SHIP_VERDICT" "$f"
+  [ "$status" -eq 2 ] || fail "a non-string finding passed: $output"
+
+  printf '{"verdict":"pass","finding":"ok"}\n{"verdict":"block","finding":"no"}\n' | tee "$f" >/dev/null
+  run "$SHIP_VERDICT" "$f"
+  [ "$status" -eq 2 ] || fail "a multi-object JSON stream passed: $output"
+
+  run "$SHIP_VERDICT" "$BATS_TEST_TMPDIR/no-such-file"
+  [ "$status" -ne 0 ] || fail "a missing output file passed: $output"
+}
+
+# bats test_tags=slow
+@test "ship-gate propagates the gate's exit code, captures stderr and cleans up" {
+  ship_lane_repo >/dev/null
+  cd "$BATS_TEST_TMPDIR/lanerepo"
+  local sha
+  sha=$(git rev-parse HEAD)
+
+  run "$SHIP_GATE" "$sha" --gate 'printf gate-boom >&2; exit 7'
+  [ "$status" -eq 7 ] || fail "the gate exit code was not propagated: $status $output"
+  [ "$(jq -r .exit <<<"$output")" = 7 ] || fail "the summary does not carry the exit code: $output"
+  [ "$(jq -r .sha <<<"$output")" = "$sha" ] || fail "the summary does not carry the gated sha: $output"
+  [ "$(jq -r .gate <<<"$output")" = 'printf gate-boom >&2; exit 7' ] ||
+    fail "the summary does not carry the gate command: $output"
+  [[ "$(jq -r .stderr <<<"$output")" == *gate-boom* ]] || fail "the stderr was not captured: $output"
+  ! git worktree list | grep -q ship-gate ||
+    fail "the gate worktree survived: $(git worktree list)"
+
+  run "$SHIP_GATE" "$sha" --gate 'true'
+  [ "$status" -eq 0 ] || fail "a passing gate failed: $output"
+  [ "$(jq -r .exit <<<"$output")" = 0 ] || fail "the summary does not carry exit 0: $output"
+}
+
+# bats test_tags=slow
+@test "ship-gate keeps the JSON summary its only stdout line when the gate is noisy" {
+  ship_lane_repo >/dev/null
+  cd "$BATS_TEST_TMPDIR/lanerepo"
+  local sha
+  sha=$(git rev-parse HEAD)
+
+  # --separate-stderr: bats merges stderr into $output by default; stdout alone
+  # is judged as one JSON object while combined gate output lands in .stderr.
+  run --separate-stderr "$SHIP_GATE" "$sha" --gate 'printf "gate: verbose stdout lines\n" >&1; printf "gate: a warning\n" >&2; exit 5'
+  [ "$status" -eq 5 ] || fail "the gate exit code was not propagated: $status $output"
+  jq -e . <<<"$output" >/dev/null || fail "stdout does not parse as one JSON object: $output"
+  [ "$(jq -s 'length' <<<"$output")" -eq 1 ] ||
+    fail "stdout is not a single JSON value: $output"
+  [ "$(jq -r .exit <<<"$output")" = 5 ] || fail "the summary does not carry the exit code: $output"
+  [[ "$(jq -r .stderr <<<"$output")" == *"gate: a warning"* ]] ||
+    fail "the gate stderr was not captured: $output"
+  [[ "$(jq -r .stderr <<<"$output")" == *"gate: verbose stdout lines"* ]] ||
+    fail "the gate stdout was not captured in .stderr: $output"
+}
+
+# bats test_tags=slow
+@test "ship-gate reads the Gate: line from the base and refuses what it cannot run" {
+  ship_lane_repo >/dev/null
+  cd "$BATS_TEST_TMPDIR/lanerepo"
+
+  # Without --gate the command comes from <base>:AGENTS.md, and it runs there.
+  ship_write AGENTS.md '# Repo
+
+Gate: exit 3'
+  git add -A
+  git commit -qm "declare the gate"
+  local sha
+  sha=$(git rev-parse HEAD)
+  run "$SHIP_GATE" "$sha" --base main
+  [ "$status" -eq 3 ] || fail "the base-declared gate did not run: $status $output"
+  [ "$(jq -r .gate <<<"$output")" = "exit 3" ] ||
+    fail "the gate was not read from the base: $output"
+
+  # An unknown sha is refused before any worktree is created.
+  run "$SHIP_GATE" deadbeefdeadbeef --gate 'true'
+  [ "$status" -ne 0 ] || fail "an unknown sha passed: $output"
+
+  # A base without the Gate: line is refused.
+  git checkout -q -b nogate2
+  git rm -q AGENTS.md
+  git commit -qm "drop the gate"
+  run "$SHIP_GATE" "$sha" --base nogate2
+  [ "$status" -ne 0 ] || fail "a missing Gate: line passed: $output"
+}
+
+# The rendered skill delegates the run's mechanical steps to the ship v2 core
+# scripts, and routes agy like every other harness: ticket 03 verified
+# agy 1.6.1 `--model` / `--effort` live, so the caveats that dropped them are
+# gone and the model ids carry the hyphenated forms the harnesses list.
+@test "the rendered ship skill delegates preflight, verdict validation and the gate to the v2 scripts" {
+  local file="$BATS_TEST_TMPDIR/ship-v2.md"
+  render_with_data "$SHIP_SKILL_TMPL" "$file" '{"toolchains":{"agy":true}}'
+  grep -qF 'scripts/ship-preflight' "$file" || fail "preflight is not delegated"
+  grep -qF 'scripts/ship-verdict' "$file" || fail "verdict validation is not delegated"
+  grep -qF 'scripts/ship-gate' "$file" || fail "the gate is not delegated"
+  grep -qF '{feature, root, spec, tickets_glob, base, gate, branch, tickets}' "$file" \
+    || fail "the preflight JSON summary is not named"
+  grep -qF '{sha, gate, exit, stderr}' "$file" || fail "the gate JSON summary is not named"
+  # The manual forms the scripts replaced are gone.
+  ! grep -qF 'git worktree add --detach <gate worktree>' "$file" \
+    || fail "the manual gate worktree block survived"
+  ! grep -qF 'remove the gate worktree with `git worktree remove' "$file" \
+    || fail "the manual gate-worktree cleanup survived"
+}
+
+@test "the rendered ship skill's harness table routes agy with model and effort" {
+  local file="$BATS_TEST_TMPDIR/ship-agy.md"
+  render_with_data "$SHIP_SKILL_TMPL" "$file" '{"toolchains":{"agy":true}}'
+  grep -qF '| `reviewer` | `agy` | `gemini-4-hydrogen` | `high` |' "$file" \
+    || fail "the agy row does not state its model and effort"
+  ! grep -qF 'takes neither `--model` nor `--thinking`' "$file" \
+    || fail "the retired agy no-model caveat survived"
+  ! grep -qF 'drops them for agy' "$file" || fail "the retired agy drop caveat survived"
+  ! grep -qF 'agy rows are exempt' "$file" || fail "the retired agy exemption survived"
+  ! grep -qF 'and neither for agy' "$file" || fail "the agy exception survived the read order"
+}
+
+@test "the rendered ship skill spells model ids as the harnesses list them" {
+  local file="$BATS_TEST_TMPDIR/ship-models.md"
+  render_with_data "$SHIP_SKILL_TMPL" "$file" '{"toolchains":{"agy":true}}'
+  grep -qF 'reviewer=claude:claude-sonnet-5-5' "$file" \
+    || fail "the override example is not claude-sonnet-5-5"
+  ! grep -qF 'claude-sonnet-5.5' "$file" || fail "the dotted model typo survived"
+}
+
+@test "the rendered ship skill keeps the draft PR body lean and un-attributed" {
+  local file="$BATS_TEST_TMPDIR/ship-pr.md"
+  render_with_data "$SHIP_SKILL_TMPL" "$file" '{"toolchains":{"agy":true}}'
+  grep -qF 'what changed and why' "$file" || fail "the PR body does not state what and why"
+  grep -qF 'the gated sha and its exit code' "$file" \
+    || fail "the PR body does not carry the gate sha and exit code"
+  grep -qF "the checker's and the reviewer's verdicts" "$file" \
+    || fail "the PR body does not carry the verdicts"
+  grep -qF 'No AI attribution' "$file" || fail "AI attribution is not excluded"
+  grep -qF 'no tool or process clutter' "$file" \
+    || fail "tool or process clutter is not excluded"
 }

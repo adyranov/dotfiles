@@ -3,19 +3,8 @@ set -euo pipefail
 
 ARCH="$(uname -m)"
 
-retry() {
-  local attempt=0 max=3 delay=2
-  while [ $attempt -lt $max ]; do
-    if "$@"; then return 0; fi
-    attempt=$((attempt + 1))
-    if [ $attempt -lt $max ]; then
-      echo "  ↳ Retrying ($attempt/$max) in ${delay}s..." >&2
-      sleep $delay
-      delay=$((delay * 2))
-    fi
-  done
-  return 1
-}
+# shellcheck source=/dev/null
+. "$(dirname "$0")/../.init-common.sh"
 
 if ! xcode-select -p >/dev/null 2>&1; then
   echo "🛠️  Installing Xcode Command Line Tools..."
@@ -41,8 +30,4 @@ if [ "${ARCH}" != "arm64" ]; then
   export PATH="/opt/local/bin:/opt/local/sbin:${PATH}"
 fi
 
-if ! command -v mise >/dev/null 2>&1; then
-  echo "📦 Installing mise..."
-  retry sh -c "curl -fsSL https://mise.run/ | GITHUB_TOKEN='${GITHUB_TOKEN:-}' sh"
-  echo "  ✅ mise installed."
-fi
+install_mise

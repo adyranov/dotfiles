@@ -8,12 +8,25 @@
 {{- $ponytailRepo := lower (index .ai.libraries.repositories "ponytail" "repo") -}}
 {{- $sandbox := dict "enabled" false -}}
 {{- if eq (dig "host" "distro" "family" "" .) "darwin" -}}
+{{- /* The read-deny floor is derived, never duplicated: every other harness's
+  config root (agent_base.deny_roots, minus claude's own), the shared sandbox
+  deny list, and the claude-only extras in sandbox.toml. */ -}}
 {{-   $denyRead := list -}}
-{{-   range $p := dig "claude_builtin" "deny_read" list .ai.sandbox -}}
+{{-   range $owner, $list := dig "ai" "sandbox" "agent_base" "deny_roots" dict . -}}
+{{-     if ne $owner "claude" -}}
+{{-       range $p := $list -}}
+{{-         $denyRead = append $denyRead (ternary (printf "%s/%s" $home (trimPrefix "~/" $p)) $p (hasPrefix "~/" $p)) -}}
+{{-       end -}}
+{{-     end -}}
+{{-   end -}}
+{{-   range $p := dig "ai" "sandbox" "deny" list . -}}
+{{-     $denyRead = append $denyRead (ternary (printf "%s/%s" $home (trimPrefix "~/" $p)) $p (hasPrefix "~/" $p)) -}}
+{{-   end -}}
+{{-   range $p := dig "ai" "sandbox" "claude_builtin" "deny_read" list . -}}
 {{-     $denyRead = append $denyRead (ternary (printf "%s/%s" $home (trimPrefix "~/" $p)) $p (hasPrefix "~/" $p)) -}}
 {{-   end -}}
 {{- /* The egress list is flattened here as base/ai/sandbox/render-profile does it;
-  this file must stay single-level, and tests/render.bats holds the two equal. */ -}}
+  this file must stay single-level, and tests/render-sandbox.bats holds the two equal. */ -}}
 {{-   $hosts := list -}}
 {{-   range $_, $list := (index .ai.sandbox "allow_domain" | default dict) -}}{{- $hosts = concat $hosts $list -}}{{- end -}}
 {{-   with (dig "agents" "claude" dict .ai.sandbox) -}}{{- $hosts = concat $hosts (index . "allow_domain" | default list) -}}{{- end -}}

@@ -1,0 +1,33 @@
+{{- /* agent-network — the shared egress floor every harness profile extends:
+  the flattened allow_domain groups plus the host each listed account's base_url
+  names, and the localhost TCP ports reachable past the proxy. */ -}}
+{{- $root := . -}}
+{{- $s := $root.ai.sandbox -}}
+{{- $hosts := list -}}
+{{- range $_, $list := (index $s "allow_domain" | default dict) -}}{{- $hosts = concat $hosts $list -}}{{- end -}}
+{{- /* The host each listed account's base_url names, with the scheme, port and
+  path stripped (http://infer01:8080/v1 grants infer01): the grant follows the
+  account and reaches only the hosts that list it. */ -}}
+{{- range $id := dig "host" "ai_accounts" list $root -}}
+{{-   with get (index $root.ai.providers $id | default dict) "base_url" -}}
+{{-     $hosts = append $hosts (regexReplaceAll "^(?:[A-Za-z][A-Za-z0-9+.-]*://)?([^/:]+).*$" . "${1}") -}}
+{{-   end -}}
+{{- end -}}
+{{- $hosts = $hosts | uniq | sortAlpha -}}
+{{- /* The control-app ports come from ai/apps.toml and the local model gateway
+  from ai/models.toml, so a port moved there moves here with it; the engram port
+  is the literal the launcher's ENGRAM_PORT fallback carries. */ -}}
+{{- $engramPort := 7437 -}}
+{{- $ports := list -}}
+{{- with get $root.ai "apps" -}}
+{{-   with get . "paseo" -}}{{- with .port -}}{{- $ports = append $ports . -}}{{- end -}}{{- end -}}
+{{-   with get . "bb" -}}
+{{-     with .port -}}{{- $ports = append $ports . -}}{{- end -}}
+{{-     with .host_daemon_port -}}{{- $ports = append $ports . -}}{{- end -}}
+{{-   end -}}
+{{- end -}}
+{{- with get $root.ai "local" -}}{{- with .port -}}{{- $ports = append $ports . -}}{{- end -}}{{- end -}}
+{{- $ports = append $ports $engramPort -}}
+{{- $network := dict "allow_domain" $hosts -}}
+{{- if $ports -}}{{- $_ := set $network "open_port" ($ports | uniq) -}}{{- end -}}
+{{- (dict "meta" (dict "name" "agent-network") "network" $network) | toPrettyJson -}}

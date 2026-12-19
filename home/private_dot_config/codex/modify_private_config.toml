@@ -1,7 +1,8 @@
 {{- /* chezmoi:modify-template */ -}}
 {{- /* Codex's $CODEX_HOME/config.toml: dotfiles own the sandbox posture, the DCG
-      hook and the exa MCP server; codex owns its state in the same file (hook
-      trust under hooks.state, [tui], [projects]), which survives an apply.
+      hook, the default model and effort, the subagent model keys and the exa and
+      engram MCP servers; codex owns its state in the same file (hook trust under
+      hooks.state, [tui], [projects]), which survives an apply.
       Codex's own sandbox is off: macOS Seatbelt cannot nest inside nono, so nono
       is the only sandbox and codex must not try to stack a second one.
       approval_policy "never" keeps codex from prompting inside a thread. */ -}}
@@ -25,18 +26,35 @@
       MCP catalog, its key arriving only as the nono phantom EXA_API_KEY. Codex
       forwards only an allowlist of names to a stdio server, so exa lists the
       proxy and CA variables nono's sandbox really sets for codex, plus the key
-      itself. The merge keeps every mcp_servers entry codex added itself; it
-      copies them by reference so codex's own integer values stay integers. */ -}}
+      itself. Engram is the memory server every harness shares. The merge keeps
+      every mcp_servers entry codex added itself; it copies them by reference so
+      codex's own integer values stay integers. */ -}}
 {{- $srv := index .ai.mcp.servers "exa" -}}
 {{- $exaEnv := list "EXA_API_KEY" "HTTPS_PROXY" "HTTP_PROXY" "NO_PROXY" "NODE_USE_ENV_PROXY" "NODE_EXTRA_CA_CERTS" "SSL_CERT_FILE" -}}
 {{- $exa := dict "args" (get $srv "args" | default list) "command" $srv.command "env_vars" $exaEnv -}}
+{{- $engSrv := index .ai.mcp.servers "engram" -}}
+{{- $engEnv := list "ENGRAM_DATA_DIR" "ENGRAM_PORT" "ENGRAM_URL" -}}
+{{- $engram := dict "args" (get $engSrv "args" | default list) "command" $engSrv.command "env_vars" $engEnv -}}
 {{- $haveMcp := dict -}}
 {{- if kindIs "map" (get $cfg "mcp_servers") -}}{{- $haveMcp = get $cfg "mcp_servers" -}}{{- end -}}
 {{- $wantMcp := dict -}}
 {{- range $k, $v := $haveMcp -}}{{- $_ := set $wantMcp $k $v -}}{{- end -}}
 {{- $_ := set $wantMcp "exa" $exa -}}
-{{- $want := dict "s" "danger-full-access" "a" "never" "h" (omit $hooks "state") "m" $wantMcp -}}
-{{- $have := dict "s" (get $cfg "sandbox_mode") "a" (get $cfg "approval_policy") "h" (omit (get $cfg "hooks" | default dict) "state") "m" $haveMcp -}}
+{{- $_ := set $wantMcp "engram" $engram -}}
+{{- /* The main session is the orchestrator role and codex's built-in subagents
+      take the reader role's model, so a cheap model reads and the frontier
+      model only conducts. The [agents] table also carries codex's own agent
+      role entries, which survive the merge like the mcp_servers ones. */ -}}
+{{- $orch := includeTemplate "ai/role-model" (dict "root" . "harness" "codex" "role" "orchestrator") | mustFromJson -}}
+{{- $reader := includeTemplate "ai/role-model" (dict "root" . "harness" "codex" "role" "explorer") | mustFromJson -}}
+{{- $haveAgents := dict -}}
+{{- if kindIs "map" (get $cfg "agents") -}}{{- $haveAgents = get $cfg "agents" -}}{{- end -}}
+{{- $wantAgents := dict -}}
+{{- range $k, $v := $haveAgents -}}{{- $_ := set $wantAgents $k $v -}}{{- end -}}
+{{- $_ := set $wantAgents "default_subagent_model" (get $reader "model") -}}
+{{- $_ := set $wantAgents "default_subagent_reasoning_effort" (get $reader "effort") -}}
+{{- $want := dict "s" "danger-full-access" "a" "never" "h" (omit $hooks "state") "m" $wantMcp "o" (get $orch "model") "e" (get $orch "effort") "n" $wantAgents -}}
+{{- $have := dict "s" (get $cfg "sandbox_mode") "a" (get $cfg "approval_policy") "h" (omit (get $cfg "hooks" | default dict) "state") "m" $haveMcp "o" (get $cfg "model") "e" (get $cfg "model_reasoning_effort") "n" $haveAgents -}}
 {{- if and (not (empty $cfg)) (eq (toJson $want) (toJson $have)) -}}
 {{-   .chezmoi.stdin -}}
 {{- else -}}
@@ -44,5 +62,8 @@
 {{-   $_ := set $cfg "approval_policy" "never" -}}
 {{-   $_ := set $cfg "hooks" $hooks -}}
 {{-   $_ := set $cfg "mcp_servers" $wantMcp -}}
+{{-   $_ := set $cfg "model" (get $orch "model") -}}
+{{-   $_ := set $cfg "model_reasoning_effort" (get $orch "effort") -}}
+{{-   $_ := set $cfg "agents" $wantAgents -}}
 {{-   $cfg | toToml -}}
 {{- end -}}

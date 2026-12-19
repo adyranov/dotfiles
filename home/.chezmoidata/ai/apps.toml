@@ -2,9 +2,38 @@
 # The host daemon creates thread environments, so `bb thread spawn` needs it too.
 host_daemon_port = 38887
 port = 38886
+# Declared `bb-official` plugins, installed additively by run_onchange_after_86;
+# `memory` is excluded so Engram stays the one memory store (ADR 0002).
+plugins = ["browser-automation", "tasks", "simple-notes", "github"]
 
-# Control-app server ports. Templates read them here; `ai.sandbox.open_port`
-# repeats the same literals because a .chezmoidata file cannot read this one, and
-# a render test fails if the two sources drift.
+# Single source for bb's `provider-acp` `customAgents` entry (consumed by both
+# `run_onchange_after_85_bb-acp-custom-agent` and `mise run sync-app-plugins`).
+# The id must stay "antigravity" so bb drops its bare shipped `agy acp` agent.
+[ai.apps.bb.acp_antigravity]
+args = ["agy", "acp"]
+dialect = "antigravity"
+displayName = "Antigravity"
+id = "antigravity"
+supportsManualCompaction = true
+
+[ai.apps.bb.acp_antigravity.permissionCli]
+full = ["--dangerously-skip-permissions"]
+insertAfterArgs = 1
+
+# Control-app server ports. `agent-network.json.tmpl` derives the sandbox
+# open_port list directly from these values (plus `ai.local.port` in
+# models.toml), so a port moved here moves its grant with it: each port exists
+# once, at this source.
 [ai.apps.paseo]
 port = 6767
+# Audited `getpaseo/plugins` entries only (review.score >= 3, ADR 0002);
+# installed additively by run_onchange_after_86, never uninstalled.
+plugins = [
+  "roundreddot/better-paseo",
+  "moyf/sidechat",
+  "aborakati/usage-monitor",
+  "tomgrin10/follow-up",
+  "nightwatcher314/tree-sidebar",
+  "babo-jeonguk/usage-auto-resume",
+  "omercnet/shared-browser"
+]

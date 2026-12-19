@@ -1,41 +1,30 @@
 {{- /* bb's built-in Antigravity provider runs a bare `agy acp`; a provider-acp
   `customAgents` entry with id "antigravity" replaces it with the launcher, which
   is what puts nono and the DCG guard in front. bb persists plugin settings in
-  its server database, not a file, so the entry is pushed with `bb plugin config`
-  and the CLI's own failure — it exits non-zero when the server is unreachable —
-  fails the apply loudly. */ -}}
+  its server database, not a file, so the entry is pushed with `bb plugin config`,
+  which needs the server running: a stopped daemon is a warning, never a failed
+  apply (ADR 0002). */ -}}
 {{- if and (get .toolchains "bb" | default false) (get .toolchains "agy" | default false) -}}
 {{- $home := trimSuffix "/" .chezmoi.homeDir -}}
-{{- /* The shipped entry carries no modelCli, so none is declared here; dialect,
-  manual compaction and the full-access flag are restated because a custom entry
-  keeps only what it states (bb inherits just nativeSkillRoots from the shipped
-  one). The id must stay "antigravity": bb maps it to acp-antigravity and drops
-  the shipped agent with a matching id. */ -}}
-{{- $entry := dict
-      "id" "antigravity"
-      "displayName" "Antigravity"
-      "command" (printf "%s/.local/bin/agent" $home)
-      "args" (list "agy" "acp")
-      "dialect" "antigravity"
-      "supportsManualCompaction" true
-      "permissionCli" (dict "full" (list "--dangerously-skip-permissions") "insertAfterArgs" 1) -}}
+{{- $entry := merge (deepCopy .ai.apps.bb.acp_antigravity) (dict "command" (printf "%s/.local/bin/agent" $home)) -}}
 {{- includeTemplate "base/headers/script" (dict "root" .) -}}
 
 if ! command -v bb >/dev/null 2>&1; then
-  echo "bb not on PATH; cannot register the ACP custom agent (run chezmoi apply from a shell with the bb toolchain)" >&2
-  exit 1
+  echo "warning: bb is not on PATH although the bb toolchain is enabled; the agy custom agent is not registered" >&2
+  exit 0
 fi
 
-{{- /* A non-interactive host (CI) installs bb without starting its server, and
-  nobody is there to start it, so the unreachable server is a warning there; on a
-  workstation it fails the apply, because bb would otherwise run agy outside nono. */}}
-bb plugin config provider-acp set customAgents {{ list $entry | toJson | shellQuote }} || {
-{{- if dig "host" "interactive" false . }}
-  echo "bb plugin config failed (see bb's error above; if the server is down, start it), then re-run chezmoi apply" >&2
-  exit 1
-{{- else }}
-  echo "warning: bb plugin config failed on a non-interactive host; the agy custom agent is not registered" >&2
+# `bb plugin list` is a server round trip, so it doubles as the probe: a non-zero
+# exit means the daemon is stopped and there is nobody to configure.
+if ! bb plugin list --json >/dev/null 2>&1; then
+  echo "warning: bb daemon is stopped; the agy custom agent is not registered (start bb, then run mise run sync-app-plugins)" >&2
   exit 0
-{{- end }}
+fi
+
+# The daemon answered above, so a failed push here is a real configuration error
+# that would leave bb running bare `agy acp` outside nono/DCG: fail loudly.
+bb plugin config provider-acp set customAgents {{ list $entry | toJson | shellQuote }} || {
+  echo "error: bb plugin config failed while the bb daemon is running (see bb's error above); fix and re-run mise run sync-app-plugins" >&2
+  exit 1
 }
 {{- end -}}
