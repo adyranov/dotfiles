@@ -682,7 +682,7 @@ bats_require_minimum_version 1.5.0
       [ -n "$cmd_path" ] && ln -sf "$cmd_path" "$dir/$cmd"
     done
   }
-  thin_path "$BATS_TEST_TMPDIR/no-node-bin" uname git tput readlink sh jq
+  thin_path "$BATS_TEST_TMPDIR/no-node-bin" uname git tput readlink sh bash jq
   run env PATH="$BATS_TEST_TMPDIR/no-node-bin" XDG_DATA_HOME="$BATS_TEST_TMPDIR/empty-data" \
     XDG_CONFIG_HOME="$fake_cfg" "$bin" claude --no-sandbox -- --version
   [ "$status" -ne 0 ] || fail "expected the launcher to fail closed when node is missing"
@@ -694,7 +694,7 @@ bats_require_minimum_version 1.5.0
   [[ "$output" == *"jq"* ]] || fail "expected the refusal to mention jq: $output"
 
   # Off a container the container is not a boundary, so a missing nono must refuse.
-  thin_path "$BATS_TEST_TMPDIR/no-nono-bin" uname git tput readlink sh jq node awk grep tr
+  thin_path "$BATS_TEST_TMPDIR/no-nono-bin" uname git tput readlink sh bash jq node awk grep tr
   printf '#!/bin/sh\necho container-ok\n' >"$BATS_TEST_TMPDIR/no-nono-bin/pi"
   chmod +x "$BATS_TEST_TMPDIR/no-nono-bin/pi"
   printf '// pi\n' >"$fake_cfg/dcg/pi-guard.ts"
@@ -829,6 +829,29 @@ bats_require_minimum_version 1.5.0
   cd "$fake_home/work/proj"
   run env HOME="$fake_home" XDG_CONFIG_HOME="$fake_home/.config" "$bin" claude hello
   [[ "$output" != *"Refusing to launch"* ]] || fail "a project directory was refused: $output"
+}
+
+# bats test_tags=slow
+@test "agent pi --mode rpc probes from \$HOME in a temp cwd while an interactive launch stays refused" {
+  launcher_fixture
+  cd "$BATS_TEST_TMPDIR/home"
+
+  # An interactive launch from home keeps the refusal.
+  launch_unsandboxed pi -- hello
+  [ "$status" -ne 0 ] || fail "launch from home exited 0: $output"
+  [[ "$output" == *"Refusing to launch from home directory"* ]] || fail "expected the home refusal: $output"
+
+  # Paseo's provider discovery probes `agent pi --mode rpc` from $HOME with no
+  # project cwd. The probe moves to a temp cwd instead of refusing: it still
+  # runs sandboxed and guarded, and the home directory is granted to nothing.
+  launch_unsandboxed pi --mode rpc
+  [ "$status" -eq 0 ] || fail "the rpc probe from home failed: $output"
+  [[ "$output" == *"-- pi --extension "* && "$output" == *"--mode rpc"* ]] \
+    || fail "the probe did not reach pi with its guard extension and mode: $output"
+  [[ "$output" != *"Refusing to launch"* ]] || fail "the rpc probe was refused: $output"
+  [[ "$output" != *"nono cwd $BATS_TEST_TMPDIR/home"* ]] || fail "the rpc probe kept the home cwd: $output"
+  [[ "$output" == *"nono argv run --profile pi --allow-cwd"* ]] || fail "the probe did not run sandboxed: $output"
+  [[ "$output" == *"--extension"* ]] || fail "the rpc probe ran without its guard extension: $output"
 }
 
 # The launcher's sandbox fixtures: a stub PATH that records nono's argv and cwd,
@@ -1093,7 +1116,7 @@ STUB
   chmod +x "$stub/curl" "$stub/engram" "$stub/pi"
   cd "$repo"
 
-  local env_prefix=(env -u AGENT_SANDBOX START_LOG="$starts" PROBE_LOG="$probes" PATH="$stub:$PATH"
+  local env_prefix=(env -u AGENT_SANDBOX -u ENGRAM_URL START_LOG="$starts" PROBE_LOG="$probes" PATH="$stub:$PATH"
     HOME="$fake_home" XDG_CONFIG_HOME="$fake_cfg" XDG_STATE_HOME="$fake_home/.local/state"
     XDG_DATA_HOME="$fake_home/.local/share" ENGRAM_PORT=59439)
 

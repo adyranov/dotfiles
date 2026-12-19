@@ -1,4 +1,20 @@
 [ai.agents.claude]
+# Keys claude's settings.json must never carry: the modify template removes
+# them on apply, the manifest names them for the launcher's drift check, and
+# the launcher strips them from a caller's own --settings value.
+forbidden_keys = [
+  "apiKeyHelper",
+  "awsAuthRefresh",
+  "awsCredentialExport",
+  "disabledMcpjsonServers",
+  "enableAllProjectMcpServers",
+  "enabledMcpjsonServers",
+  "fileSuggestion",
+  "gcpAuthRefresh",
+  "otelHeadersHelper",
+  "proxyAuthHelper",
+  "subagentStatusLine"
+]
 mcp_servers = ["codegraph", "engram", "exa"]
 # Tilde expanded where the managed settings render plansDirectory.
 plans_directory = "~/.local/state/claude/plans"
