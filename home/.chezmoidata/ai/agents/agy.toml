@@ -1,37 +1,26 @@
-# agy names a model by id with the effort baked into it (…-low, -medium, -high or
-# -xhigh), so a role names one id and carries no separate effort. `models` is the set
-# `agy models` prints on 1.5.29; a role's model must be one of them.
+# agy states model and effort separately, claude-style: `--model <id>` and
+# `--effort <none|low|medium|high|xhigh|max>`, both verified live on 1.6.1.
+# `models` is the base id set `paseo provider models antigravity` lists; a
+# role's model must be one of them.
 [ai.agents.agy]
 models = [
-  "claude-opus-5-5-high",
-  "claude-opus-5-5-low",
-  "claude-opus-5-5-medium",
-  "claude-sonnet-5-5-high",
-  "claude-sonnet-5-5-low",
-  "claude-sonnet-5-5-medium",
-  "gemini-4-carbon-high",
-  "gemini-4-carbon-low",
-  "gemini-4-carbon-medium",
-  "gemini-4-hydrogen-high",
-  "gemini-4-hydrogen-low",
-  "gemini-4-hydrogen-medium",
-  "gemini-4-hydrogen-xhigh",
-  "gemini-4-neon-high",
-  "gemini-4-neon-low",
-  "gemini-4-neon-medium",
-  "gemini-4-neon-xhigh",
+  "claude-opus-5-5",
+  "claude-sonnet-5-5",
+  "gemini-4-carbon",
+  "gemini-4-hydrogen",
+  "gemini-4-neon",
+  "gemini-helium",
   "gemini-pro-orchestrator",
-  "gemini-pro-orchestrator-argon",
   "gemini-pro-orchestrator-neon"
 ]
 
 # The Claude ids mirror the claude harness mapping, so a role keeps its behaviour
 # when runs_on switches harness. agy offers no haiku, so the readers take the
-# lightest Gemini; which Gemini family is cheapest is unverified.
+# helium tier at low effort.
 [ai.agents.agy.roles]
-checker = { model = "claude-sonnet-5-5-high" }
-explorer = { model = "gemini-4-carbon-low" }
-orchestrator = { model = "claude-opus-5-5-medium" }
-researcher = { model = "gemini-4-carbon-low" }
-reviewer = { model = "gemini-4-hydrogen-high" }
-worker = { model = "claude-sonnet-5-5-high" }
+checker = { model = "claude-sonnet-5-5", effort = "high" }
+explorer = { model = "gemini-helium", effort = "low" }
+orchestrator = { model = "claude-opus-5-5", effort = "medium" }
+researcher = { model = "gemini-helium", effort = "low" }
+reviewer = { model = "gemini-4-hydrogen", effort = "high" }
+worker = { model = "claude-sonnet-5-5", effort = "high" }

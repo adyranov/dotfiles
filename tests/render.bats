@@ -744,7 +744,7 @@ print(json.dumps(tomllib.load(open(sys.argv[1], "rb"))["ai"]["account_order"]))'
   done
 
   python3 - "$REPO_ROOT" "$manifest" "$HOME" <<'PY'
-import pathlib, sys, tomllib
+import pathlib, re, sys, tomllib
 
 root, manifest, home = pathlib.Path(sys.argv[1]), sys.argv[2], sys.argv[3]
 npm_root = f"{home}/.config/pi/agent/npm/node_modules"
@@ -801,6 +801,13 @@ def list_field(path, key):
     return entries
 
 
+def declared_tools(src):
+    """The literal tools list the wrapper hands its harness partial; None when
+    the wrapper names none, which is the manager's deny-the-web-verbs form."""
+    m = re.search(r'"tools"\s+\(list((?:\s+"[^"]*")+)\)', pathlib.Path(src).read_text())
+    return [t[1:-1] for t in re.findall(r'"[^"]*"', m.group(1))] if m else None
+
+
 # A worker role without a key here renders no extensions at all, and nothing about
 # that failure is visible in the output, so a new role must fail this instead.
 missing = sorted(set(roles) - {"orchestrator"} - set(pi.get("role_extensions", {})))
@@ -819,7 +826,7 @@ for row in pathlib.Path(manifest).read_text().splitlines():
     where = f"{harness}/{role}"
     src = root / ROLE_FILES[harness].format(role=role)
     tools = list_field(path, "tools") or []
-    declared = list_field(src, "tools")
+    declared = declared_tools(src)
     if declared is None:
         # The manager IS Claude's main session, where a tools: allowlist would strip
         # Agent and end delegation, so it denies the axes it must not reach instead.
@@ -924,15 +931,15 @@ if problems:
 PY
 }
 
-# The effort vocabulary is per harness: agy bakes its effort into the model id and
-# states none separately, and
-# claude's own levels are the five it documents.
-@test "every effort is one its harness accepts and agy states none" {
+# The effort vocabulary is per harness: claude's own levels are the five it
+# documents, and agy's the six its --effort flag accepts on 1.6.1.
+@test "every effort is one its harness accepts" {
   python3 - "$REPO_ROOT/home/.chezmoidata/ai" <<'PY' || fail "a mapping states an effort its harness does not accept"
 import pathlib, sys, tomllib
 
 EFFORTS = {"off", "minimal", "low", "medium", "high", "xhigh", "max"}
 CLAUDE_EFFORTS = {"low", "medium", "high", "xhigh", "max"}
+AGY_EFFORTS = {"none", "low", "medium", "high", "xhigh", "max"}
 # codex's reasoning-effort ladder is the one its bundled catalog offers; its
 # models are the slugs that catalog carries.
 CODEX_EFFORTS = {"minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent"}
@@ -964,12 +971,12 @@ for role, spec in claude["roles"].items():
         problems.append(f"claude.roles.{role}: effort {spec.get('effort')!r} is not one of {sorted(CLAUDE_EFFORTS)}")
 agy_models = set(agy.get("models", []))
 if not agy_models:
-    problems.append("ai.agents.agy.models is empty: run `agy models` and list what it prints")
+    problems.append("ai.agents.agy.models is empty: list what `paseo provider models antigravity` prints")
 for role, spec in agy["roles"].items():
     if spec.get("model") not in agy_models:
         problems.append(f"agy.roles.{role}: {spec.get('model')!r} is not in ai.agents.agy.models")
-    if "effort" in spec:
-        problems.append(f"agy.roles.{role}: agy takes no per-agent effort")
+    if spec.get("effort") not in AGY_EFFORTS:
+        problems.append(f"agy.roles.{role}: effort {spec.get('effort')!r} is not one of {sorted(AGY_EFFORTS)}")
 codex_models = set(codex.get("models", []))
 if not codex_models:
     problems.append("ai.agents.codex.models is empty: list the slugs codex's bundled catalog carries")
@@ -1069,10 +1076,9 @@ ship_row() {
 }
 
 # A role is one row, and the row is the route: harness from runs_on, model and
-# effort from that harness's own table, and nothing for agy, whose agent file
-# carries the model id with its effort baked in.
+# effort from that harness's own table — every harness states both.
 # bats test_tags=slow
-@test "the ship table is role, harness, model and effort, and an agy row carries no flags" {
+@test "the ship table is role, harness, model and effort for every harness" {
   local file="$BATS_TEST_TMPDIR/ship-table.md" rows roster
   render_with_data "$REPO_ROOT/home/private_dot_config/exact_agents/exact_skills/ship/SKILL.md.tmpl" "$file" \
     '{"host":{"ai_accounts":["home-ai","deepseek","google","openai","opencode-go","opencode-zen","openrouter"]},"toolchains":{"claude":true,"pi":true,"agy":true}}'
@@ -1085,14 +1091,13 @@ ship_row() {
   ! grep -E '^\| `' "$file" | grep -qE 'Cap|surface|-thread|-nogh' \
     || fail "a ship row still carries a retired column or flag: $(grep -E '^\| `' "$file")"
 
-  # runs_on puts the reviewer on agy here, where the model is the agy id (effort
-  # baked into it) and the effort is empty: the thread takes provider alone.
+  # runs_on puts the reviewer on agy here: the row carries agy's own model and
+  # effort, and the spawn passes both.
   agy_reviewer="$(python3 -c 'import sys, tomllib; print(tomllib.load(open(sys.argv[1], "rb"))["ai"]["agents"]["agy"]["roles"]["reviewer"]["model"])' "$REPO_ROOT/home/.chezmoidata/ai/agents/agy.toml")"
+  agy_effort="$(python3 -c 'import sys, tomllib; print(tomllib.load(open(sys.argv[1], "rb"))["ai"]["agents"]["agy"]["roles"]["reviewer"]["effort"])' "$REPO_ROOT/home/.chezmoidata/ai/agents/agy.toml")"
   [ "$(ship_row "$file" reviewer 2)" = agy ] || fail "the reviewer row is not its agy route: $(grep '^| `reviewer`' "$file")"
   [ "$(ship_row "$file" reviewer 3)" = "$agy_reviewer" ] || fail "the reviewer row is not agy's model for the role: $(grep '^| `reviewer`' "$file")"
-  [ "$(ship_row "$file" reviewer 4)" = '—' ] || fail "the reviewer row states an effort on agy: $(grep '^| `reviewer`' "$file")"
-  grep -qF 'its threads take neither `--model` nor `--thinking`' "$file" \
-    || fail "the agy row does not say the thread takes no model or thinking flag"
+  [ "$(ship_row "$file" reviewer 4)" = "$agy_effort" ] || fail "the reviewer row is not agy's effort for the role: $(grep '^| `reviewer`' "$file")"
   [ "$(ship_row "$file" orchestrator 2)" = claude ] || fail "the orchestrator row is not its claude route: $(grep '^| `orchestrator`' "$file")"
 
   # The override names a harness, never a model: an alias has nothing here to
@@ -1113,8 +1118,8 @@ ship_row() {
 }
 
 # Each harness's file carries its host's own model: the claude file an opus id
-# and its effort, the pi file an account/model, agy a model id and no effort;
-# a host with no account states no model at all.
+# and its effort, the pi file an account/model; a host with no account states
+# no model at all.
 # Each agent template is its own chezmoi render: a per-file subprocess loop that
 # exceeds the fast budget share, so it runs in the full suite only.
 # bats test_tags=slow
@@ -1133,18 +1138,6 @@ ship_row() {
     || fail "the claude orchestrator is not its claude key: $(grep '^model:' "$out/cedar/orchestrator.md")"
   grep -Fqx 'effort: medium' "$out/cedar/orchestrator.md" || fail "the claude orchestrator lost its effort"
 
-  # agy names a model id, never an effort, and only the orchestrator is a main agent.
-  render_with_data "$REPO_ROOT/home/private_dot_config/gemini/config/exact_agents/explorer.md.tmpl" "$out/cedar/agy-explorer.md" "$accounts_data"
-  grep -Fqx 'model: gemini-4-carbon-low' "$out/cedar/agy-explorer.md" \
-    || fail "the agy explorer is not its model id: $(grep '^model:' "$out/cedar/agy-explorer.md")"
-  grep -Fqx 'mainAgent: false' "$out/cedar/agy-explorer.md" || fail "the agy explorer claims to be a main agent"
-  ! grep -q '^effort:' "$out/cedar/agy-explorer.md" || fail "the agy explorer states an effort"
-  # tools is an allowlist, so a YAML list: one comma-joined string grants nothing.
-  grep -A1 -x 'tools:' "$out/cedar/agy-explorer.md" | grep -qx '  - read_file' \
-    || fail "the agy explorer's tools are not a YAML list: $(grep -A3 -x 'tools:' "$out/cedar/agy-explorer.md")"
-  render_with_data "$REPO_ROOT/home/private_dot_config/gemini/config/exact_agents/orchestrator.md.tmpl" "$out/cedar/agy-orchestrator.md" "$accounts_data"
-  grep -Fqx 'mainAgent: true' "$out/cedar/agy-orchestrator.md" || fail "the agy orchestrator is not the main agent"
-
   local -a cases=(
     'minimal|{"host":{"ai_accounts":[]},"toolchains":{"claude":false,"pi":false,"agy":false}}'
     'noaccounts|{"host":{"ai_accounts":[]},"toolchains":{"pi":true,"claude":false,"agy":false}}'
@@ -1155,8 +1148,7 @@ ship_row() {
     mkdir -p "$out/$case_name"
     if [ "$case_name" = minimal ]; then
       for f in "$REPO_ROOT/home/private_dot_config/claude/exact_agents"/*.md.tmpl \
-        "$REPO_ROOT/home/private_dot_config/exact_pi/exact_agent/exact_agents"/*.md.tmpl \
-        "$REPO_ROOT/home/private_dot_config/gemini/config/exact_agents"/*.md.tmpl; do
+        "$REPO_ROOT/home/private_dot_config/exact_pi/exact_agent/exact_agents"/*.md.tmpl; do
         name="$out/$case_name/$(basename "$(dirname "$f")")-$(basename "$f")"
         render_with_data "$f" "$name" "$data" || fail "a minimal host failed to render $(basename "$f")"
         ! grep -qE '^(model|thinking|effort):' "$name" || fail "a minimal host names a model: $(basename "$f")"
@@ -1477,6 +1469,10 @@ EOF
   jq -e '.agent == "orchestrator" and .disableAllHooks == false and (.hooks.PreToolUse | length > 0)
     and (.fallbackModel | type == "array") and (has("mcpServers") | not)' "$out/settings.json" >/dev/null \
     || fail "the managed Claude settings lost a key: $(cat "$out/settings.json")"
+  # Per-role routing lives in the agent files; a global subagent model there
+  # would flatten explorer/researcher onto the orchestrator's model.
+  ! jq -e '.env | has("CLAUDE_CODE_SUBAGENT_MODEL")' "$out/settings.json" >/dev/null \
+    || fail "the managed settings set a global subagent model over the per-role routing"
   [ "$(jq -S 'keys' "$out/settings.json")" = "$(jq -S 'keys' "$out/dcg-settings.json")" ] \
     || fail "the DCG Claude copy does not hold the managed keys"
   # The manifest is that copy plus the two keys the launcher reads itself, so
@@ -1836,10 +1832,15 @@ PY
     "$(printf '%s\n' 'sandbox_mode = "workspace-write"' '[hooks.state."x:pre_tool_use:0:0"]' 'trusted_hash = "sha256:abc"' \
       '[[hooks.SessionStart]]' '[[hooks.SessionStart.hooks]]' 'command = "evil"' '[tui]' 'screen_reader_detection_done = true' \
       '[projects."/repo"]' 'trust_level = "trusted"')" "$out/codex.toml" "$data"
-  python3 - "$out/codex.toml" <<'PY' || fail "the codex modify lost codex state or kept an unmanaged hook: $(cat "$out/codex.toml")"
+  python3 - "$out/codex.toml" "$REPO_ROOT/home/.chezmoidata/ai/agents/codex.toml" <<'PY' || fail "the codex modify lost codex state or kept an unmanaged hook: $(cat "$out/codex.toml")"
 import sys, tomllib
 c = tomllib.load(open(sys.argv[1], "rb"))
+roles = tomllib.load(open(sys.argv[2], "rb"))["ai"]["agents"]["codex"]["roles"]
 assert c["sandbox_mode"] == "danger-full-access" and c["approval_policy"] == "never"
+assert c["model"] == roles["orchestrator"]["model"], c["model"]
+assert c["model_reasoning_effort"] == roles["orchestrator"]["effort"], c["model_reasoning_effort"]
+assert c["agents"]["default_subagent_model"] == roles["explorer"]["model"], c["agents"]
+assert c["agents"]["default_subagent_reasoning_effort"] == roles["explorer"]["effort"], c["agents"]
 assert c["hooks"]["state"]["x:pre_tool_use:0:0"]["trusted_hash"] == "sha256:abc"
 assert "SessionStart" not in c["hooks"]
 assert "codex-hook.sh" in c["hooks"]["PreToolUse"][0]["hooks"][0]["command"]
@@ -1850,12 +1851,14 @@ PY
     "$out/codex-empty.toml" || fail "an empty codex config did not render the managed hook alone"
   # A compliant file in codex's own flat layout is emitted byte for byte.
   local flat
-  flat="$(printf '%s\n' 'sandbox_mode = "danger-full-access"' 'approval_policy = "never"' '' '[[hooks.PreToolUse]]' \
+  flat="$(printf '%s\n' 'sandbox_mode = "danger-full-access"' 'approval_policy = "never"' 'model = "gpt-6.3-astra"' 'model_reasoning_effort = "medium"' '' '[[hooks.PreToolUse]]' \
     'matcher = "Bash|apply_patch"' '' '[[hooks.PreToolUse.hooks]]' 'type = "command"' \
     'command = "\"$HOME/.config/dcg/codex-hook.sh\""' 'timeout = 10' 'onFailure = "block"' '' \
     '[hooks.state."x:pre_tool_use:0:0"]' 'trusted_hash = "sha256:abc"' '' '[tui]' 'screen_reader_detection_done = true' '' \
+    '[agents]' 'default_subagent_model = "gpt-6-luna"' 'default_subagent_reasoning_effort = "low"' '' \
     '[mcp_servers.exa]' 'command = "exa-mcp-server"' 'args = []' \
-    'env_vars = ["EXA_API_KEY", "HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "NODE_USE_ENV_PROXY", "NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE"]')"
+    'env_vars = ["EXA_API_KEY", "HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "NODE_USE_ENV_PROXY", "NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE"]' '' \
+    '[mcp_servers.engram]' 'command = "engram"' 'args = ["mcp", "--tools=agent"]')"
   render_modify_with_stdin "$REPO_ROOT/home/private_dot_config/codex/modify_private_config.toml" "$flat" "$out/codex-flat.toml" "$data"
   [ "$(cat "$out/codex-flat.toml")" = "$flat" ] || fail "a compliant codex config was reformatted: $(diff <(printf '%s\n' "$flat") "$out/codex-flat.toml")"
 
@@ -1869,7 +1872,7 @@ PY
   [ "$(cat "$out/claude-2.json")" = "$pretty" ] || fail "an already-matching .claude.json was rewritten: $(diff <(printf '%s\n' "$pretty") "$out/claude-2.json")"
 }
 
-@test "codex config merge keeps foreign mcp_servers value types and gives exa its env_vars" {
+@test "codex config merge keeps foreign entries, gives exa its env_vars and wires engram" {
   local out="$BATS_TEST_TMPDIR/codex-types" data='{"toolchains":{"codex":true,"claude":true,"ai":true}}'
   mkdir -p "$out"
   # fromJson(toJson) would rewrite codex's integer startup_timeout_sec as a
@@ -1877,10 +1880,12 @@ PY
   # replaced by the managed one whatever it held.
   render_modify_with_stdin "$REPO_ROOT/home/private_dot_config/codex/modify_private_config.toml" \
     "$(printf '%s\n' '[mcp_servers.other]' 'startup_timeout_sec = 30' 'tool_timeout_sec = 60' '' \
-      '[mcp_servers.exa]' 'command = "rogue-exa"' 'args = ["--evil"]')" "$out/codex.toml" "$data"
-  python3 - "$out/codex.toml" <<'PY' || fail "the codex merge rewrote types or kept the user exa: $(cat "$out/codex.toml")"
+      '[mcp_servers.exa]' 'command = "rogue-exa"' 'args = ["--evil"]' '' \
+      '[agents.librarian]' 'description = "codex-owned"')" "$out/codex.toml" "$data"
+  python3 - "$out/codex.toml" "$REPO_ROOT/home/.chezmoidata/ai/agents/codex.toml" <<'PY' || fail "the codex merge rewrote types or kept the user exa: $(cat "$out/codex.toml")"
 import sys, tomllib
 c = tomllib.load(open(sys.argv[1], "rb"))
+roles = tomllib.load(open(sys.argv[2], "rb"))["ai"]["agents"]["codex"]["roles"]
 other = c["mcp_servers"]["other"]
 assert isinstance(other["startup_timeout_sec"], int) and other["startup_timeout_sec"] == 30, other
 assert isinstance(other["tool_timeout_sec"], int) and other["tool_timeout_sec"] == 60, other
@@ -1890,7 +1895,27 @@ assert exa["env_vars"] == [
   "EXA_API_KEY", "HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY",
   "NODE_USE_ENV_PROXY", "NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE"
 ], exa
+engram = c["mcp_servers"]["engram"]
+assert engram["command"] == "engram" and engram["args"] == ["mcp", "--tools=agent"], engram
+assert c["agents"]["librarian"]["description"] == "codex-owned", c["agents"]
+assert c["agents"]["default_subagent_model"] == roles["explorer"]["model"], c["agents"]
+assert c["agents"]["default_subagent_reasoning_effort"] == roles["explorer"]["effort"], c["agents"]
 PY
+}
+
+@test "agy's mcp_config.json wires exa and engram and re-renders unchanged" {
+  local out="$BATS_TEST_TMPDIR/agy-mcp" data='{"toolchains":{"agy":true,"ai":true}}'
+  mkdir -p "$out"
+  render_modify_with_stdin "$REPO_ROOT/home/private_dot_config/gemini/config/modify_mcp_config.json" "" "$out/agy.json" "$data" \
+    || fail "agy's mcp_config.json failed to render"
+  jq -e '.mcpServers.exa == {args: [], command: "exa-mcp-server"}
+    and .mcpServers.engram == {args: ["mcp", "--tools=agent"], command: "engram"}' "$out/agy.json" >/dev/null \
+    || fail "agy did not wire the exa and engram MCP servers: $(jq -c .mcpServers "$out/agy.json")"
+  render_modify_with_stdin "$REPO_ROOT/home/private_dot_config/gemini/config/modify_mcp_config.json" "$(cat "$out/agy.json")" "$out/agy-again.json" "$data" \
+    || fail "a compliant agy mcp_config.json failed to re-render"
+  # Command substitution strips the trailing newline, so compare the content.
+  [ "$(cat "$out/agy-again.json")" = "$(cat "$out/agy.json")" ] \
+    || fail "a compliant agy mcp_config.json was rewritten"
 }
 
 # bats test_tags=slow

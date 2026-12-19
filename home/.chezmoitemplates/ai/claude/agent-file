@@ -1,0 +1,38 @@
+{{- /*
+  claude/agent-file — one Claude agent file: the role's frontmatter over the
+  shared role body.
+
+  Args (dict): root — chezmoi data root; role — the role name; tools — the
+  literal tool allowlist this harness's file grants, absent for the
+  orchestrator, which IS the main session (`"agent": "orchestrator"` in
+  settings): a `tools:` allowlist there would strip Agent — so the orchestrator
+  could not delegate at all — along with Skill, AskUserQuestion and every MCP
+  tool, so it denies only the web verbs and keeps the rest intact.
+*/ -}}
+{{- $root := .root -}}
+{{- $role := .role -}}
+{{- $rd := index $root.ai.roles $role -}}
+{{- $m := includeTemplate "ai/role-model" (dict "root" $root "harness" "claude" "role" $role) | mustFromJson -}}
+---
+name: {{ $role }}
+description: {{ $rd.description | toYaml | trim }}
+{{- if $m.model }}
+model: {{ $m.model }}
+{{- if $m.effort }}
+effort: {{ $m.effort }}
+{{- end }}
+{{- end }}
+{{- if eq $role "orchestrator" }}
+disallowedTools: WebFetch, WebSearch
+{{- else }}
+tools:
+{{- range .tools }}
+  - {{ . }}
+{{- end }}
+{{- if $rd.skills }}
+skills: {{ join ", " $rd.skills }}
+{{- end }}
+{{- end }}
+---
+
+{{ includeTemplate (printf "ai/roles/%s.md" $role) $root | trim }}
