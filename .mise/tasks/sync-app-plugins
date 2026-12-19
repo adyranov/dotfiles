@@ -13,7 +13,7 @@ sync_bb() {
   fi
   local plugin
   for plugin in $(jq -r '.ai.apps.bb.plugins[]?' <<<"$data"); do
-    if ! jq -e --arg id "$plugin" '[.plugins[]?.id] | index($id) != null' <<<"$installed" >/dev/null 2>&1; then
+    if ! jq -e --arg id "$plugin" '[.plugins[]? | (.id // .pluginId)] | index($id) != null' <<<"$installed" >/dev/null 2>&1; then
       bb plugin install "$plugin" --yes ||
         echo "warning: bb plugin install $plugin failed" >&2
     fi
@@ -29,16 +29,24 @@ sync_paseo() {
   fi
   local plugin
   for plugin in $(jq -r '.ai.apps.paseo.plugins[]?' <<<"$data"); do
-    if ! jq -e --arg id "$plugin" '[.[]?.id] | index($id) != null' <<<"$installed" >/dev/null 2>&1; then
+    if ! jq -e --arg id "$plugin" '[.[]? | (.id // .pluginId)] | index($id) != null' <<<"$installed" >/dev/null 2>&1; then
       paseo plugin install "$plugin" ||
         echo "warning: paseo plugin install $plugin failed" >&2
     fi
   done
 }
 
-if jq -e '.toolchains.bb' <<<"$data" >/dev/null && command -v bb >/dev/null 2>&1; then
-  sync_bb
+if jq -e '.toolchains.bb' <<<"$data" >/dev/null 2>&1; then
+  if command -v bb >/dev/null 2>&1; then
+    sync_bb
+  else
+    echo "warning: bb is not on PATH although the bb toolchain is enabled; skipping" >&2
+  fi
 fi
-if jq -e '.toolchains.paseo' <<<"$data" >/dev/null && command -v paseo >/dev/null 2>&1; then
-  sync_paseo
+if jq -e '.toolchains.paseo' <<<"$data" >/dev/null 2>&1; then
+  if command -v paseo >/dev/null 2>&1; then
+    sync_paseo
+  else
+    echo "warning: paseo is not on PATH although the paseo toolchain is enabled; skipping" >&2
+  fi
 fi

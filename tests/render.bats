@@ -2251,7 +2251,6 @@ with open(sys.argv[2], "w") as f:
   done
 }
 
-# bats test_tags=slow
 @test "ai/apps.toml declares the curated Control App plugins and no memory plugin" {
   local bb paseo
   bb="$(chezmoi_data -c '.ai.apps.bb.plugins')"
@@ -2266,6 +2265,7 @@ with open(sys.argv[2], "w") as f:
   ! grep -qi memory <<<"$bb$paseo" || fail "a memory plugin is declared: bb=$bb paseo=$paseo"
 }
 
+# bats test_tags=slow
 @test "the control-app plugin script installs only the declared plugins and warns when a daemon is stopped" {
   local out="$BATS_TEST_TMPDIR/app-plugins.sh"
   render_with_data "$REPO_ROOT/home/.chezmoiscripts/toolchains/ai/run_onchange_after_86_control-app-plugins.sh.tmpl" \
@@ -2290,6 +2290,7 @@ with open(sys.argv[2], "w") as f:
   ! grep -Fq "paseo plugin install" "$out" || fail "a bb-only host still installs paseo plugins: $(cat "$out")"
 }
 
+# bats test_tags=slow
 @test "every agent profile carries both control-app ports, from ai/apps.toml" {
   local agent out ports data
   ports="$(chezmoi_data -c '[.ai.apps.paseo.port, .ai.apps.bb.port, .ai.apps.bb.host_daemon_port]')"
