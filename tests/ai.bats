@@ -325,7 +325,7 @@ bats_require_minimum_version 1.5.0
   # The wrapper is stubbed to answer nothing: this test is the wiring check, and
   # the agy guard test above owns the verdicts.
   printf '// guard\n' >"$xdg/dcg/agy-guard.mjs"
-  printf '#!/bin/sh\nexit 0\n' >"$xdg/dcg/agy-hook.sh"
+  printf '#!/bin/sh\ncat >/dev/null\nexit 0\n' >"$xdg/dcg/agy-hook.sh"
   printf '#!/bin/sh\nprintf "agy argv %%s\\n" "$*"\n' >"$BATS_TEST_TMPDIR/bin/agy"
   chmod +x "$xdg/dcg/agy-hook.sh" "$BATS_TEST_TMPDIR/bin/agy"
   git -C "$BATS_TEST_TMPDIR" init -q repo
@@ -392,7 +392,7 @@ bats_require_minimum_version 1.5.0
   local hooks="$xdg/gemini/config/hooks.json"
   local manifest="$xdg/dcg/agy-managed.json"
   printf '// guard\n' >"$xdg/dcg/agy-guard.mjs"
-  printf '#!/bin/sh\nexit 0\n' >"$xdg/dcg/agy-hook.sh"
+  printf '#!/bin/sh\ncat >/dev/null\nexit 0\n' >"$xdg/dcg/agy-hook.sh"
   printf '#!/bin/sh\nprintf "agy argv %%s\\n" "$*"\n' >"$BATS_TEST_TMPDIR/bin/agy"
   chmod +x "$xdg/dcg/agy-hook.sh" "$BATS_TEST_TMPDIR/bin/agy"
   git -C "$BATS_TEST_TMPDIR" init -q repo
@@ -488,7 +488,7 @@ bats_require_minimum_version 1.5.0
   # The wrapper is stubbed to answer nothing: this test is the wiring check, and
   # the codex guard test above owns the verdicts.
   printf '// guard\n' >"$xdg/dcg/codex-guard.mjs"
-  printf '#!/bin/sh\nexit 0\n' >"$xdg/dcg/codex-hook.sh"
+  printf '#!/bin/sh\ncat >/dev/null\nexit 0\n' >"$xdg/dcg/codex-hook.sh"
   printf '#!/bin/sh\nprintf "codex argv %%s\\n" "$*"\n' >"$BATS_TEST_TMPDIR/bin/codex"
   chmod +x "$xdg/dcg/codex-hook.sh" "$BATS_TEST_TMPDIR/bin/codex"
   git -C "$BATS_TEST_TMPDIR" init -q repo
