@@ -142,7 +142,7 @@ set_runtime_env() {
 
 # Launch-context guards and the grants a sandboxed launch needs: the
 # directories the launcher refuses to run from, the probe exceptions that move
-# it, the repo git and lane directories, and the shared container verdict.
+# it, and the repo git and lane directories.
 
 cwd_guard() {
   # Every comparison uses resolved paths: `pwd -P` follows symlinks (a temp home under
@@ -232,19 +232,6 @@ resolve_repo_grants() {
     fi
     ;;
   esac
-}
-
-# agent_container_verdict echoes the shared detection's container verdict. The
-# report is parsed with grep over the whole document: grep -q on a pipe would
-# race the report's exit with pipefail's SIGPIPE verdict.
-agent_container_verdict() {
-  local facts
-  facts="$(agent_container_report)"
-  if grep -q '^AGENT_CONTAINER=true$' <<<"$facts"; then
-    printf 'true\n'
-  else
-    printf 'false\n'
-  fi
 }
 
 # The DCG guardrail verifier: the startup floors every harness guard shares,
@@ -552,12 +539,46 @@ codex_sandbox_prep() {
   SANDBOX_ARGV=(--no-daemon)
 }
 
-# The nono exec site builds its argv here: every grant is collected into an
-# array and passed ahead of the log flag. nono silently drops a grant whose path
-# does not exist, so every target is created first. --allow-cwd: the pack sets
-# the cwd access level, and without the flag nono blocks on a y/N prompt, which
-# hangs unattended (orchestrator-spawned) launches.
+# The nono exec site sets the nono environment and builds its argv here: every
+# grant is collected into an array and passed ahead of the log flag. nono
+# silently drops a grant whose path does not exist, so every target is created
+# first. --allow-cwd: the pack sets the cwd access level, and without the flag
+# nono blocks on a y/N prompt, which hangs unattended (orchestrator-spawned)
+# launches.
 sandbox_exec() {
+  # Agents never get a tmux server (no socket dir in the sandbox in any
+  # direction); unsetting keeps an inherited host-session marker out of the env.
+  unset TMUX
+
+  # Runner-context marker: suites gate live probes on it (loud skips
+  # in-sandbox); host shells stay marker-free and run for real.
+  export AGENT_SANDBOX=1
+
+  # Denials stay silent EPERM (agents report them): nono's post-run "Review
+  # denied paths" selector is the only prompt UI; also blocks saved-grant drift.
+  export NONO_NO_SAVE_PROMPT=1
+
+  # nono's 1-day proxy CA expires mid-session in long runs: a week by default, an operator value wins.
+  : "${NONO_PROXY_CA_VALIDITY:=7}"
+  export NONO_PROXY_CA_VALIDITY
+
+  # nono rejects a set-but-empty XDG_RUNTIME_DIR (some GUI-spawned shells
+  # export one); unset is fine.
+  [ -n "${XDG_RUNTIME_DIR:-}" ] || unset XDG_RUNTIME_DIR
+
+  # nono's runtime logs go to a file: on stderr they print into the agent TUI.
+  NONO_LOG="${XDG_STATE_HOME:-$HOME/.local/state}/nono/${NONO_PROFILE}.log"
+  mkdir -p "${NONO_LOG%/*}"
+
+  # bb's pi bridge names its session directory with `--session-dir`; the env var is
+  # only bb's own override and is unset by default.
+  bridge_session_dir="${BB_PI_BRIDGE_SESSION_DIR:-}"
+  scan_prev=''
+  for scan_arg in "$@"; do
+    [ "$scan_prev" != --session-dir ] || bridge_session_dir="$scan_arg"
+    scan_prev="$scan_arg"
+  done
+
   SANDBOX_ARGV=()
   "${harness_sandbox_fn}"
   # nono silently drops an allow entry whose path does not exist yet,
@@ -602,42 +623,6 @@ sandbox_exec() {
     ${SANDBOX_ARGV[@]+"${SANDBOX_ARGV[@]}"} "$@"
 }
 
-# sandbox_prepare runs on the nono path alone, ahead of sandbox_exec: it sets
-# the nono environment and finds the bb bridge session directory in the argv.
-sandbox_prepare() {
-  # Agents never get a tmux server (no socket dir in the sandbox in any
-  # direction); unsetting keeps an inherited host-session marker out of the env.
-  unset TMUX
-
-  # Runner-context marker: suites gate live probes on it (loud skips
-  # in-sandbox); host shells stay marker-free and run for real.
-  export AGENT_SANDBOX=1
-
-  # Denials stay silent EPERM (agents report them): nono's post-run "Review
-  # denied paths" selector is the only prompt UI; also blocks saved-grant drift.
-  export NONO_NO_SAVE_PROMPT=1
-
-  # nono's 1-day proxy CA expires mid-session in long runs: a week by default, an operator value wins.
-  : "${NONO_PROXY_CA_VALIDITY:=7}"
-  export NONO_PROXY_CA_VALIDITY
-
-  # nono rejects a set-but-empty XDG_RUNTIME_DIR (some GUI-spawned shells
-  # export one); unset is fine.
-  [ -n "${XDG_RUNTIME_DIR:-}" ] || unset XDG_RUNTIME_DIR
-
-  # nono's runtime logs go to a file: on stderr they print into the agent TUI.
-  NONO_LOG="${XDG_STATE_HOME:-$HOME/.local/state}/nono/${NONO_PROFILE}.log"
-  mkdir -p "${NONO_LOG%/*}"
-
-  # bb's pi bridge names its session directory with `--session-dir`; the env var is
-  # only bb's own override and is unset by default.
-  bridge_session_dir="${BB_PI_BRIDGE_SESSION_DIR:-}"
-  scan_prev=''
-  for scan_arg in "$@"; do
-    [ "$scan_prev" != --session-dir ] || bridge_session_dir="$scan_arg"
-    scan_prev="$scan_arg"
-  done
-}
 # The agent word names the harness; everything after it belongs to the harness
 # or to the launcher flags parsed below.
 AGENT_ARG="${1:-}"
@@ -757,9 +742,12 @@ fi
 # nono absent: on ephemeral container hosts the container is the boundary and
 # the agent runs directly; anywhere else the host is misconfigured. The facts
 # come from the shared detection, so the launcher and the config template can
-# never disagree about what a container is.
+# never disagree about what a container is; the report is parsed with grep over
+# the whole document, because grep -q on a pipe would race the report's exit
+# with pipefail's SIGPIPE verdict.
 if ! command -v nono >/dev/null 2>&1; then
-  if [ "$(agent_container_verdict)" = true ]; then
+  container_facts="$(agent_container_report)"
+  if grep -q '^AGENT_CONTAINER=true$' <<<"$container_facts"; then
     command -v engram >/dev/null 2>&1 && ensure_engram
     note "Sandbox: container (nono not installed; the container is the boundary)"
     exec "$BINARY_NAME" "$@"
@@ -773,5 +761,4 @@ ensure_engram
 
 resolve_repo_grants
 
-sandbox_prepare "$@"
 sandbox_exec "$@"

@@ -80,14 +80,18 @@ render_with_data() {
 }
 
 # The agent launcher source is a chezmoi template; render it so the suites
-# exercise the same script `chezmoi apply` deploys. The render is cached for
-# the life of the test, so repeated launches in one test pay it once.
+# exercise the same script `chezmoi apply` deploys. The render is cached per
+# file, so every test in the file pays it once; the move is atomic, so a reader
+# never sees a half-written launcher.
 agent_bin() {
-  local out="$BATS_TEST_TMPDIR/agent"
+  local out="$BATS_FILE_TMPDIR/agent"
   if [ ! -x "$out" ]; then
-    render_with_data "$REPO_ROOT/home/private_dot_local/exact_bin/executable_agent.tmpl" "$out" >/dev/null ||
+    local tmp
+    tmp="$(mktemp "$out.XXXXXX")"
+    render_with_data "$REPO_ROOT/home/private_dot_local/exact_bin/executable_agent.tmpl" "$tmp" >/dev/null ||
       fail "the launcher template failed to render"
-    chmod +x "$out"
+    chmod +x "$tmp"
+    mv "$tmp" "$out"
   fi
   printf '%s' "$out"
 }

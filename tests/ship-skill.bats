@@ -25,6 +25,7 @@ printf 'paseo %s\n' "$*" >>"$SHIP_STUB_LOG"
 case "$1" in
 status) exit "${SHIP_STUB_PASEO_UP:-1}" ;;
 run) echo pstub-1 ;;
+logs) cat "${SHIP_STUB_PASEO_LOGS:-/dev/null}" ;;
 inspect) echo '{}' ;;
 esac
 exit 0
@@ -725,6 +726,65 @@ STUB
     || fail "the branch did not survive the refused delete"
 }
 
+# A repo with one merged branch sitting in a clean worktree and one dirty
+# worktree on its own branch; both worktrees exist for the assertions.
+ship_archive_repo() {
+  local repo="$BATS_TEST_TMPDIR/archiverepo"
+  mkdir -p "$repo"
+  git -C "$repo" init -q -b main
+  git -C "$repo" config user.email ship@example.invalid
+  git -C "$repo" config user.name ship
+  ship_write "$repo/file.txt" hello
+  git -C "$repo" add file.txt
+  git -C "$repo" commit -qm base
+  git -C "$repo" worktree add -q -b my-feature/04 "$BATS_TEST_TMPDIR/wt-merged"
+  ship_write "$BATS_TEST_TMPDIR/wt-merged/w.txt" wip
+  git -C "$BATS_TEST_TMPDIR/wt-merged" add w.txt
+  git -C "$BATS_TEST_TMPDIR/wt-merged" commit -qm wip
+  git -C "$repo" merge -q --no-ff my-feature/04 -m "merge 04" || fail "the fixture merge failed"
+  git -C "$repo" worktree add -q -b my-feature/05 "$BATS_TEST_TMPDIR/wt-dirty"
+  ship_write "$BATS_TEST_TMPDIR/wt-dirty/d.txt" uncommitted work
+  printf '%s\n' "$repo"
+}
+
+# bats test_tags=slow
+@test "ship-app archive soft-deletes the thread and removes only the clean merged worktree" {
+  ship_stub_bin
+  local repo
+  repo="$(ship_archive_repo)"
+  cd "$repo"
+
+  export SHIP_APP=paseo SHIP_STUB_PASEO_UP=0
+  ship_app archive pstub-9 --worktree "$BATS_TEST_TMPDIR/wt-merged" \
+    --branch my-feature/04 --base main
+  [ "$status" -eq 0 ] || fail "the archive failed: $output"
+  ship_log_has "paseo archive pstub-9" || fail "the thread was not archived: $(cat "$BATS_TEST_TMPDIR/app.log")"
+  [ ! -e "$BATS_TEST_TMPDIR/wt-merged" ] || fail "the merged worktree survived the archive"
+  ! git -C "$repo" show-ref --verify --quiet refs/heads/my-feature/04 \
+    || fail "the merged branch survived the archive"
+
+  # The dirty worktree keeps thread, worktree and branch, and the adapter is
+  # never called for it.
+  ship_clear_log
+  export SHIP_APP=bb SHIP_STUB_BB_UP=0
+  ship_app archive bstub-9 --worktree "$BATS_TEST_TMPDIR/wt-dirty" \
+    --branch my-feature/05 --base main
+  [ "$status" -ne 0 ] || fail "archive exited 0 over a dirty worktree: $output"
+  [[ "$output" == *"kept"* ]] || fail "the report does not say the worktree was kept: $output"
+  ! ship_log_has "thread archive" || fail "the adapter was called for a dirty worktree: $(cat "$BATS_TEST_TMPDIR/app.log")"
+  [ -f "$BATS_TEST_TMPDIR/wt-dirty/d.txt" ] || fail "the uncommitted work was discarded"
+  git -C "$repo" show-ref --verify --quiet refs/heads/my-feature/05 \
+    || fail "the branch did not survive the kept worktree"
+
+  # The bb adapter archives through bb thread archive: with no worktree to
+  # check, the success path reaches the adapter and exits 0.
+  ship_clear_log
+  ship_app archive bstub-9
+  [ "$status" -eq 0 ] || fail "the bb archive failed: $output"
+  ship_log_has "bb thread archive bstub-9" \
+    || fail "the adapter did not archive through bb: $(cat "$BATS_TEST_TMPDIR/app.log")"
+}
+
 @test "a reviewer spawn with --branch is refused" {
   ship_stub_bin
   export SHIP_APP=bb SHIP_STUB_BB_UP=0 BB_PROJECT_ID=proj-1
@@ -826,6 +886,27 @@ STUB
   [ "$status" -eq 0 ] || fail "the spawn failed: $output"
   ! ship_log_has "--env PASEO_PARENT_ID" \
     || fail "a parent id was invented outside a Paseo session: $(cat "$BATS_TEST_TMPDIR/app.log")"
+}
+
+@test "the paseo output prints only the final assistant text, not the raw log" {
+  ship_stub_bin
+  export SHIP_APP=paseo SHIP_STUB_PASEO_UP=0
+  local logs="$BATS_TEST_TMPDIR/paseo-logs.json"
+  ship_write "$logs" '{"agentId":"x","items":[
+    {"type":"reasoning","text":"hmm, let me look"},
+    {"type":"tool_call","name":"bash","detail":{"command":"ls"}},
+    {"type":"assistant_message","text":"FINAL TEXT"}]}'
+  export SHIP_STUB_PASEO_LOGS="$logs"
+
+  ship_app output pstub-1
+  [ "$status" -eq 0 ] || fail "output failed: $output"
+  [ "$output" = "FINAL TEXT" ] || fail "the output is not the final assistant text alone: $output"
+
+  # A thread with no final assistant message yet fails instead of dumping logs.
+  ship_write "$logs" '{"agentId":"x","items":[{"type":"reasoning","text":"still working"}]}'
+  ship_app output pstub-1
+  [ "$status" -ne 0 ] || fail "a thread with no final message printed: $output"
+  [[ "$output" == *"no final assistant message"* ]] || fail "the refusal names no reason: $output"
 }
 
 @test "the bb spawn passes no parent wiring outside a bb thread and refuses without a project" {

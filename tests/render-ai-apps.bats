@@ -48,7 +48,7 @@ load 'render-helper'
   render_with_data "$REPO_ROOT/home/.chezmoiscripts/toolchains/ai/run_onchange_after_86_control-app-plugins.sh.tmpl" \
     "$out" '{"toolchains":{"bb":false,"paseo":true}}' || fail "the paseo-only render failed"
   grep -Fq "app_sync_paseo '" "$out" || fail "a paseo host lost the paseo plugin reconciliation: $(cat "$out")"
-  ! grep -Fq 'app_sync_bb "' "$out" || fail "a paseo-only host still reconciles bb plugins: $(cat "$out")"
+  ! grep -Fq "app_sync_bb '" "$out" || fail "a paseo-only host still reconciles bb plugins: $(cat "$out")"
   render_with_data "$REPO_ROOT/home/.chezmoiscripts/toolchains/ai/run_onchange_after_86_control-app-plugins.sh.tmpl" \
     "$out" '{"toolchains":{"bb":true,"paseo":false}}' || fail "the bb-only render failed"
   ! grep -Fq "app_sync_paseo '" "$out" || fail "a bb-only host still reconciles paseo plugins: $(cat "$out")"
