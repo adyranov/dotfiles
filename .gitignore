@@ -94,8 +94,6 @@ ehthumbs.db
 .scratch/
 docs/adr/
 
-# Codegraph local artifacts
-.codegraph/
 
 # BEGIN Claude Code's own worktrees (created by Claude, not by the launcher)
 .claude/worktrees/

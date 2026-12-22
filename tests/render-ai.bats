@@ -154,7 +154,7 @@ for row in pathlib.Path(manifest).read_text().splitlines():
         if role not in WRITERS and WRITE & set(tools):
             problems.append(f"{where}: a read-only role grants {sorted(WRITE & set(tools))}")
         # A role's memory and code tools follow the MCPs it declares.
-        for server, marker in (("engram", "mem_"), ("codegraph", "codegraph")):
+        for server, marker in (("engram", "mem_"),):
             granted = [t for t in tools if marker in t]
             if (server in roles[role].get("mcps", [])) != bool(granted):
                 problems.append(f"{where}: {server} tools {granted} do not follow the declared mcps")

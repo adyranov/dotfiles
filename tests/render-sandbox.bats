@@ -30,7 +30,7 @@ load 'render-helper'
     || fail "the DCG manifest is not the read-only copy plus the launcher's keys"
 
   render_with_data "$REPO_ROOT/home/private_dot_config/claude/modify_private_dot_claude.json" "$out/dot-claude.json"
-  jq -e '.mcpServers.codegraph.command == "codegraph" and .mcpServers.engram.command == "engram"
+  jq -e '.mcpServers.engram.command == "engram" and .mcpServers.exa.command == "exa-mcp-server"
     and (.mcpServers | has("delegate") | not)' "$out/dot-claude.json" >/dev/null \
     || fail "the .claude.json overlay lost an MCP server"
   # A project key is a filesystem path, so it reaches the document as an escaped JSON

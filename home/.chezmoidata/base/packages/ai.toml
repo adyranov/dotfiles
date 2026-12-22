@@ -2,7 +2,6 @@
 # Language servers consumed by each agent's LSP plugin (present whenever the ai
 # umbrella is on). gopls is not here: it lives in the golang overlay and needs
 # the Go toolchain.
-codegraph = { description = "Code knowledge graph MCP server", manager = "mise", package = "github:colbymchenry/codegraph", url = "https://github.com/colbymchenry/codegraph" }
 engram = { bin = "engram", description = "Agent memory and MCP server", name = "Engram", url = "https://github.com/Gentleman-Programming/engram", manager = "mise", package = "github:Gentleman-Programming/engram", version = "engram version", platforms = { linux-arm64 = { asset_pattern = "engram_*_linux_arm64.tar.gz" }, linux-x64 = { asset_pattern = "engram_*_linux_amd64.tar.gz" }, macos-arm64 = { asset_pattern = "engram_*_darwin_arm64.tar.gz" }, macos-x64 = { asset_pattern = "engram_*_darwin_amd64.tar.gz" } } }
 # The Exa search-and-fetch MCP server every harness's researcher calls; it reads
 # EXA_API_KEY, which only the nono phantom injects. It parses no CLI flags and

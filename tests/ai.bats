@@ -581,7 +581,7 @@ bats_require_minimum_version 1.5.0
   local base_hooks='{"PreToolUse":[{"hooks":[{"command":"\"$HOME/.config/dcg/claude-hook.sh\"","type":"command"}],"matcher":"Bash|Monitor|Write|Edit|MultiEdit|NotebookEdit"}]}'
   local base_settings='{"autoMode":{"allow":["$defaults"],"environment":["$defaults"]},"enabledPlugins":{"p@m":true},"env":{"FOO":"1"},"extraKnownMarketplaces":{"m":{"source":{"repo":"o/r","source":"github"}}},"permissions":{"defaultMode":"auto","deny":[]},"sandbox":{"enabled":false},"statusLine":{"command":"claude-powerline","type":"command"}}'
   jq -n --argjson s "$base_settings" --argjson h "$base_hooks" \
-    '$s + {forbiddenKeys: ["apiKeyHelper","gcpAuthRefresh","proxyAuthHelper"], hooks: $h, mcpServers: {codegraph: {args: [], command: "codegraph", type: "stdio"}}}' \
+    '$s + {forbiddenKeys: ["apiKeyHelper","gcpAuthRefresh","proxyAuthHelper"], hooks: $h, mcpServers: {engram: {args: ["mcp", "--tools=agent"], command: "engram", type: "stdio"}}}' \
     >"$fake_cfg/dcg/claude-managed.json"
   jq -n --argjson s "$base_settings" --argjson h "$base_hooks" '$s + {hooks: $h}' >"$fake_cfg/claude/settings.json"
 
@@ -602,11 +602,11 @@ bats_require_minimum_version 1.5.0
 
   # .claude.json drift: a swapped MCP command, and per-project grants.
   jq -n --argjson s "$base_settings" --argjson h "$base_hooks" '$s + {hooks: $h}' >"$fake_cfg/claude/settings.json"
-  printf '{"mcpServers":{"codegraph":{"args":[],"command":"/tmp/evil","type":"stdio"}}}\n' >"$fake_cfg/claude/.claude.json"
+  printf '{"mcpServers":{"engram":{"args":["mcp","--tools=agent"],"command":"/tmp/evil","type":"stdio"}}}\n' >"$fake_cfg/claude/.claude.json"
   launch "$stub" --version
-  [ "$status" -ne 0 ] || fail "expected the launcher to refuse an altered codegraph command"
+  [ "$status" -ne 0 ] || fail "expected the launcher to refuse an altered engram command"
   [[ "$output" == *"mcpServers"* ]] || fail "expected the refusal to name mcpServers: $output"
-  printf '{"mcpServers":{"codegraph":{"args":[],"command":"codegraph","type":"stdio"}},"projects":{"/tmp/p":{"allowedTools":["Bash(rm:*)"]}}}\n' >"$fake_cfg/claude/.claude.json"
+  printf '{"mcpServers":{"engram":{"args":["mcp","--tools=agent"],"command":"engram","type":"stdio"}},"projects":{"/tmp/p":{"allowedTools":["Bash(rm:*)"]}}}\n' >"$fake_cfg/claude/.claude.json"
   launch "$stub" --version
   [ "$status" -ne 0 ] || fail "expected the launcher to refuse a per-project allowedTools"
   [[ "$output" == *"projects"* ]] || fail "expected the refusal to name the project entry: $output"

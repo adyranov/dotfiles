@@ -220,7 +220,6 @@ Install Manager Legend:
 
 | Tool | Description | Install | macOS | Ubuntu | Fedora | Arch |
 | --- | --- | --- | --- | --- | --- | --- |
-| [codegraph](https://github.com/colbymchenry/codegraph) | Code knowledge graph MCP server | `mise ✅` | ✅ | ✅ | ✅ | ✅ |
 | [Engram](https://github.com/Gentleman-Programming/engram) | Agent memory and MCP server | `mise ✅` | ✅ | ✅ | ✅ | ✅ |
 | [exa-mcp-server](https://npmjs.com/package/exa-mcp-server) | Exa search and fetch MCP server | `mise ✅` | ✅ | ✅ | ✅ | ✅ |
 | [Hugging Face CLI](https://huggingface.co/docs/huggingface_hub) | Model download and repository CLI | `mise ✅` | ✅ | ✅ | ✅ | ✅ |
