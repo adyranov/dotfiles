@@ -74,8 +74,8 @@ exactly one answering wins, two answering with no marker fails naming both
 (`SHIP_APP` breaks the tie), none answering fails printing each adapter's
 start command.
 
-Optional env: `SHIP_RUN_ID` labels every thread an adapter starts, so a run's
-threads are found for cleanup; apps without labels document the gap.
+Optional env: `SHIP_RUN_ID` labels every thread an adapter starts so the UI can
+filter a run's threads; apps without labels document the gap.
 `SHIP_ROLES_DIR` points `spawn` at another directory of `<role>.md` briefs.
 `PASEO_PARENT_ID` is how the paseo adapter finds the parent `ask-parent`
 messages.
@@ -142,8 +142,7 @@ messages.
 - A read-only role (`checker`, `reviewer`) takes no `--new-environment
   worktree` and no `--base-branch`: it runs in the caller's workspace through
   `--environment '$PWD'` and reads the diffs with `git diff` / `git show`.
-- bb has no thread labels: `SHIP_RUN_ID` cannot ride on the thread there, so
-  cleanup keeps its own record of the ids `spawn` printed.
+- bb has no thread labels; its threads cannot be filtered by run.
 - `model`: `.executionOptions.model` of `bb thread show --json`; `output`:
   `.output` of `bb thread output --json`; `delete` passes `--yes` because bb
   confirms otherwise; `archive` maps to `bb thread archive`.
