@@ -1117,10 +1117,10 @@ PY
   paseo="$(chezmoi_data -c '.ai.apps.paseo.plugins')"
   # The exact bb-official set, memory excluded so Engram stays the one memory
   # store (ADR 0002).
-  [ "$bb" = '["browser-automation","tasks","docs","github"]' ] \
+  [ "$bb" = '["browser-automation","tasks","docs","github","workflows"]' ] \
     || fail "ai/apps.toml declares the wrong bb plugins: $bb"
   # Audited getpaseo/plugins entries only (review.score >= 3, ADR 0002).
-  [ "$paseo" = '["roundreddot/better-paseo","moyf/sidechat","aborakati/usage-monitor","tomgrin10/follow-up","nightwatcher314/tree-sidebar","babo-jeonguk/usage-auto-resume","omercnet/shared-browser"]' ] \
+  [ "$paseo" = '["roundreddot/better-paseo","moyf/sidechat","aborakati/usage-monitor","tomgrin10/follow-up","nightwatcher314/tree-sidebar","babo-jeonguk/usage-auto-resume","omercnet/shared-browser","maya8237/workflows","devbrother2024/coordinator-board"]' ] \
     || fail "ai/apps.toml declares the wrong paseo plugins: $paseo"
   ! grep -qi memory <<<"$bb$paseo" || fail "a memory plugin is declared: bb=$bb paseo=$paseo"
 }
@@ -1132,7 +1132,7 @@ PY
     "$out" '{"toolchains":{"bb":true,"claude":true,"codex":true,"paseo":true}}' || fail "the plugin script render failed: $(cat "$out" 2>/dev/null)"
   # The declared lists drive the install loops verbatim, so a plugin the UI
   # installed is never uninstalled and every declared one is reconciled.
-  grep -Fq "for plugin in browser-automation tasks docs github" "$out" \
+  grep -Fq "for plugin in browser-automation tasks docs github workflows" "$out" \
     || fail "the bb plugin loop is not the declared list: $(cat "$out")"
   grep -Fq "bb settings general telemetryEnabled false" "$out" \
     || fail "bb telemetry is not disabled: $(cat "$out")"
@@ -1142,7 +1142,7 @@ PY
     || fail "bb claude native memory is not disabled: $(cat "$out")"
   grep -Fq "bb plugin config provider-codex set memoryEnabled false" "$out" \
     || fail "bb codex native memory is not disabled: $(cat "$out")"
-  grep -Fq "for plugin in roundreddot/better-paseo moyf/sidechat aborakati/usage-monitor tomgrin10/follow-up nightwatcher314/tree-sidebar babo-jeonguk/usage-auto-resume omercnet/shared-browser" "$out" \
+  grep -Fq "for plugin in roundreddot/better-paseo moyf/sidechat aborakati/usage-monitor tomgrin10/follow-up nightwatcher314/tree-sidebar babo-jeonguk/usage-auto-resume omercnet/shared-browser maya8237/workflows devbrother2024/coordinator-board" "$out" \
     || fail "the paseo plugin loop is not the declared list: $(cat "$out")"
   # A stopped daemon is a warning, never a failed apply (ADR 0002).
   grep -Fq "warning: bb daemon is stopped" "$out" || fail "a stopped bb daemon does not warn: $(cat "$out")"
@@ -1240,6 +1240,13 @@ PY
     and .daemon.agentProfiles == $clean.daemon.agentProfiles
   ' "$merged" "$clean" >/dev/null \
     || fail "the hostile config kept a managed key or lost a user key: $(cat "$merged")"
+  # Paseo 0.22's SessionScope is a runtime protocol boundary the daemon enforces
+  # per connection, not a config.json key: the strict v1 schema carries no scope
+  # or isolation key, so one pasted into this template would fail the daemon's
+  # config load at start. Neither render may carry one.
+  jq -e '[paths | map(tostring) | join(".") | select(test("(?i)session_?scope"))] == []' \
+    "$clean" "$merged" >/dev/null \
+    || fail "the rendered paseo config carries a SessionScope key the strict schema rejects"
 }
 
 @test "bb loads the shared skills, binds loopback and hands claude to the launcher" {
