@@ -223,7 +223,7 @@ Install Manager Legend:
 | [Engram](https://github.com/Gentleman-Programming/engram) | Agent memory and MCP server | `mise ✅` | ✅ | ✅ | ✅ | ✅ |
 | [exa-mcp-server](https://npmjs.com/package/exa-mcp-server) | Exa search and fetch MCP server | `mise ✅` | ✅ | ✅ | ✅ | ✅ |
 | [Hugging Face CLI](https://huggingface.co/docs/huggingface_hub) | Model download and repository CLI | `mise ✅` | ✅ | ✅ | ✅ | ✅ |
-| [llama.cpp](https://github.com/ggml-org/llama.cpp) | Local GGUF inference server | `mise ✅` | ❌ | ✅ | ✅ | ✅ |
+| [llama.cpp](https://github.com/ggml-org/llama.cpp) | Local GGUF inference server | `mise ✅` (macOS Intel: `brew`) | ❌ (arm64) | ✅ | ✅ | ✅ |
 | [oMLX](https://github.com/jundot/omlx) | Local Apple Silicon inference | `system` | ❌ (amd64) | ❌ | ❌ | ❌ |
 | [Pyright](https://github.com/microsoft/pyright) | Python type checker and language server (agent LSP) | `mise ✅` | ✅ | ✅ | ✅ | ✅ |
 | [SkyPilot](https://docs.skypilot.co) | Multi-cloud workload launcher | `mise ✅` | ✅ | ✅ | ✅ | ✅ |

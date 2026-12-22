@@ -328,11 +328,13 @@ EOF
 # The Rust LSP follows its toolchain like gopls follows golang, and the local
 # GGUF server only reaches a persistent llama.cpp host.
 # bats test_tags=slow
-@test "rust-analyzer and its Claude plugin follow the rust toolchain, and llamacpp only a persistent linux host" {
+@test "rust-analyzer and its Claude plugin follow the rust toolchain, and llamacpp only a persistent llama.cpp host" {
   local cfg="$BATS_TEST_TMPDIR/rustgate-chezmoi.yaml" darwin_cfg="$BATS_TEST_TMPDIR/rustgate-darwin-chezmoi.yaml"
+  local intel_cfg="$BATS_TEST_TMPDIR/rustgate-intel-chezmoi.yaml"
   mkdir -p "$BATS_TEST_TMPDIR/home"
   write_fixture_config "$cfg" amd64 '"ubuntu"' linux ubuntu
   write_fixture_config "$darwin_cfg" arm64 '"darwin"'
+  write_fixture_config "$intel_cfg" amd64 '"darwin"'
   walk() { # $1 config, $2 host override
     chezmoi --config "$1" --source "$REPO_ROOT" --override-data "$2" \
       execute-template <<'EOF'
@@ -344,12 +346,18 @@ EOF
   [ "$count" = 1 ] || fail "a rust host lost the rust-analyzer package"
   count="$(walk "$cfg" '{"toolchains":{"ai":true,"rust":false}}' | jq '[.[] | select(.id == "rust-analyzer")] | length')"
   [ "$count" = 0 ] || fail "a host without the rust toolchain still gets rust-analyzer"
-  count="$(walk "$cfg" '{"toolchains":{"ai":true}}' | jq '[.[] | select(.id == "llamacpp")] | length')"
-  [ "$count" = 1 ] || fail "a persistent linux host lost llamacpp"
-  count="$(walk "$cfg" '{"host":{"type":"ephemeral"},"toolchains":{"ai":true}}' | jq '[.[] | select(.id == "llamacpp")] | length')"
-  [ "$count" = 0 ] || fail "an ephemeral host still gets llamacpp"
+  local managers
+  managers="$(walk "$cfg" '{"toolchains":{"ai":true}}' | jq -c '[.[] | select(.id == "llamacpp") | .manager]')"
+  [ "$managers" = '["mise"]' ] || fail "a persistent linux host lost llamacpp from mise: $managers"
+  managers="$(walk "$intel_cfg" '{"toolchains":{"ai":true}}' | jq -c '[.[] | select(.id == "llamacpp") | .manager]')"
+  [ "$managers" = '["brew"]' ] || fail "an Intel macOS host lost llamacpp from brew: $managers"
   count="$(walk "$darwin_cfg" '{"toolchains":{"ai":true}}' | jq '[.[] | select(.id == "llamacpp")] | length')"
-  [ "$count" = 0 ] || fail "a darwin host still gets llamacpp (oMLX serves Apple Silicon, brew the rest)"
+  [ "$count" = 0 ] || fail "an Apple Silicon host still gets llamacpp (oMLX serves it)"
+  local c
+  for c in "$cfg" "$intel_cfg"; do
+    count="$(walk "$c" '{"host":{"type":"ephemeral"},"toolchains":{"ai":true}}' | jq '[.[] | select(.id == "llamacpp")] | length')"
+    [ "$count" = 0 ] || fail "an ephemeral host still gets llamacpp ($c)"
+  done
 
   local out="$BATS_TEST_TMPDIR/rustgate-settings" flag
   mkdir -p "$out"
