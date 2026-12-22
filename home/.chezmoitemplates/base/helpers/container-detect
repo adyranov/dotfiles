@@ -1,0 +1,60 @@
+# container-detect — the one source of container and WSL host facts, shared by
+# home/.chezmoi.yaml.tmpl (which classifies the host through `sh -c`) and the
+# agent launcher (which decides whether the container, rather than nono, is the
+# sandbox boundary). Both consume it through includeTemplate, so it carries no
+# template directives and stays valid POSIX shell verbatim.
+#
+# agent_container_report prints one fact per line:
+#
+#   AGENT_CONTAINER=true|false     ephemeral verdict; WSL cancels a non-explicit match
+#   AGENT_WSL=true|false           WSL facts are present
+#   AGENT_CONTAINER_REASON <text>  one line per detection hit (zero or more)
+#
+# AGENT_HOST_ROOT (empty on real hosts) prefixes every probed path; it is the
+# launcher tests' seam for a fake container root.
+agent_container_report() {
+  root="${AGENT_HOST_ROOT:-}"
+  container=false
+  explicit=false
+  if [ -e "$root/.dockerenv" ]; then
+    container=true
+    explicit=true
+    printf 'AGENT_CONTAINER_REASON Detected /.dockerenv\n'
+  fi
+  if [ -e "$root/run/.containerenv" ]; then
+    container=true
+    explicit=true
+    printf 'AGENT_CONTAINER_REASON Detected /run/.containerenv\n'
+  fi
+  if [ -e "$root/proc/1/cgroup" ] &&
+    grep -Eq 'docker|lxc|podman|kubepods|containerd' "$root/proc/1/cgroup"; then
+    container=true
+    printf 'AGENT_CONTAINER_REASON /proc/1/cgroup matched container markers\n'
+  fi
+  if [ -e "$root/proc/1/mountinfo" ]; then
+    # Only an overlay ROOT mount counts: a desktop running a container runtime
+    # nests overlay mounts under /var/lib/docker. The LAST "/" line is the
+    # effective root when mounts stack. The fstype is read into a variable:
+    # grep -q on a pipe would race pipefail's SIGPIPE verdict.
+    overlay_root="$(awk '$5 == "/" { for (i = 7; i <= NF; i++) if ($i == "-") { fs = $(i + 1); break } } END { print fs }' \
+      "$root/proc/1/mountinfo")"
+    if [ "$overlay_root" = overlay ]; then
+      container=true
+      printf 'AGENT_CONTAINER_REASON /proc/1/mountinfo matched overlay root mount\n'
+    fi
+  fi
+  wsl=false
+  if [ -n "${WSL_DISTRO_NAME:-}" ] || [ -n "${WSL_INTEROP:-}" ]; then
+    wsl=true
+  elif [ "$(uname -s)" = "Linux" ]; then
+    case "$(uname -r)" in
+    *[Mm]icrosoft*) wsl=true ;;
+    esac
+  fi
+  # WSL ships overlay roots and container-ish cgroups but persists: only an
+  # explicit /.dockerenv or /run/.containerenv still marks a container.
+  if [ "$container" = true ] && [ "$explicit" = false ] && [ "$wsl" = true ]; then
+    container=false
+  fi
+  printf 'AGENT_CONTAINER=%s\nAGENT_WSL=%s\n' "$container" "$wsl"
+}

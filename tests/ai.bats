@@ -221,7 +221,7 @@ bats_require_minimum_version 1.5.0
 
 # bats test_tags=slow
 @test "agent launcher prints each harness's env, keeps the token out of it, and refuses an unknown subcommand" {
-  local bin="$REPO_ROOT/home/private_dot_local/exact_bin/executable_agent"
+  local bin="$(agent_bin)"
   local fake_home="$BATS_TEST_TMPDIR/fakehome"
   mkdir -p "$fake_home"
 
@@ -260,6 +260,37 @@ bats_require_minimum_version 1.5.0
 
   run "$bin" nonexistent-agent --help
   [ "$status" -ne 0 ] || fail "expected an unknown agent subcommand to fail"
+}
+
+@test "agent pi gates PI_CURSOR_* on pi-cursor-sdk and pre-creates the granted cache dirs" {
+  launcher_fixture
+  local pi_settings="$BATS_TEST_TMPDIR/xdg/pi/agent/settings.json"
+  mkdir -p "${pi_settings%/*}" "$BATS_TEST_TMPDIR/plain"
+  cd "$BATS_TEST_TMPDIR/plain"
+
+  # Without the package in settings.json no PI_CURSOR_* rides the env.
+  printf '{"packages":[]}\n' >"$pi_settings"
+  launch_unsandboxed pi --print-env
+  [ "$status" -eq 0 ] || fail "the print-env launch failed: $output"
+  ! printf '%s' "$output" | grep -q 'PI_CURSOR_' || fail "PI_CURSOR_* exported without pi-cursor-sdk: $output"
+
+  # With the package configured the SDK toggles ride, and print_env is shared,
+  # so every launch mode gets them.
+  printf '{"packages":[{"source":"npm:pi-cursor-sdk"}]}\n' >"$pi_settings"
+  launch_unsandboxed pi --print-env
+  [ "$status" -eq 0 ] || fail "the print-env launch failed: $output"
+  printf '%s\n' "$output" | grep -Fqx 'export PI_CURSOR_NATIVE_TOOLS="0"' || fail "PI_CURSOR_NATIVE_TOOLS missing: $output"
+  printf '%s\n' "$output" | grep -Fqx 'export PI_CURSOR_EXPOSE_BUILTIN_TOOLS="1"' || fail "PI_CURSOR_EXPOSE_BUILTIN_TOOLS missing: $output"
+  printf '%s\n' "$output" | grep -Fqx 'export PI_CURSOR_SETTING_SOURCES="none"' || fail "PI_CURSOR_SETTING_SOURCES missing: $output"
+
+  # The nono path creates every cache directory the profiles grant before
+  # nono starts, so nono never drops the grants.
+  launch_unsandboxed pi -- hello
+  [ "$status" -eq 0 ] || fail "the sandboxed launch failed: $output"
+  local cache
+  for cache in sandbox-npm sandbox-prek sandbox-mise sandbox-uv; do
+    [ -d "$BATS_TEST_TMPDIR/home/.cache/$cache" ] || fail "~/.cache/$cache was not pre-created before nono: $output"
+  done
 }
 
 @test "the agy guard blocks a destructive command and denies instead of failing open" {
@@ -544,7 +575,7 @@ bats_require_minimum_version 1.5.0
 
 # bats test_tags=slow
 @test "agent launcher allows a non-repo cwd, and refuses tampered settings, a drifted copy and a broken guard" {
-  local bin="$REPO_ROOT/home/private_dot_local/exact_bin/executable_agent"
+  local bin="$(agent_bin)"
   local fake_cfg="$BATS_TEST_TMPDIR/xdg" wt="$BATS_TEST_TMPDIR/wt"
   local non_wt="$BATS_TEST_TMPDIR/non-wt" stub="$BATS_TEST_TMPDIR/bin"
   mkdir -p "$fake_cfg/dcg" "$fake_cfg/claude" "$non_wt" "$wt" "$stub"
@@ -663,7 +694,7 @@ bats_require_minimum_version 1.5.0
 
 # bats test_tags=slow
 @test "agent launcher fails closed without node, jq or nono, and treats WSL plus dockerenv as a container" {
-  local bin="$REPO_ROOT/home/private_dot_local/exact_bin/executable_agent"
+  local bin="$(agent_bin)"
   local fake_cfg="$BATS_TEST_TMPDIR/xdg" fake_home="$BATS_TEST_TMPDIR/fakehome"
   mkdir -p "$fake_cfg/dcg" "$fake_cfg/claude" "$fake_home" "$BATS_TEST_TMPDIR/empty-data"
   printf '// core\n' >"$fake_cfg/dcg/guard-core.mjs"
@@ -755,7 +786,7 @@ bats_require_minimum_version 1.5.0
 
 # bats test_tags=slow
 @test "agent launcher trusts an inherited sandbox only through the read-only canary" {
-  local bin="$REPO_ROOT/home/private_dot_local/exact_bin/executable_agent"
+  local bin="$(agent_bin)"
   local stub="$BATS_TEST_TMPDIR/bin" fake_cfg="$BATS_TEST_TMPDIR/xdg" repo="$BATS_TEST_TMPDIR/repo"
   local canary="$fake_cfg/dcg/sandbox-ro-canary"
   mkdir -p "$stub" "$fake_cfg/dcg" "$repo"
@@ -793,7 +824,7 @@ bats_require_minimum_version 1.5.0
 
 # bats test_tags=slow
 @test "agent launcher refuses to start from \$HOME or /" {
-  local bin="$REPO_ROOT/home/private_dot_local/exact_bin/executable_agent"
+  local bin="$(agent_bin)"
   local fake_home="$BATS_TEST_TMPDIR/home"
   mkdir -p "$fake_home"
 
@@ -891,7 +922,7 @@ launch_unsandboxed() {
   run env -u AGENT_SANDBOX PATH="$BATS_TEST_TMPDIR/bin:$PATH" HOME="$BATS_TEST_TMPDIR/home" \
     XDG_CONFIG_HOME="$BATS_TEST_TMPDIR/xdg" XDG_STATE_HOME="$BATS_TEST_TMPDIR/home/.local/state" \
     XDG_DATA_HOME="$BATS_TEST_TMPDIR/home/.local/share" ENGRAM_PORT=59437 \
-    "$REPO_ROOT/home/private_dot_local/exact_bin/executable_agent" "$@"
+    "$(agent_bin)" "$@"
 }
 
 # bats test_tags=slow
@@ -909,7 +940,7 @@ PYEOF
     XDG_CONFIG_HOME="$BATS_TEST_TMPDIR/xdg" XDG_STATE_HOME="$BATS_TEST_TMPDIR/home/.local/state" \
     XDG_DATA_HOME="$BATS_TEST_TMPDIR/home/.local/share" ENGRAM_PORT=59437 \
     BB_PI_BRIDGE_CHANNEL="$sock" \
-    "$REPO_ROOT/home/private_dot_local/exact_bin/executable_agent" pi -- hello
+    "$(agent_bin)" pi -- hello
   [ "$status" -eq 0 ] || fail "the bridged launch failed: $output"
   [[ "$output" == *"--allow-unix-socket $sock"* ]] || fail "the bridge socket was not granted: $output"
   # No token in the environment, so no credential is mapped and nothing is injected.
@@ -922,7 +953,7 @@ PYEOF
     XDG_CONFIG_HOME="$BATS_TEST_TMPDIR/xdg" XDG_STATE_HOME="$BATS_TEST_TMPDIR/home/.local/state" \
     XDG_DATA_HOME="$BATS_TEST_TMPDIR/home/.local/share" ENGRAM_PORT=59437 \
     BB_PI_BRIDGE_CHANNEL="$sock" BB_PI_BRIDGE_SESSION_DIR="$dir/sessions" \
-    "$REPO_ROOT/home/private_dot_local/exact_bin/executable_agent" pi -- hello
+    "$(agent_bin)" pi -- hello
   [ "$status" -eq 0 ] || fail "the bridged launch with a session dir failed: $output"
   [[ "$output" == *"--allow $dir/sessions"* ]] || fail "the session directory was not granted: $output"
 
@@ -932,7 +963,7 @@ PYEOF
     XDG_CONFIG_HOME="$BATS_TEST_TMPDIR/xdg" XDG_STATE_HOME="$BATS_TEST_TMPDIR/home/.local/state" \
     XDG_DATA_HOME="$BATS_TEST_TMPDIR/home/.local/share" ENGRAM_PORT=59437 \
     BB_PI_BRIDGE_CHANNEL="$sock" BB_THREAD_STORAGE="$dir/thread-storage" \
-    "$REPO_ROOT/home/private_dot_local/exact_bin/executable_agent" pi --mode rpc --session-dir "$dir/arg-sessions" -- hello
+    "$(agent_bin)" pi --mode rpc --session-dir "$dir/arg-sessions" -- hello
   [ "$status" -eq 0 ] || fail "the bridged launch with --session-dir failed: $output"
   [[ "$output" == *"--allow $dir/arg-sessions"* ]] || fail "the --session-dir argument was not granted: $output"
   [ -d "$dir/arg-sessions" ] || fail "the --session-dir target was not created before the sandbox started"
@@ -945,7 +976,7 @@ PYEOF
     XDG_DATA_HOME="$BATS_TEST_TMPDIR/home/.local/share" ENGRAM_PORT=59437 \
     BB_PI_BRIDGE_CHANNEL="$sock" BB_PI_BRIDGE_SESSION_DIR="$dir/sessions" \
     BB_PI_BRIDGE_CHANNEL_TOKEN=session-token \
-    "$REPO_ROOT/home/private_dot_local/exact_bin/executable_agent" pi -- hello
+    "$(agent_bin)" pi -- hello
   [ "$status" -eq 0 ] || fail "the bridged launch with a token failed: $output"
   [[ "$output" == *"--env-credential-map env://BB_PI_BRIDGE_CHANNEL_TOKEN BB_PI_BRIDGE_CHANNEL_TOKEN"* ]] \
     || fail "the bridge token was not mapped into the sandbox: $output"
@@ -978,7 +1009,7 @@ STUB
     XDG_CONFIG_HOME="$BATS_TEST_TMPDIR/xdg" XDG_STATE_HOME="$BATS_TEST_TMPDIR/home/.local/state" \
     XDG_DATA_HOME="$BATS_TEST_TMPDIR/home/.local/share" ENGRAM_PORT=59437 \
     sh -c 'printf "%s\n" "$PPID" >"$CALLER_PID"; exec "$0" "$@"' \
-    "$REPO_ROOT/home/private_dot_local/exact_bin/executable_agent" pi --version
+    "$(agent_bin)" pi --version
   [ "$status" -eq 0 ] || fail "the version probe was refused outside a worktree: $output"
   [[ "$output" == *"pi 9.9.9"* ]] || fail "the version probe did not print pi's version: $output"
   [[ "$output" != *"nono argv"* ]] || fail "the version probe went through nono: $output"
@@ -1094,7 +1125,7 @@ STUB
 
 # bats test_tags=slow
 @test "agent launcher starts engram only when its health check fails" {
-  local bin="$REPO_ROOT/home/private_dot_local/exact_bin/executable_agent"
+  local bin="$(agent_bin)"
   local stub="$BATS_TEST_TMPDIR/bin" fake_cfg="$BATS_TEST_TMPDIR/xdg" fake_home="$BATS_TEST_TMPDIR/home"
   local repo="$BATS_TEST_TMPDIR/repo" starts="$BATS_TEST_TMPDIR/starts" probes="$BATS_TEST_TMPDIR/probes"
   local log="$fake_home/.local/state/engram/engram.log"

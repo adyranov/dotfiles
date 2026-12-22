@@ -1130,10 +1130,11 @@ PY
   local out="$BATS_TEST_TMPDIR/app-plugins.sh"
   render_with_data "$REPO_ROOT/home/.chezmoiscripts/toolchains/ai/run_onchange_after_86_control-app-plugins.sh.tmpl" \
     "$out" '{"toolchains":{"bb":true,"claude":true,"codex":true,"paseo":true}}' || fail "the plugin script render failed: $(cat "$out" 2>/dev/null)"
-  # The declared lists drive the install loops verbatim, so a plugin the UI
-  # installed is never uninstalled and every declared one is reconciled.
-  grep -Fq "for plugin in browser-automation tasks docs github workflows" "$out" \
-    || fail "the bb plugin loop is not the declared list: $(cat "$out")"
+  # The declared lists drive the shared sync helper's reconciliation verbatim,
+  # so a plugin the UI installed is never uninstalled and every declared one is
+  # reconciled.
+  grep -Fq "app_sync_bb 'browser-automation tasks docs github workflows'" "$out" \
+    || fail "the bb plugin reconciliation is not the declared list: $(cat "$out")"
   grep -Fq "bb settings general telemetryEnabled false" "$out" \
     || fail "bb telemetry is not disabled: $(cat "$out")"
   grep -Fq "bb plugin disable connect" "$out" \
@@ -1142,8 +1143,8 @@ PY
     || fail "bb claude native memory is not disabled: $(cat "$out")"
   grep -Fq "bb plugin config provider-codex set memoryEnabled false" "$out" \
     || fail "bb codex native memory is not disabled: $(cat "$out")"
-  grep -Fq "for plugin in roundreddot/better-paseo moyf/sidechat aborakati/usage-monitor tomgrin10/follow-up nightwatcher314/tree-sidebar babo-jeonguk/usage-auto-resume omercnet/shared-browser maya8237/workflows devbrother2024/coordinator-board" "$out" \
-    || fail "the paseo plugin loop is not the declared list: $(cat "$out")"
+  grep -Fq "app_sync_paseo 'roundreddot/better-paseo moyf/sidechat aborakati/usage-monitor tomgrin10/follow-up nightwatcher314/tree-sidebar babo-jeonguk/usage-auto-resume omercnet/shared-browser maya8237/workflows devbrother2024/coordinator-board'" "$out" \
+    || fail "the paseo plugin reconciliation is not the declared list: $(cat "$out")"
   # A stopped daemon is a warning, never a failed apply (ADR 0002).
   grep -Fq "warning: bb daemon is stopped" "$out" || fail "a stopped bb daemon does not warn: $(cat "$out")"
   grep -Fq "warning: paseo daemon is stopped" "$out" || fail "a stopped paseo daemon does not warn: $(cat "$out")"
@@ -1151,11 +1152,11 @@ PY
   # Each app renders only when its toolchain is on.
   render_with_data "$REPO_ROOT/home/.chezmoiscripts/toolchains/ai/run_onchange_after_86_control-app-plugins.sh.tmpl" \
     "$out" '{"toolchains":{"bb":false,"paseo":true}}' || fail "the paseo-only render failed"
-  grep -Fq "paseo plugin install" "$out" || fail "a paseo host lost the paseo plugin loop: $(cat "$out")"
-  ! grep -Fq "bb plugin install" "$out" || fail "a paseo-only host still installs bb plugins: $(cat "$out")"
+  grep -Fq "app_sync_paseo '" "$out" || fail "a paseo host lost the paseo plugin reconciliation: $(cat "$out")"
+  ! grep -Fq 'app_sync_bb "' "$out" || fail "a paseo-only host still reconciles bb plugins: $(cat "$out")"
   render_with_data "$REPO_ROOT/home/.chezmoiscripts/toolchains/ai/run_onchange_after_86_control-app-plugins.sh.tmpl" \
     "$out" '{"toolchains":{"bb":true,"paseo":false}}' || fail "the bb-only render failed"
-  ! grep -Fq "paseo plugin install" "$out" || fail "a bb-only host still installs paseo plugins: $(cat "$out")"
+  ! grep -Fq "app_sync_paseo '" "$out" || fail "a bb-only host still reconciles paseo plugins: $(cat "$out")"
 }
 
 @test "paseo launches every harness through the launcher, one provider each" {

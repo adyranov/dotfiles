@@ -1,0 +1,107 @@
+# probe — launch-context guards and the grants a sandboxed launch needs: the
+# directories the launcher refuses to run from, the probe exceptions that move
+# it, the repo git and lane directories, and the shared container verdict.
+# Rendered into the launcher beside the other base/ai/agent modules.
+
+cwd_guard() {
+  # Every comparison uses resolved paths: `pwd -P` follows symlinks (a temp home under
+  # /var is /private/var), and an unresolved $HOME would never match it.
+  local dir home config dcg
+  dir="$(pwd -P)"
+  home="$(cd "$HOME" 2>/dev/null && pwd -P)" || home="$HOME"
+  config="${XDG_CONFIG_HOME:-$home/.config}"
+  config="$(cd "$config" 2>/dev/null && pwd -P)" || config="${XDG_CONFIG_HOME:-$home/.config}"
+  dcg="$config/dcg"
+  case "$dir" in
+  "$home")
+    die "Refusing to launch from home directory: $dir
+  Launch from a project directory."
+    ;;
+  "/")
+    die "Refusing to launch from root: $dir
+  Launch from a project directory."
+    ;;
+  esac
+  # An ancestor of home or of the config root grants far more than the project, and the
+  # guardrail directory is the thing the sandbox must not be able to write.
+  if [ "$dir" = "$config" ] || [ "$dir" = "$dcg" ] ||
+    [[ $home == "$dir"/* ]] || [[ $config == "$dir"/* ]] || [[ $dir == "$dcg"/* ]]; then
+    die "Refusing to launch from $dir
+  Launch from a project directory, not a home, config or guardrail directory."
+  fi
+}
+
+# Paseo's provider discovery probes `agent pi --mode rpc` from $HOME with no
+# project cwd, and the home refusal in cwd_guard would fail the probe. rpc mode
+# starts no interactive session, so the probe moves to a temp cwd instead:
+# sandboxed and guarded like any launch, granted nothing but the temp directory.
+# An interactive `agent pi` from $HOME stays refused.
+pi_rpc_probe() {
+  local prev='' arg
+  for arg in "$@"; do
+    if [ "$prev" = --mode ] && [ "$arg" = rpc ]; then
+      return 0
+    fi
+    [ "$arg" != --mode=rpc ] || return 0
+    prev="$arg"
+  done
+  return 1
+}
+
+# apply_rpc_probe_cwd moves the rpc probe off $HOME (see pi_rpc_probe above);
+# an interactive launch from $HOME stays refused by cwd_guard.
+apply_rpc_probe_cwd() {
+  [ "$AGENT_NAME" = pi ] || return 0
+  pi_rpc_probe "$@" || return 0
+  resolved_home="$(cd "$HOME" 2>/dev/null && pwd -P)" || resolved_home="$HOME"
+  if [ "$(pwd -P)" = "$resolved_home" ]; then
+    probe_cwd="${TMPDIR:-/tmp}/agent-pi-probe"
+    mkdir -p "$probe_cwd"
+    cd "$probe_cwd"
+    note "pi rpc probe: cwd moved from $HOME to $probe_cwd"
+  fi
+}
+
+# resolve_repo_grants collects the two grants a sandboxed git launch needs;
+# sandbox_exec reads the results.
+resolve_repo_grants() {
+  # One `git rev-parse` feeds both lane grants: --git-common-dir is the shared dir
+  # even from a linked worktree, and its parent is the primary checkout.
+  common_dir="$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || common_dir=''
+
+  # git_grant: a lane's objects, refs and index all live in the primary checkout's
+  # common .git, which sits outside both the lane (the cwd) and the lane root, so
+  # without it git status, diff, commit and the footer's branch lookup all fail
+  # inside a lane.
+  git_grant="$common_dir"
+
+  # wt_grant: lanes live outside the cwd (<repo>.wt/<name>) and the sandbox is
+  # built once here, so the lane root is granted next to --allow-cwd; without it a
+  # child lane opened in a sandboxed session is read-only. Only an existing root is
+  # granted, so a lane-free repo grows no empty directory, and a symlinked root is
+  # dropped rather than granted through. A bare or submodule layout has no
+  # <repo>.git to sit beside, so it grants no lane root.
+  wt_grant=''
+  case "$common_dir" in
+  */.git)
+    primary="${common_dir%/.git}"
+    lane_root="${primary%/*}/${primary##*/}.wt"
+    if [ -d "$lane_root" ] && [ ! -L "$lane_root" ]; then
+      wt_grant="$lane_root"
+    fi
+    ;;
+  esac
+}
+
+# agent_container_verdict echoes the shared detection's container verdict. The
+# report is parsed with grep over the whole document: grep -q on a pipe would
+# race the report's exit with pipefail's SIGPIPE verdict.
+agent_container_verdict() {
+  local facts
+  facts="$(agent_container_report)"
+  if grep -q '^AGENT_CONTAINER=true$' <<<"$facts"; then
+    printf 'true\n'
+  else
+    printf 'false\n'
+  fi
+}

@@ -131,64 +131,32 @@
 {{- if or (get $enabled "paseo") (get $enabled "bb") -}}{{- $_ := set $enabled "node" true -}}{{- end -}}
 
 {{- /* -------------------- Ephemeral Environment -------------------- */ -}}
-{{- /* Raw host facts first, then the rules. They mirror the launcher's
-       isContainer: a mountinfo hit requires the overlay fstype on the ROOT mount
-       line itself (mount point "/", the fstype after " - "), because a desktop
-       running a container runtime nests overlay mounts under /var/lib/docker.
-       WSL ships overlay roots and container-ish cgroups but persists: only an
-       explicit /.dockerenv or /run/.containerenv still marks a container. */ -}}
-{{- $dockerenv := not (not (or (stat "/.dockerenv") false)) -}}
-{{- $containerenv := not (not (or (stat "/run/.containerenv") false)) -}}
-{{- $cgroup := "" -}}
-{{- if stat "/proc/1/cgroup" -}}
-  {{- $cgroup = output "cat" "/proc/1/cgroup" -}}
-{{- end -}}
-{{- $mountinfo := "" -}}
-{{- if stat "/proc/1/mountinfo" -}}
-  {{- $mountinfo = output "cat" "/proc/1/mountinfo" -}}
-{{- end -}}
-{{- $isWSL := or (env "WSL_DISTRO_NAME") (env "WSL_INTEROP") (and (eq $distro.family "linux") (contains "microsoft" (lower (output "uname" "-r")))) -}}
-{{- $ephemeral := false -}}
+{{- /* Container and WSL facts come from the one shared source the agent
+       launcher also includes (base/helpers/container-detect), so host
+       classification and the launcher's sandbox boundary can never disagree.
+       The verdict rules (overlay ROOT mount only, WSL cancels a non-explicit
+       match) live in that source, not here. */ -}}
+{{- $facts := output "sh" "-c" (printf "%s\nagent_container_report" (includeTemplate "base/helpers/container-detect")) -}}
+{{- $container := false -}}
+{{- $wsl := false -}}
 {{- $ephemeralReasons := list -}}
-{{- if $dockerenv -}}
-  {{- $ephemeral = true -}}
-  {{- $ephemeralReasons = append $ephemeralReasons "Detected /.dockerenv" -}}
-{{- end -}}
-{{- if $containerenv -}}
-  {{- $ephemeral = true -}}
-  {{- $ephemeralReasons = append $ephemeralReasons "Detected /run/.containerenv" -}}
-{{- end -}}
-{{- $cgroupMatch := regexFind "(docker|lxc|podman|kubepods|containerd)" $cgroup -}}
-{{- if $cgroupMatch -}}
-  {{- $ephemeral = true -}}
-  {{- $ephemeralReasons = append $ephemeralReasons (printf "/proc/1/cgroup matched %s" $cgroupMatch) -}}
-{{- end -}}
-{{- /* The LAST "/" line is the effective root when mounts stack (same as
-      isContainer). */ -}}
-{{- $rootFs := "" -}}
-{{- range $line := splitList "\n" $mountinfo -}}
-{{-   if regexMatch "^\\S+ \\S+ \\S+ \\S+ / .* - \\S+ " $line -}}
-{{-     $rootFs = regexReplaceAll "^.* - (\\S+) .*$" $line "${1}" -}}
+{{- range $line := splitList "\n" $facts -}}
+{{-   if eq $line "AGENT_CONTAINER=true" -}}{{- $container = true -}}{{- end -}}
+{{-   if eq $line "AGENT_WSL=true" -}}{{- $wsl = true -}}{{- end -}}
+{{-   if hasPrefix "AGENT_CONTAINER_REASON " $line -}}
+{{-     $ephemeralReasons = append $ephemeralReasons (trimPrefix "AGENT_CONTAINER_REASON " $line) -}}
 {{-   end -}}
 {{- end -}}
-{{- if eq $rootFs "overlay" -}}
-  {{- $ephemeral = true -}}
-  {{- $ephemeralReasons = append $ephemeralReasons "/proc/1/mountinfo matched overlay root mount" -}}
-{{- end -}}
-{{- if and $isWSL (not (or $dockerenv $containerenv)) -}}
-  {{- $ephemeral = false -}}
-  {{- $ephemeralReasons = list -}}
-{{- end -}}
 {{- $chassisType := "desktop" -}}
-{{- if $ephemeral -}}
+{{- if $container -}}
   {{- $chassisType = "ephemeral" -}}
-{{- else if $isWSL -}}
+{{- else if $wsl -}}
   {{- $chassisType = "wsl" -}}
 {{- end -}}
 
 {{- /* A warning, not writeToStdout: stdout is the config YAML, and not debugf:
        a host that detects its own ephemerality should say so without --debug. */ -}}
-{{- if $ephemeral -}}
+{{- if $container -}}
   {{- warnf "🛳️ Running in a containerized (ephemeral) environment: %s" (join "; " $ephemeralReasons) -}}
 {{- end -}}
 

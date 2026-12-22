@@ -1,0 +1,112 @@
+# args — per-harness argv rewriting: the LAUNCH_ARGV the entry point hands to
+# `set --` after harness_args_fn runs. Rendered into the launcher beside the
+# other base/ai/agent modules.
+
+# The rewritten argv a harness's args function hands back: a function's
+# `set --` would only rewrite the function's own positional parameters.
+
+# Inject read-only guardrails via CLI flags (skipped for utility subcommands
+# that do not start a session); ~/.config/dcg/ is read-only inside nono, so they
+# survive an agent rewriting its own user settings.
+harness_args_none() { LAUNCH_ARGV=("$@"); }
+
+pi_args() {
+  case "${1:-}" in
+  auth | config | install | list | mcp | remove | uninstall | update | -v | --version) ;;
+  *)
+    LAUNCH_ARGV=(--extension "$CONFIG_HOME/dcg/pi-guard.ts" "$@")
+    return
+    ;;
+  esac
+  LAUNCH_ARGV=("$@")
+}
+
+claude_args() {
+  case "${1:-}" in
+  auth | doctor | install | mcp | plugin | setup-token | update | upgrade | -v | --version)
+    LAUNCH_ARGV=("$@")
+    return
+    ;;
+  esac
+  # Claude's built-in sandbox cannot start inside nono, and claude keeps only
+  # the last --settings source (repeated flags do not merge), so a launch that
+  # will run under nono takes the nono variant of the overlay: the same
+  # guardrails with the sandbox off. Plain claude and --no-sandbox take the
+  # base file, whose sandbox block stays on.
+  local overlay extra='[]' val strip manifest merged
+  local -a forward=()
+  if [ "$no_sandbox" = false ] && command -v nono >/dev/null 2>&1; then
+    overlay="$CONFIG_HOME/dcg/claude-settings-nono.json"
+  else
+    overlay="$CONFIG_HOME/dcg/claude-settings.json"
+  fi
+  # A caller's own --settings (bb's SDK appends one) would replace the
+  # overlay, so every caller value is folded into one document with the
+  # overlay merged last: the guardrails win any key they share.
+  while [ $# -gt 0 ]; do
+    case "$1" in
+    --settings)
+      [ $# -gt 1 ] || die "--settings needs a value"
+      val="$2"
+      shift 2
+      ;;
+    --settings=*)
+      val="${1#--settings=}"
+      shift
+      ;;
+    *)
+      forward+=("$1")
+      shift
+      continue
+      ;;
+    esac
+    command -v jq >/dev/null 2>&1 || die "merging a caller's --settings with the guardrails requires jq"
+    # The managed manifest carries the forbiddenKeys list rendered from
+    # .chezmoidata; fail closed if it is missing or empty so caller --settings
+    # can never smuggle RCE/MCP-bypass keys past the guardrails.
+    manifest="$CONFIG_HOME/dcg/claude-managed.json"
+    [ -r "$manifest" ] || die "merging caller --settings requires $manifest (run chezmoi apply)"
+    strip="$(jq -ce 'if (.forbiddenKeys | type == "array" and length > 0) then .forbiddenKeys + ["hooks", "permissions", "mcpServers", "env", "sandbox"] else error("empty") end' "$manifest")" ||
+      die "unreadable or empty forbiddenKeys manifest: $manifest"
+    # del() needs a static path, so the strip rides a reduce chain over each
+    # element of the array --slurpfile/--argjson wrap the caller value in.
+    if [ -f "$val" ]; then
+      extra="$(printf '%s' "$extra" | jq -c --slurpfile v "$val" --argjson k "$strip" \
+        '(. + $v) | .[] |= (reduce $k[] as $x (.; del(.[$x])))')" || die "--settings file is not JSON: $val"
+    else
+      extra="$(printf '%s' "$extra" | jq -c --argjson v "$val" --argjson k "$strip" \
+        '(. + [$v]) | .[] |= (reduce $k[] as $x (.; del(.[$x])))')" || die "--settings value is not JSON"
+    fi
+  done
+  if [ "$extra" = '[]' ]; then
+    LAUNCH_ARGV=(--settings "$overlay")
+  else
+    merged="$(printf '%s' "$extra" | jq -c --slurpfile o "$overlay" 'reduce (. + $o)[] as $s ({}; . * $s)')" ||
+      die "could not merge --settings with $overlay"
+    LAUNCH_ARGV=(--settings "$merged")
+  fi
+  if [ "${#forward[@]}" -gt 0 ]; then
+    LAUNCH_ARGV+=("${forward[@]}")
+  fi
+}
+
+codex_args() {
+  # codex has no --thinking flag: the app layer hands every thread the same
+  # --model/--thinking pair, so the pair codex cannot parse is rewritten here to
+  # the config override codex reads.
+  local arg
+  while [ $# -gt 0 ]; do
+    arg="$1"
+    shift
+    case "$arg" in
+    --thinking)
+      [ $# -gt 0 ] || die "--thinking needs a level"
+      LAUNCH_ARGV+=(-c "model_reasoning_effort=\"$1\"")
+      shift
+      ;;
+    *)
+      LAUNCH_ARGV+=("$arg")
+      ;;
+    esac
+  done
+}

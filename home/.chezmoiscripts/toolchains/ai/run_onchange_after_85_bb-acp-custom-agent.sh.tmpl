@@ -3,11 +3,10 @@
   is what puts nono and the DCG guard in front. bb persists plugin settings in
   its server database, not a file, so the entry is pushed with `bb plugin config`,
   which needs the server running: a stopped daemon is a warning, never a failed
-  apply (ADR 0002). */ -}}
+  apply (ADR 0002). The push itself lives once in base/ai/app-sync. */ -}}
 {{- if and (get .toolchains "bb" | default false) (get .toolchains "agy" | default false) -}}
-{{- $home := trimSuffix "/" .chezmoi.homeDir -}}
-{{- $entry := merge (deepCopy .ai.apps.bb.acp_antigravity) (dict "command" (printf "%s/.local/bin/agent" $home)) -}}
 {{- includeTemplate "base/headers/script" (dict "root" .) -}}
+{{- includeTemplate "base/ai/app-sync" -}}
 
 if ! command -v bb >/dev/null 2>&1; then
   echo "warning: bb is not on PATH although the bb toolchain is enabled; the agy custom agent is not registered" >&2
@@ -23,8 +22,5 @@ fi
 
 # The daemon answered above, so a failed push here is a real configuration error
 # that would leave bb running bare `agy acp` outside nono/DCG: fail loudly.
-bb plugin config provider-acp set customAgents {{ list $entry | toJson | shellQuote }} || {
-  echo "error: bb plugin config failed while the bb daemon is running (see bb's error above); fix and re-run mise run sync-app-plugins" >&2
-  exit 1
-}
+app_sync_bb_acp {{ .ai.apps.bb.acp_antigravity | toJson | shellQuote }} || exit 1
 {{- end -}}
