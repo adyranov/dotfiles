@@ -940,7 +940,7 @@ PY
   render_modify_with_stdin "$REPO_ROOT/home/private_dot_config/codex/modify_private_config.toml" \
     "$(printf '%s\n' 'sandbox_mode = "workspace-write"' '[hooks.state."x:pre_tool_use:0:0"]' 'trusted_hash = "sha256:abc"' \
       '[[hooks.SessionStart]]' '[[hooks.SessionStart.hooks]]' 'command = "evil"' '[tui]' 'screen_reader_detection_done = true' \
-      '[projects."/repo"]' 'trust_level = "trusted"')" "$out/codex.toml" "$data"
+      '[projects."/repo"]' 'trust_level = "trusted"' '[features]' 'memories = true' 'pets = true')" "$out/codex.toml" "$data"
   python3 - "$out/codex.toml" "$REPO_ROOT/home/.chezmoidata/ai/agents/codex.toml" <<'PY' || fail "the codex modify lost codex state or kept an unmanaged hook: $(cat "$out/codex.toml")"
 import sys, tomllib
 c = tomllib.load(open(sys.argv[1], "rb"))
@@ -954,9 +954,12 @@ assert c["hooks"]["state"]["x:pre_tool_use:0:0"]["trusted_hash"] == "sha256:abc"
 assert "SessionStart" not in c["hooks"]
 assert "codex-hook.sh" in c["hooks"]["PreToolUse"][0]["hooks"][0]["command"]
 assert c["tui"]["screen_reader_detection_done"] is True and c["projects"]["/repo"]["trust_level"] == "trusted"
+# ADR 0002: codex's native memory is pinned off; codex's own feature flags survive.
+assert c["features"]["memories"] is False, c["features"]
+assert c["features"]["pets"] is True, c["features"]
 PY
   render_modify_with_stdin "$REPO_ROOT/home/private_dot_config/codex/modify_private_config.toml" '' "$out/codex-empty.toml" "$data"
-  python3 -c 'import sys, tomllib; c = tomllib.load(open(sys.argv[1], "rb")); assert "state" not in c["hooks"] and c["hooks"]["PreToolUse"]' \
+  python3 -c 'import sys, tomllib; c = tomllib.load(open(sys.argv[1], "rb")); assert "state" not in c["hooks"] and c["hooks"]["PreToolUse"] and c["features"]["memories"] is False' \
     "$out/codex-empty.toml" || fail "an empty codex config did not render the managed hook alone"
   # A compliant file in codex's own flat layout is emitted byte for byte.
   local flat
@@ -968,7 +971,8 @@ PY
     '[mcp_servers.exa]' 'command = "exa-mcp-server"' 'args = []' \
     'env_vars = ["EXA_API_KEY", "HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "NODE_USE_ENV_PROXY", "NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE"]' '' \
     '[mcp_servers.engram]' 'command = "engram"' 'args = ["mcp", "--tools=agent"]' \
-    'env_vars = ["ENGRAM_DATA_DIR", "ENGRAM_PORT", "ENGRAM_URL"]')"
+    'env_vars = ["ENGRAM_DATA_DIR", "ENGRAM_PORT", "ENGRAM_URL"]' '' \
+    '[features]' 'memories = false')"
   render_modify_with_stdin "$REPO_ROOT/home/private_dot_config/codex/modify_private_config.toml" "$flat" "$out/codex-flat.toml" "$data"
   [ "$(cat "$out/codex-flat.toml")" = "$flat" ] || fail "a compliant codex config was reformatted: $(diff <(printf '%s\n' "$flat") "$out/codex-flat.toml")"
 
