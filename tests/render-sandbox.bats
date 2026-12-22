@@ -206,8 +206,11 @@ JSON
     || fail "the agy profile cannot write its own config root"
   jq -e '(.filesystem.allow // []) | map(endswith("/.config/codex")) | any' "$BATS_TEST_TMPDIR/nono-codex.json" >/dev/null \
     || fail "the codex profile cannot write its own config root"
-  jq -e '(.network.allow_domain // []) | index("chatgpt.com") != null' "$BATS_TEST_TMPDIR/nono-codex.json" >/dev/null \
-    || fail "the codex profile lacks the ChatGPT backend host"
+  # chatgpt.com is codex's verified inference egress; ab.chatgpt.com is A/B
+  # telemetry nono denies on purpose, so it must never join the allowlist.
+  jq -e '((.network.allow_domain // []) | index("chatgpt.com")) != null
+    and ((.network.allow_domain // []) | map(select(test("(^|\\.)ab\\.chatgpt\\.com$"))) | length == 0)' "$BATS_TEST_TMPDIR/nono-codex.json" >/dev/null \
+    || fail "the codex profile egress is wrong: chatgpt.com present and ab.chatgpt.com denied expected"
 
   # Every agent carries a pack now, so the pull loop names all four.
   local packscript="$BATS_TEST_TMPDIR/pack-pull.sh"
