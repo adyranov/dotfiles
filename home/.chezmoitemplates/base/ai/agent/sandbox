@@ -1,0 +1,110 @@
+# sandbox — the nono exec site: sandbox-only preparation, the grant-collecting
+# argv builder, and the nono-path environment. Rendered into the launcher
+# beside the other base/ai/agent modules.
+
+# Sandbox-only preparation, run inside sandbox_exec on the nono path alone: the
+# harness creates the grant targets nono would silently drop and hands back any
+# flags that path needs in SANDBOX_ARGV.
+SANDBOX_ARGV=()
+harness_sandbox_none() { :; }
+
+pi_sandbox_prep() {
+  # nono silently drops an allow entry whose path does not exist yet, so the pi
+  # session root must exist before the sandbox starts (created here, unsandboxed).
+  mkdir -p "$HOME/.local/state/pi/sessions"
+}
+
+codex_sandbox_prep() {
+  # The codex profile grants its config root, and nono silently drops a grant
+  # whose path does not exist yet. codex's shared background server records its
+  # pid through ps, a setuid binary the sandbox refuses to exec.
+  mkdir -p "$AGENT_CONFIG_DIR"
+  SANDBOX_ARGV=(--no-daemon)
+}
+
+# The nono exec site builds its argv here: every grant is collected into an
+# array and passed ahead of the log flag. nono silently drops a grant whose path
+# does not exist, so every target is created first. --allow-cwd: the pack sets
+# the cwd access level, and without the flag nono blocks on a y/N prompt, which
+# hangs unattended (orchestrator-spawned) launches.
+sandbox_exec() {
+  SANDBOX_ARGV=()
+  "${harness_sandbox_fn}"
+  # nono silently drops an allow entry whose path does not exist yet,
+  # so every cache directory the profiles grant is created here, before
+  # nono starts.
+  mkdir -p "$HOME/.cache/sandbox-npm" "$HOME/.cache/sandbox-prek" \
+    "$HOME/.cache/sandbox-mise" "$HOME/.cache/sandbox-uv"
+  local -a grants=()
+  # bb's pi bridge hands the agent a unix socket to report back on, and the session
+  # has to be granted exactly that path or the bridge cannot connect.
+  if [ -n "${BB_PI_BRIDGE_CHANNEL:-}" ] && [ -S "${BB_PI_BRIDGE_CHANNEL}" ]; then
+    grants+=(--allow-unix-socket "$BB_PI_BRIDGE_CHANNEL")
+  fi
+  # The bridge keeps each thread's transcript in the session directory and the
+  # extension settles a run against it; without write access there the run has no
+  # settlement identity. bb gives each thread its own scratch directory and
+  # points the agent at it.
+  if [ -n "${BB_THREAD_STORAGE:-}" ]; then
+    mkdir -p "$BB_THREAD_STORAGE"
+    grants+=(--allow "$BB_THREAD_STORAGE")
+  fi
+  if [ -n "$bridge_session_dir" ]; then
+    mkdir -p "$bridge_session_dir"
+    grants+=(--allow "$bridge_session_dir")
+  fi
+  # The bridge authenticates with a per-session token, and `*_TOKEN` strips it from the
+  # child env. Mapping it as a credential keeps the glob intact and injects this one
+  # value; a plain terminal launch has no token, so nothing is mapped.
+  if [ -n "${BB_PI_BRIDGE_CHANNEL_TOKEN:-}" ]; then
+    grants+=(--env-credential-map "env://BB_PI_BRIDGE_CHANNEL_TOKEN" BB_PI_BRIDGE_CHANNEL_TOKEN)
+  fi
+  if [ -n "$wt_grant" ]; then
+    mkdir -p "$wt_grant"
+    grants+=(--allow "$wt_grant")
+  fi
+  if [ -n "$git_grant" ]; then
+    mkdir -p "$git_grant"
+    grants+=(--allow "$git_grant")
+  fi
+  exec nono run --profile "$NONO_PROFILE" --allow-cwd \
+    ${grants[@]+"${grants[@]}"} --log-file "$NONO_LOG" -- "$BINARY_NAME" \
+    ${SANDBOX_ARGV[@]+"${SANDBOX_ARGV[@]}"} "$@"
+}
+
+# sandbox_prepare runs on the nono path alone, ahead of sandbox_exec: it sets
+# the nono environment and finds the bb bridge session directory in the argv.
+sandbox_prepare() {
+  # Agents never get a tmux server (no socket dir in the sandbox in any
+  # direction); unsetting keeps an inherited host-session marker out of the env.
+  unset TMUX
+
+  # Runner-context marker: suites gate live probes on it (loud skips
+  # in-sandbox); host shells stay marker-free and run for real.
+  export AGENT_SANDBOX=1
+
+  # Denials stay silent EPERM (agents report them): nono's post-run "Review
+  # denied paths" selector is the only prompt UI; also blocks saved-grant drift.
+  export NONO_NO_SAVE_PROMPT=1
+
+  # nono's 1-day proxy CA expires mid-session in long runs: a week by default, an operator value wins.
+  : "${NONO_PROXY_CA_VALIDITY:=7}"
+  export NONO_PROXY_CA_VALIDITY
+
+  # nono rejects a set-but-empty XDG_RUNTIME_DIR (some GUI-spawned shells
+  # export one); unset is fine.
+  [ -n "${XDG_RUNTIME_DIR:-}" ] || unset XDG_RUNTIME_DIR
+
+  # nono's runtime logs go to a file: on stderr they print into the agent TUI.
+  NONO_LOG="${XDG_STATE_HOME:-$HOME/.local/state}/nono/${NONO_PROFILE}.log"
+  mkdir -p "${NONO_LOG%/*}"
+
+  # bb's pi bridge names its session directory with `--session-dir`; the env var is
+  # only bb's own override and is unset by default.
+  bridge_session_dir="${BB_PI_BRIDGE_SESSION_DIR:-}"
+  scan_prev=''
+  for scan_arg in "$@"; do
+    [ "$scan_prev" != --session-dir ] || bridge_session_dir="$scan_arg"
+    scan_prev="$scan_arg"
+  done
+}

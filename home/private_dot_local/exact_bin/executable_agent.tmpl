@@ -1,0 +1,172 @@
+#!/usr/bin/env bash
+# Universal launcher for sandboxed AI coding agents: each agent runs under
+# `nono run --profile <agent>`.
+# Where nono is not installed (ephemeral container hosts) the agent runs
+# directly: the container is the boundary.
+set -euo pipefail
+
+CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
+ENGRAM_STATE="${XDG_STATE_HOME:-$HOME/.local/state}/engram"
+ENGRAM_LOG="$ENGRAM_STATE/engram.log"
+# Defaults keep the daemon path self-contained outside the shell exports.d layer.
+ENGRAM_PORT="${ENGRAM_PORT:-7437}"
+ENGRAM_URL="${ENGRAM_URL:-http://127.0.0.1:$ENGRAM_PORT}"
+ENGRAM_DATA_DIR="${ENGRAM_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/engram}"
+
+usage_hint() {
+  printf 'usage: agent <pi|claude|cc|agy|codex> [--no-sandbox] [--print-env] [--help]\n' >&2
+}
+
+note() { printf '%s\n' "$*" >&2; }
+die() {
+  printf '✗ %s\n' "$*" >&2
+  exit 1
+}
+
+# The launcher's cohesive modules, rendered in so the deployed script stays
+# self-contained: the shared container/WSL detection, the harness metadata
+# dispatch and env layer, the launch-context guards and repo grants, the DCG
+# guardrail verifier, the argv rewriting, and the nono exec site.
+{{ includeTemplate "base/helpers/container-detect" }}
+{{ includeTemplate "base/ai/agent/harness" }}
+{{ includeTemplate "base/ai/agent/probe" }}
+{{ includeTemplate "base/ai/agent/guardrails" }}
+{{ includeTemplate "base/ai/agent/args" }}
+{{ includeTemplate "base/ai/agent/sandbox" }}
+# The agent word names the harness; everything after it belongs to the harness
+# or to the launcher flags parsed below.
+AGENT_ARG="${1:-}"
+case "$AGENT_ARG" in
+pi | claude | cc | agy | codex)
+  shift
+  setup_harness "$AGENT_ARG"
+  ;;
+"")
+  usage_hint
+  exit 1
+  ;;
+*)
+  usage_hint
+  printf 'unknown agent "%s"\n' "$AGENT_ARG" >&2
+  exit 1
+  ;;
+esac
+
+# Exit-only flags (--help/-h/--print-env) are consumed anywhere after the agent
+# word and before the first --; args after -- reach the binary verbatim.
+exit_only_flags() {
+  while [ $# -gt 0 ]; do
+    case "$1" in
+    --) return 1 ;;
+    --help | -h)
+      usage_hint
+      exit 0
+      ;;
+    --print-env)
+      print_env
+      exit 0
+      ;;
+    esac
+    shift
+  done
+  return 1
+}
+
+no_sandbox=false
+# bb's install probe is `<command> <args> --version` from the daemon's own cwd,
+# which need not be a worktree; the probe starts no session.
+version_probe=false
+
+exit_only_flags "$@" || true
+
+# Only launcher flags are consumed here; the first other word starts the
+# forwarded argv and everything from it on reaches the binary untouched.
+while [ $# -gt 0 ]; do
+  case "$1" in
+  --)
+    shift
+    break
+    ;;
+  --no-sandbox)
+    no_sandbox=true
+    shift
+    ;;
+  -v | --version)
+    version_probe=true
+    break
+    ;;
+  *) break ;;
+  esac
+done
+
+# A lone version word starts no session: needs no project, grants no cwd, starts no
+# engram. bb probes with exactly that one word; anything longer is a real launch and
+# keeps the guard, the guardrails and the sandbox.
+if [ "$version_probe" = true ] && [ "$#" -eq 1 ]; then
+  exec "$BINARY_NAME" "$1"
+fi
+
+apply_rpc_probe_cwd "$@"
+cwd_guard
+
+set_runtime_env
+
+verify_guardrails
+
+engram_ready() {
+  curl --silent --fail --max-time 1 "${ENGRAM_URL}/health" >/dev/null 2>&1
+}
+
+# One health check and, when it fails, one background start: the daemon owns its
+# own retries and the session never waits on it.
+ensure_engram() {
+  command -v engram >/dev/null 2>&1 || die "engram not found on PATH"
+  if engram_ready; then
+    note "Engram: daemon ready"
+    return 0
+  fi
+  mkdir -p "$ENGRAM_STATE" "$ENGRAM_DATA_DIR"
+  note "Engram: starting daemon..."
+  nohup engram serve "$ENGRAM_PORT" >>"$ENGRAM_LOG" 2>&1 </dev/null &
+  note "Log: $ENGRAM_LOG"
+}
+
+LAUNCH_ARGV=()
+"${harness_args_fn}" "$@"
+set -- ${LAUNCH_ARGV[@]+"${LAUNCH_ARGV[@]}"}
+
+# Nested launch: the outer launcher started engram and nono stripped secrets from
+# the env, so verify the read-only canary before trusting AGENT_SANDBOX.
+canary="$CONFIG_HOME/dcg/sandbox-ro-canary"
+if [ -n "${AGENT_SANDBOX:-}" ] && [ -f "$canary" ] && ! (: >>"$canary") 2>/dev/null; then
+  note "Sandbox: inherited (nested launch); DCG guards: active"
+  exec "$BINARY_NAME" "$@"
+fi
+
+if [ "$no_sandbox" = true ]; then
+  command -v engram >/dev/null 2>&1 && ensure_engram
+  note "Sandbox: disabled (--no-sandbox); DCG guards: active; the agent env carries REAL credential values"
+  exec "$BINARY_NAME" "$@"
+fi
+
+# nono absent: on ephemeral container hosts the container is the boundary and
+# the agent runs directly; anywhere else the host is misconfigured. The facts
+# come from the shared detection, so the launcher and the config template can
+# never disagree about what a container is.
+if ! command -v nono >/dev/null 2>&1; then
+  if [ "$(agent_container_verdict)" = true ]; then
+    command -v engram >/dev/null 2>&1 && ensure_engram
+    note "Sandbox: container (nono not installed; the container is the boundary)"
+    exec "$BINARY_NAME" "$@"
+  fi
+  die "nono not found on PATH: install nono (chezmoi-managed) or pass --no-sandbox"
+fi
+
+# Engram starts before the sandboxed launch: its health check must reach
+# localhost directly, not through the nono proxy.
+ensure_engram
+
+resolve_repo_grants
+
+sandbox_prepare "$@"
+sandbox_exec "$@"
