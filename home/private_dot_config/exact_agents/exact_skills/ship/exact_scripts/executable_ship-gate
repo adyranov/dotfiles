@@ -87,11 +87,12 @@ out_file=$scratch/gate-output.log
 # stdout of ship-gate itself strictly reserved for the JSON summary object.
 # The command runs from a file, never an inline shell string. The worktree is
 # the verified SHA's own checkout, so MISE_TRUSTED_CONFIG_PATHS lets a paranoid
-# mise trust its .mise.toml without a `mise trust` round-trip.
+# mise trust its .mise.toml without a `mise trust` round-trip; the worktree is
+# appended, so paths the caller already trusted keep their trust.
 gate_script=$scratch/run-gate.sh
 printf '%s\n' "$gate" >"$gate_script"
 set +e
-(cd "$worktree" && MISE_TRUSTED_CONFIG_PATHS="$worktree" sh "$gate_script") >"$out_file" 2>&1
+(cd "$worktree" && MISE_TRUSTED_CONFIG_PATHS="${MISE_TRUSTED_CONFIG_PATHS:+$MISE_TRUSTED_CONFIG_PATHS:}$worktree" sh "$gate_script") >"$out_file" 2>&1
 gate_exit=$?
 set -eu
 

@@ -250,6 +250,13 @@ spawn_thread() {
         cat "$context_file"
       fi
       printf '\nSpec: %s\n' "$spec"
+      # A read-only role inspects a ref it never checks out: the prompt names
+      # that ref, so the thread knows its target without a context file.
+      case $role in
+      checker | reviewer)
+        [ -z "$base" ] || printf 'Target ref: %s\n' "$base"
+        ;;
+      esac
     } >"$prompt_file"
   fi
 
