@@ -6,7 +6,7 @@
 # ledger carries the run metadata ship-preflight printed, one entry per ticket
 # (status pending|running|checked|merged|blocked, thread, worktree, branch,
 # attempts, resolved Blocked by), and the run's stages (Gate SHA/exit,
-# Reviewer verdict, PR URL). `show`/`resume` print the current wave and the
+# Reviewer verdict, PR URL, CI watch result). `show`/`resume` print the current wave and the
 # next ready actions, so an interrupted run picks up where it stopped.
 set -eu
 
@@ -269,6 +269,7 @@ set-stage)
   gate_exit=""
   verdict=""
   pr_url=""
+  ci=""
   while [ $# -gt 0 ]; do
     case $1 in
     --gate-sha)
@@ -289,6 +290,11 @@ set-stage)
     --pr-url)
       [ $# -ge 2 ] || die "--pr-url needs a value"
       pr_url=$2
+      shift 2
+      ;;
+    --ci)
+      [ $# -ge 2 ] || die "--ci needs a value"
+      ci=$2
       shift 2
       ;;
     *) die "set-stage: unknown option $1" ;;
@@ -312,6 +318,11 @@ set-stage)
   [ -z "$gate_exit" ] || patch=$(printf '%s' "$patch" | jq -c --argjson e "$gate_exit" '. + {gate_exit: $e}')
   [ -z "$verdict" ] || patch=$(printf '%s' "$patch" | jq -c --arg v "$verdict" '. + {reviewer_verdict: $v}')
   [ -z "$pr_url" ] || patch=$(printf '%s' "$patch" | jq -c --arg u "$pr_url" '. + {pr_url: $u}')
+  if [ -n "$ci" ]; then
+    printf '%s' "$ci" | jq -e 'type == "object"' >/dev/null 2>&1 ||
+      die "set-stage: --ci needs a JSON object"
+    patch=$(printf '%s' "$patch" | jq -c --argjson c "$ci" '. + {ci: $c}')
+  fi
 
   ts=$(now)
   jq -c --argjson patch "$patch" --arg now "$ts" \

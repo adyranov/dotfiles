@@ -1,0 +1,156 @@
+#!/usr/bin/env sh
+# ship-ci — deterministic watcher for a draft PR's GitHub Actions checks.
+# Polls `gh pr checks` on a bounded interval until every check reaches a
+# terminal bucket, a check fails, or the deadline (--timeout, the watch's
+# slice of the run's clock budget) expires. Prints one structured JSON line
+# and exits: 0 all-green, 1 a check failed (each failed run carries a bounded
+# log excerpt, small enough for a repair worker's context), 3 the deadline
+# expired, 2 internal errors. With --run-id the fail and timeout JSON is
+# recorded in the Run Ledger through ship-state set-stage --ci.
+set -eu
+
+# The excerpt bounds keep a wall of log text out of the orchestrator and the
+# repair worker: the tail bytes first (failures end with the error), then the
+# tail lines of what remains.
+LOG_MAX_BYTES=8192
+LOG_MAX_LINES=80
+MAX_FAILED_RUNS=3
+
+die() {
+  printf 'ship-ci: %s\n' "$*" >&2
+  exit 2
+}
+
+pr=""
+run_id=""
+interval=30
+timeout=1800
+while [ $# -gt 0 ]; do
+  case $1 in
+  --pr)
+    [ $# -ge 2 ] || die "--pr needs a pull request"
+    pr=$2
+    shift 2
+    ;;
+  --run-id)
+    [ $# -ge 2 ] || die "--run-id needs a run id"
+    run_id=$2
+    shift 2
+    ;;
+  --interval)
+    [ $# -ge 2 ] || die "--interval needs seconds"
+    interval=$2
+    shift 2
+    ;;
+  --timeout)
+    [ $# -ge 2 ] || die "--timeout needs seconds"
+    timeout=$2
+    shift 2
+    ;;
+  *) die "unknown option $1" ;;
+  esac
+done
+[ -n "$pr" ] ||
+  die "usage: ship-ci --pr <pr> [--run-id <id>] [--interval <sec>] [--timeout <sec>]"
+case $interval in *[!0-9]*) die "--interval needs a number" ;; esac
+case $timeout in *[!0-9]*) die "--timeout needs a number" ;; esac
+[ "$interval" -ge 1 ] || die "--interval needs at least 1 second"
+[ "$timeout" -ge 1 ] || die "--timeout needs at least 1 second"
+
+# ship-state is the only door to the ledger: the sibling script when this
+# script sits beside it (the applied and source trees both do), SHIP_STATE_BIN
+# when a caller points elsewhere. Resolved only when --run-id is given.
+record_failure() {
+  [ -n "$run_id" ] || return 0
+  ship_state=${SHIP_STATE_BIN:-}
+  if [ -z "$ship_state" ]; then
+    # shellcheck disable=SC1007 # CDPATH= guards the cd, as in ship-reap
+    here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+    for cand in "$here/ship-state" "$here/executable_ship-state"; do
+      [ -f "$cand" ] && {
+        ship_state=$cand
+        break
+      }
+    done
+  fi
+  [ -n "$ship_state" ] && [ -f "$ship_state" ] || {
+    printf 'ship-ci: warning: no ship-state beside %s; the ledger was not updated\n' "$0" >&2
+    return 0
+  }
+  "$ship_state" set-stage "$run_id" --ci "$1" ||
+    printf 'ship-ci: warning: ship-state refused to record the CI result\n' >&2
+}
+
+sha=$(gh pr view "$pr" --json headRefOid | jq -er '.headRefOid') ||
+  die "cannot read the head sha of PR $pr"
+
+max_polls=$(((timeout + interval - 1) / interval))
+[ "$max_polls" -ge 1 ] || max_polls=1
+poll=0
+while :; do
+  # A pending check makes gh exit 8 while still printing its JSON, so the
+  # exit code never decides here; the buckets do.
+  checks_json=$(gh pr checks "$pr" --json name,bucket,link,workflow) || :
+  printf '%s' "$checks_json" | jq -e 'type == "array"' >/dev/null 2>&1 ||
+    die "gh pr checks returned no JSON for PR $pr"
+
+  failed_count=$(printf '%s' "$checks_json" |
+    jq '[.[] | select(.bucket == "fail")] | length')
+  pending_count=$(printf '%s' "$checks_json" |
+    jq '[.[] | select(.bucket == "pending")] | length')
+
+  if [ "$failed_count" -gt 0 ]; then
+    # One entry per failed run, each with its own bounded log excerpt; runs
+    # GitHub does not report fall back to the failed checks with no log.
+    run_rows=$(gh run list --commit "$sha" \
+      --json databaseId,displayTitle,conclusion --limit 50 2>/dev/null) || run_rows=""
+    failed_items="[]"
+    if [ -n "$run_rows" ]; then
+      failed_rows=$(printf '%s' "$run_rows" | jq -c \
+        --argjson max "$MAX_FAILED_RUNS" \
+        '[.[] | select(.conclusion == "failure" or .conclusion == "timed_out" or
+          .conclusion == "startup_failure")] | .[0:$max][]' 2>/dev/null) || failed_rows=""
+      while IFS= read -r row; do
+        [ -n "$row" ] || continue
+        rid=$(printf '%s' "$row" | jq -r '.databaseId')
+        log=$(gh run view "$rid" --log-failed 2>/dev/null |
+          tail -c "$LOG_MAX_BYTES" | tail -n "$LOG_MAX_LINES") || log=""
+        failed_items=$(printf '%s' "$failed_items" |
+          jq -c --argjson r "$row" --arg log "$log" \
+            '. + [{name: $r.displayTitle, run: $r.databaseId, conclusion: $r.conclusion, log: $log}]')
+      done <<ROWS
+$failed_rows
+ROWS
+    fi
+    if [ "$failed_items" = "[]" ]; then
+      failed_items=$(printf '%s' "$checks_json" | jq -c \
+        '[.[] | select(.bucket == "fail") |
+          {name: .name, run: null, conclusion: null, log: ""}]')
+    fi
+    out=$(jq -n --arg pr "$pr" --arg sha "$sha" --argjson failed "$failed_items" \
+      '{status: "fail", pr: $pr, sha: $sha, failed: $failed}')
+    record_failure "$out"
+    printf '%s\n' "$out"
+    exit 1
+  fi
+
+  if [ "$pending_count" -eq 0 ]; then
+    checks_out=$(printf '%s' "$checks_json" | jq -c '[.[] | {name: .name, bucket: .bucket, link: .link}]')
+    out=$(jq -n --arg pr "$pr" --arg sha "$sha" --argjson checks "$checks_out" \
+      '{status: "pass", pr: $pr, sha: $sha, checks: $checks}')
+    printf '%s\n' "$out"
+    exit 0
+  fi
+
+  poll=$((poll + 1))
+  if [ "$poll" -ge "$max_polls" ]; then
+    pending=$(printf '%s' "$checks_json" | jq -c \
+      '[.[] | select(.bucket == "pending") | .name]')
+    out=$(jq -n --arg pr "$pr" --arg sha "$sha" --argjson pending "$pending" \
+      '{status: "timeout", pr: $pr, sha: $sha, pending: $pending}')
+    record_failure "$out"
+    printf '%s\n' "$out"
+    exit 3
+  fi
+  sleep "$interval"
+done
