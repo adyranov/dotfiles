@@ -218,6 +218,12 @@ load 'render-helper'
   grep -qF 'scripts/ship-app archive <reviewer-id>' "$file" \
     || fail "the reviewer's thread is not archived after its verdict"
 
+  # After the CI wait, merged post-gate repair workers and superseded ticket
+  # attempts are archived too; archive safely keeps unmerged branches and
+  # dirty worktrees.
+  grep -qF 'scripts/ship-app archive <id> --worktree <path> --branch <name> --base <integration branch>' "$file" \
+    || fail "post-gate repairs and superseded attempts are not archived after the wait"
+
   # The read-only threads run in the Lane workspace: no throwaway branch.
   grep -qF "this Lane's workspace" "$file" \
     || fail "the read-only threads do not run in the Lane workspace"
