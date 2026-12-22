@@ -23,9 +23,8 @@ die() {
   exit 1
 }
 
-# The launcher is one self-contained script: the shared container/WSL
-# detection is a template partial (.chezmoi.yaml.tmpl reads the same one),
-# and every launch phase below is inline.
+# The shared container/WSL detection is a template partial
+# (.chezmoi.yaml.tmpl reads the same one).
 {{ includeTemplate "base/helpers/container-detect" }}
 # Harness metadata dispatch and the env layer every launch mode shares.
 
@@ -409,12 +408,6 @@ verify_guardrails() {
     die "Guardrail missing: $dcg_dir/guard-core.mjs (run chezmoi apply)"
   "$harness_guards_fn" "$dcg_dir"
 }
-
-# Per-harness argv rewriting: the LAUNCH_ARGV the entry point hands to
-# `set --` after harness_args_fn runs.
-
-# The rewritten argv a harness's args function hands back: a function's
-# `set --` would only rewrite the function's own positional parameters.
 
 # Inject read-only guardrails via CLI flags (skipped for utility subcommands
 # that do not start a session); ~/.config/dcg/ is read-only inside nono, so they
