@@ -211,6 +211,13 @@ load 'render-helper'
   grep -qF 'stays unarchived with its worktree intact' "$file" \
     || fail "a failed or blocked ticket is archived anyway"
 
+  # The read-only threads are archived too, bare: they own no worktree or
+  # branch, so every thread of the run leaves the sidebar cleanly.
+  grep -qF 'scripts/ship-app archive <checker-id>' "$file" \
+    || fail "the checker's thread is not archived after its verdict"
+  grep -qF 'scripts/ship-app archive <reviewer-id>' "$file" \
+    || fail "the reviewer's thread is not archived after its verdict"
+
   # The read-only threads run in the Lane workspace: no throwaway branch.
   grep -qF "this Lane's workspace" "$file" \
     || fail "the read-only threads do not run in the Lane workspace"

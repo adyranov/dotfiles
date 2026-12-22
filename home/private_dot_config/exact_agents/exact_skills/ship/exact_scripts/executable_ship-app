@@ -254,7 +254,11 @@ spawn_thread() {
       # that ref, so the thread knows its target without a context file.
       case $role in
       checker | reviewer)
-        [ -z "$base" ] || printf 'Target ref: %s\n' "$base"
+        [ -z "$base" ] || {
+          printf 'Target ref: %s\n' "$base"
+          # shellcheck disable=SC2016 # the backticks are literal prompt text, not shell substitution
+          printf 'The working tree is not this ref; read files with `git show <ref>:<path>`.\n'
+        }
         ;;
       esac
     } >"$prompt_file"

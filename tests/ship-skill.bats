@@ -379,6 +379,10 @@ ticket body line'
   [ "$status" -eq 0 ] || fail "the checker spawn failed: $output"
   ship_log_has "Target ref: target-feature/03" \
     || fail "the checker prompt names no target ref: $(cat "$BATS_TEST_TMPDIR/app.log")"
+  ship_log_has 'The working tree is not this ref; read files with `git show <ref>:<path>`.' \
+    || fail "the checker prompt does not warn that the working tree is not the ref: $(cat "$BATS_TEST_TMPDIR/app.log")"
+  ship_log_has "--permission-mode auto" \
+    || fail "the checker thread does not run in bb's tightest unattended mode: $(cat "$BATS_TEST_TMPDIR/app.log")"
 
   # A reviewer on the gated sha names the sha the same way.
   ship_clear_log
@@ -387,6 +391,10 @@ ticket body line'
   [ "$status" -eq 0 ] || fail "the reviewer spawn failed: $output"
   ship_log_has "Target ref: $sha" \
     || fail "the reviewer prompt names no target ref: $(cat "$BATS_TEST_TMPDIR/app.log")"
+  ship_log_has 'The working tree is not this ref; read files with `git show <ref>:<path>`.' \
+    || fail "the reviewer prompt does not warn that the working tree is not the ref: $(cat "$BATS_TEST_TMPDIR/app.log")"
+  ship_log_has "--permission-mode auto" \
+    || fail "the reviewer thread does not run in bb's tightest unattended mode: $(cat "$BATS_TEST_TMPDIR/app.log")"
 
   # A worker's --base is the integration branch, not the thread's target:
   # its prompt names no target ref.
@@ -394,6 +402,8 @@ ticket body line'
   ship_app spawn --role worker --ticket "$ticket" --spec "$spec" --base feat/x
   [ "$status" -eq 0 ] || fail "the worker spawn failed: $output"
   ! ship_log_has "Target ref:" || fail "a worker prompt names a target ref: $(cat "$BATS_TEST_TMPDIR/app.log")"
+  ship_log_has "--permission-mode full" \
+    || fail "the writer thread does not run at full permissions: $(cat "$BATS_TEST_TMPDIR/app.log")"
 
   # Paseo pins the caller workspace for a read-only role even when the spawn
   # names no base ref at all.
