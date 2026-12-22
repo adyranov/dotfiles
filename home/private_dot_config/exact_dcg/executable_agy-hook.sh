@@ -1,29 +1,12 @@
 #!/usr/bin/env bash
-# agy ignores the exit status of a PreToolUse hook - it fails open - so a missing runtime
-# or a crashing guard must print the deny verdict itself and still exit 0.
+# agy hook wrapper: the shared dispatcher owns the fail-closed contract;
+# a copied wrapper without it still denies, because agy fails open on a hook
+# error and ignores the exit status.
 set -euo pipefail
-
-deny() {
-  printf '{"decision":"deny","reason":"%s"}\n' "$1"
-  exit 0
-}
-
-# The node lookup is shared with the other hook wrappers; a wrapper whose
-# helper file is missing degrades to PATH and still fails closed.
-node=""
-lib="${BASH_SOURCE[0]%/*}/lib-node.sh"
-if [ -r "$lib" ]; then
+dir="${BASH_SOURCE[0]%/*}"
+if [ -r "$dir/dcg-hook.sh" ]; then
   # shellcheck source=/dev/null
-  . "$lib"
-else
-  node="$(command -v node || true)"
+  . "$dir/dcg-hook.sh" agy
 fi
-if [ ! -x "$node" ]; then
-  deny "Blocked by DCG: node missing (the agy guard cannot run; fail-closed)"
-fi
-
-if ! out="$(env -u NODE_OPTIONS "$node" "${BASH_SOURCE[0]%/*}/agy-guard.mjs")"; then
-  deny "Blocked by DCG: the agy guard exited without a verdict (fail-closed)"
-fi
-[ -z "$out" ] || printf '%s\n' "$out"
+printf '{"decision":"deny","reason":"Blocked by DCG: the dcg hook dispatcher is missing (fail-closed)"}\n'
 exit 0

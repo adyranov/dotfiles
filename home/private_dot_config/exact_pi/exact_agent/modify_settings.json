@@ -2,24 +2,14 @@
 {{- /* pi settings.json: every managed key replaces the runtime's. The shared base
   holds what every host sets; the rest is derived from the host's accounts, and a
   key no account declares is unset first so a stale value cannot survive an
-  apply. Patched in place so the runtime's own keys keep their formatting, and each
-  unset is guarded because a JSONC remove on an absent path errors. */ -}}
+  apply. The patch partial owns the hujson mechanics; each unset is guarded
+  because a JSONC remove on an absent path errors. */ -}}
 {{- $root := . -}}
-{{- /* hujson keeps the original whitespace, so a fresh document starts from a
-  multi-line skeleton and ends through toPrettyJson: hujson's own formatter indents
-  with tabs and pads values into columns, which is not what a fresh file should look
-  like. An existing file is emitted untouched. */ -}}
-{{- $fresh := true -}}
-{{- $doc := "{\n}\n" -}}
-{{- if and (hasKey .chezmoi "stdin") (not (empty (trim .chezmoi.stdin))) -}}{{- $doc = .chezmoi.stdin -}}{{- $fresh = false -}}{{- end -}}
-{{- $jsonc := parseJsonc $doc -}}
-{{- $plain := fromJsonc $doc | default dict -}}
+{{- $ops := list -}}
 {{- range $key := list "bashMode" "cacheWarming" "compaction" "defaultModel" "defaultProvider" "defaultThinkingLevel" "enableInstallTelemetry" "enabledModels" "notices" "packages" "powerline" "theme" "warnings" -}}
-{{-   if hasKey $plain $key -}}{{- $jsonc = removeValueAtPathJsonc (printf "/%s" $key) $jsonc -}}{{- end -}}
+{{-   $ops = append $ops (dict "op" "removeIfPresent" "key" $key) -}}
 {{- end -}}
-{{- range $key, $value := includeTemplate "ai/pi/settings.json" . | fromJson -}}
-{{-   $jsonc = addValueAtPathJsonc (printf "/%s" $key) $value $jsonc -}}
-{{- end -}}
+{{- $ops = append $ops (dict "op" "setManaged" "template" "ai/pi/settings.json") -}}
 
 {{- /* The tuning account is the first listed one pi can run: a Claude-only
   account has no pi lane, so it is skipped. A host listing none sets no tuning
@@ -37,12 +27,12 @@
   and `/preset` is how a pi session switches. */ -}}
 {{- $default := includeTemplate "ai/role-model" (dict "root" $root "harness" "pi" "role" "orchestrator") | mustFromJson -}}
 {{- with get $default "model" -}}
-{{-   $jsonc = addValueAtPathJsonc "/defaultProvider" (first (splitList "/" .)) $jsonc -}}
-{{-   $jsonc = addValueAtPathJsonc "/defaultModel" (join "/" (rest (splitList "/" .))) $jsonc -}}
+{{-   $ops = append $ops (dict "op" "set" "key" "defaultProvider" "value" (first (splitList "/" .))) -}}
+{{-   $ops = append $ops (dict "op" "set" "key" "defaultModel" "value" (join "/" (rest (splitList "/" .)))) -}}
 {{- end -}}
-{{- with get $default "effort" -}}{{- $jsonc = addValueAtPathJsonc "/defaultThinkingLevel" . $jsonc -}}{{- end -}}
-{{- with get $tuning "cache_warming" -}}{{- $jsonc = addValueAtPathJsonc "/cacheWarming" . $jsonc -}}{{- end -}}
-{{- with get $tuning "notices" -}}{{- $jsonc = addValueAtPathJsonc "/notices" . $jsonc -}}{{- end -}}
+{{- with get $default "effort" -}}{{- $ops = append $ops (dict "op" "set" "key" "defaultThinkingLevel" "value" .) -}}{{- end -}}
+{{- with get $tuning "cache_warming" -}}{{- $ops = append $ops (dict "op" "set" "key" "cacheWarming" "value" .) -}}{{- end -}}
+{{- with get $tuning "notices" -}}{{- $ops = append $ops (dict "op" "set" "key" "notices" "value" .) -}}{{- end -}}
 
 {{- /* Compaction reserves: every distinct model this host's pi mapping names, at
   the reserve its own account was tuned with — the reserve is per account, so a
@@ -69,7 +59,7 @@
 {{-     end -}}
 {{-   end -}}
 {{- end -}}
-{{- $jsonc = addValueAtPathJsonc "/compaction" (dict "modelOverrides" $overrides) $jsonc -}}
+{{- $ops = append $ops (dict "op" "set" "key" "compaction" "value" (dict "modelOverrides" $overrides)) -}}
 
 {{- /* Every listed account's selectable models, in list order: an
   OpenAI-compatible account's own entries, anyone else's enabled_models, and a
@@ -95,7 +85,7 @@
 {{-     $models = append $models (printf "local/%s" $m.id) -}}
 {{-   end -}}
 {{- end -}}
-{{- $jsonc = addValueAtPathJsonc "/enabledModels" (uniq $models) $jsonc -}}
+{{- $ops = append $ops (dict "op" "set" "key" "enabledModels" "value" (uniq $models)) -}}
 
 {{- /* Role packages first, then the ones an account brings with it, then the
   packages every host loads. ponytail's package spec is the library entry's. */ -}}
@@ -110,5 +100,5 @@
 {{- $packages = append $packages (dict "extensions" (list) "skills" (list) "source" $ponytailPackage) -}}
 {{- $packages = append $packages (dict "extensions" (list) "source" "npm:pi-lens") -}}
 {{- $packages = append $packages (dict "extensions" (list) "source" "npm:pi-web-access") -}}
-{{- $jsonc = addValueAtPathJsonc "/packages" $packages $jsonc -}}
-{{- if $fresh -}}{{- fromJsonc (printf "%v" $jsonc) | toPrettyJson -}}{{- else -}}{{- $jsonc -}}{{- end -}}
+{{- $ops = append $ops (dict "op" "set" "key" "packages" "value" $packages) -}}
+{{- includeTemplate "base/jsonc/patch" (dict "root" $root "ops" $ops) -}}

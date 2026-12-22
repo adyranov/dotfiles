@@ -552,6 +552,7 @@ bats_require_minimum_version 1.5.0
   printf '// guard\n' >"$fake_cfg/dcg/claude-guard.mjs"
   printf '{}\n' >"$fake_cfg/dcg/claude-settings.json"
   install -m 755 "$REPO_ROOT/home/private_dot_config/exact_dcg/executable_claude-hook.sh" "$fake_cfg/dcg/claude-hook.sh"
+  install -m 644 "$REPO_ROOT/home/private_dot_config/exact_dcg/dcg-hook.sh" "$fake_cfg/dcg/dcg-hook.sh"
 
   # $1 is the PATH the launcher sees; the rest is its argv. The launcher execs
   # claude, so a stub stands in for it.
@@ -669,6 +670,7 @@ bats_require_minimum_version 1.5.0
   printf '// guard\n' >"$fake_cfg/dcg/claude-guard.mjs"
   printf '{}\n' >"$fake_cfg/dcg/claude-settings.json"
   install -m 755 "$REPO_ROOT/home/private_dot_config/exact_dcg/executable_claude-hook.sh" "$fake_cfg/dcg/claude-hook.sh"
+  install -m 644 "$REPO_ROOT/home/private_dot_config/exact_dcg/dcg-hook.sh" "$fake_cfg/dcg/dcg-hook.sh"
   printf '{"hooks":{"PreToolUse":[{"hooks":[{"command":"\"$HOME/.config/dcg/claude-hook.sh\""}]}]}}\n' >"$fake_cfg/claude/settings.json"
 
   # A PATH holding only the named commands, so the startup check meets its gap.
@@ -867,6 +869,7 @@ launcher_fixture() {
   printf '// guard\n' >"$fake_cfg/dcg/claude-guard.mjs"
   printf '{"sandbox":{"enabled":false}}\n' >"$fake_cfg/dcg/claude-settings.json"
   install -m 755 "$REPO_ROOT/home/private_dot_config/exact_dcg/executable_claude-hook.sh" "$fake_cfg/dcg/claude-hook.sh"
+  install -m 644 "$REPO_ROOT/home/private_dot_config/exact_dcg/dcg-hook.sh" "$fake_cfg/dcg/dcg-hook.sh"
   # No claude-managed.json here, so the guardrail fallback probe reads this file.
   printf '{"hooks":{"PreToolUse":[{"hooks":[{"command":"%s"}]}]}}\n' \
     "$fake_cfg/dcg/claude-hook.sh" >"$fake_cfg/claude/settings.json"

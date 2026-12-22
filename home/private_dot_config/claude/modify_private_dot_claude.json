@@ -1,40 +1,50 @@
 {{- /* chezmoi:modify-template */ -}}
 {{- /* Claude Code $CLAUDE_CONFIG_DIR/.claude.json: resets user mcpServers to the
       catalog selection and clears per-project MCP/allowedTools while keeping OAuth & trust.
-      Patched in place so everything else, including the OAuth account, stays byte-identical;
-      project keys are filesystem paths, so their `/` is escaped per RFC 6901. */ -}}
-{{- /* hujson keeps the original whitespace, so a fresh document starts from a
-  multi-line skeleton and ends through toPrettyJson: hujson's own formatter indents
-  with tabs and pads values into columns, which is not what a fresh file should look
-  like. An existing file is emitted untouched. */ -}}
-{{- $fresh := true -}}
-{{- $doc := "{\n}\n" -}}
-{{- if and (hasKey .chezmoi "stdin") (not (empty (trim .chezmoi.stdin))) -}}{{- $doc = .chezmoi.stdin -}}{{- $fresh = false -}}{{- end -}}
-{{- $plain := fromJsonc $doc -}}
-{{- if not (kindIs "map" $plain) -}}{{- fail ".claude.json must contain a JSON object" -}}{{- end -}}
-{{- $jsonc := parseJsonc $doc -}}
+      The patch partial owns the hujson mechanics. The stored document is read here
+      because both managed writes fire only when they differ: a value that already
+      matches is left alone, because hujson writes a set value on one compact line,
+      which Claude re-indents on its next save, so re-setting it on every apply
+      would show a diff forever. */ -}}
+{{- $root := . -}}
+{{- $plain := dict -}}
+{{- if and (hasKey .chezmoi "stdin") (not (empty (trim .chezmoi.stdin))) -}}
+{{-   $plain = fromJsonc .chezmoi.stdin | default dict -}}
+{{- end -}}
+{{- if not (kindIs "map" $plain) -}}
+{{-   fail ".claude.json must contain a JSON object" -}}
+{{- end -}}
+{{- $ops := list -}}
+{{- /* The patch partial addresses top-level keys, so the per-project clears
+      rebuild the whole projects map and set it once: a project key is a
+      filesystem path, which rides in as a plain JSON key, never a pointer. */ -}}
+{{- if kindIs "map" (get $plain "projects") -}}
+{{-   $projects := dict -}}
+{{-   $changed := false -}}
+{{-   range $name, $proj := get $plain "projects" -}}
+{{-     if kindIs "map" $proj -}}
+{{-       $copy := deepCopy $proj -}}
+{{-       range $key, $empty := dict "mcpServers" (dict) "enabledMcpjsonServers" (list) "allowedTools" (list) -}}
+{{-         if ne (toJson (get $proj $key)) (toJson $empty) -}}
+{{-           $_ := set $copy $key $empty -}}
+{{-           $changed = true -}}
+{{-         end -}}
+{{-       end -}}
+{{-       $_ := set $projects $name $copy -}}
+{{-     else -}}
+{{-       $_ := set $projects $name $proj -}}
+{{-     end -}}
+{{-   end -}}
+{{-   if $changed -}}
+{{-     $ops = append $ops (dict "op" "set" "key" "projects" "value" $projects) -}}
+{{-   end -}}
+{{- end -}}
 {{- $mcpServers := dict -}}
 {{- range $name := (.ai.agents.claude.mcp_servers | default list) -}}
 {{-   $srv := index $.ai.mcp.servers $name -}}
 {{-   $_ := set $mcpServers $name (dict "args" (get $srv "args" | default list) "command" $srv.command "type" "stdio") -}}
 {{- end -}}
-{{- if kindIs "map" (get $plain "projects") -}}
-{{-   range $name, $proj := get $plain "projects" -}}
-{{-     if kindIs "map" $proj -}}
-{{-       $path := printf "/projects/%s" ($name | replace "~" "~0" | replace "/" "~1") -}}
-{{-       range $key, $empty := dict "mcpServers" (dict) "enabledMcpjsonServers" (list) "allowedTools" (list) -}}
-{{-         if ne (toJson (get $proj $key)) (toJson $empty) -}}
-{{-           $jsonc = addValueAtPathJsonc (printf "%s/%s" $path $key) $empty $jsonc -}}
-{{-         end -}}
-{{-       end -}}
-{{-     end -}}
-{{-   end -}}
-{{- end -}}
-{{- /* A value that already matches is left alone: hujson writes a set value on one
-      compact line, which Claude re-indents on its next save, so re-setting it on
-      every apply would show a diff forever. toJson sorts keys, so the comparison
-      ignores key order. */ -}}
 {{- if ne (toJson (get $plain "mcpServers")) (toJson $mcpServers) -}}
-{{-   $jsonc = addValueAtPathJsonc "/mcpServers" $mcpServers $jsonc -}}
+{{-   $ops = append $ops (dict "op" "set" "key" "mcpServers" "value" $mcpServers) -}}
 {{- end -}}
-{{- if $fresh -}}{{- fromJsonc (printf "%v" $jsonc) | toPrettyJson -}}{{- else -}}{{- $jsonc -}}{{- end -}}
+{{- includeTemplate "base/jsonc/patch" (dict "root" $root "ops" $ops) -}}

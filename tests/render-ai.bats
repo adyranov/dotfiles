@@ -500,16 +500,16 @@ PY
 
   # Each no-daemon refusal prints a start command: Paseo's is confirmed against its
   # CLI, bb's is whatever `bb --help` names rather than a guessed verb.
-  grep -Fq 'paseo daemon start' "$ship/scripts/apps/executable_paseo.sh" \
+  grep -Fq 'paseo daemon start' "$ship/exact_scripts/apps/executable_paseo.sh" \
     || fail "the paseo adapter does not print Paseo's start command"
-  grep -Fq 'bb --help' "$ship/scripts/apps/executable_bb.sh" \
+  grep -Fq 'bb --help' "$ship/exact_scripts/apps/executable_bb.sh" \
     || fail "the bb adapter does not point at the verb bb --help names"
 
   # Both Paseo (0.21.1 rejects --output-schema with --no-wait) and bb fold the
   # schema into the prompt.
-  grep -Fq 'Reply with exactly this JSON' "$ship/scripts/apps/executable_paseo.sh" \
+  grep -Fq 'Reply with exactly this JSON' "$ship/exact_scripts/apps/executable_paseo.sh" \
     || fail "the paseo adapter does not fold the schema into the prompt"
-  grep -Fq 'Reply with exactly this JSON' "$ship/scripts/apps/executable_bb.sh" \
+  grep -Fq 'Reply with exactly this JSON' "$ship/exact_scripts/apps/executable_bb.sh" \
     || fail "the bb adapter does not fold the schema into the prompt"
 }
 

@@ -1,22 +1,12 @@
 #!/usr/bin/env bash
-# Claude blocks only on exit 2, so a missing node or a crashing guard must exit 2 too.
+# Claude hook wrapper: the shared dispatcher owns the fail-closed contract;
+# a copied wrapper without it still fails closed, because Claude blocks only
+# on exit 2.
 set -euo pipefail
-
-# The node lookup is shared with the other hook wrappers; a wrapper whose
-# helper file is missing degrades to PATH and still fails closed.
-node=""
-lib="${BASH_SOURCE[0]%/*}/lib-node.sh"
-if [ -r "$lib" ]; then
+dir="${BASH_SOURCE[0]%/*}"
+if [ -r "$dir/dcg-hook.sh" ]; then
   # shellcheck source=/dev/null
-  . "$lib"
-else
-  node="$(command -v node || true)"
+  . "$dir/dcg-hook.sh" claude
 fi
-if [ ! -x "$node" ]; then
-  printf 'Blocked by DCG: node missing\n' >&2
-  exit 2
-fi
-
-if ! env -u NODE_OPTIONS "$node" "${BASH_SOURCE[0]%/*}/claude-guard.mjs"; then
-  exit 2
-fi
+printf 'Blocked by DCG: the dcg hook dispatcher is missing\n' >&2
+exit 2

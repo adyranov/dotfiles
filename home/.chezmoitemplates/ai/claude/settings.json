@@ -9,35 +9,15 @@
 {{- $ponytailRepo := lower (index .ai.libraries.repositories "ponytail" "repo") -}}
 {{- $sandbox := dict "enabled" false -}}
 {{- if eq (dig "host" "distro" "family" "" .) "darwin" -}}
-{{- /* The read-deny floor is derived, never duplicated: every other harness's
-  config root (agent_base.deny_roots, minus claude's own), the shared sandbox
-  deny list, and the claude-only extras in sandbox.toml. */ -}}
-{{-   $denyRead := list -}}
-{{-   range $owner, $list := dig "ai" "sandbox" "agent_base" "deny_roots" dict . -}}
-{{-     if ne $owner "claude" -}}
-{{-       range $p := $list -}}
-{{-         $denyRead = append $denyRead (ternary (printf "%s/%s" $home (trimPrefix "~/" $p)) $p (hasPrefix "~/" $p)) -}}
-{{-       end -}}
-{{-     end -}}
-{{-   end -}}
-{{-   range $p := dig "ai" "sandbox" "deny" list . -}}
-{{-     $denyRead = append $denyRead (ternary (printf "%s/%s" $home (trimPrefix "~/" $p)) $p (hasPrefix "~/" $p)) -}}
-{{-   end -}}
-{{-   range $p := dig "ai" "sandbox" "claude_builtin" "deny_read" list . -}}
-{{-     $denyRead = append $denyRead (ternary (printf "%s/%s" $home (trimPrefix "~/" $p)) $p (hasPrefix "~/" $p)) -}}
-{{-   end -}}
-{{- /* The egress list is flattened here as base/ai/sandbox/render-profile does it;
-  this file must stay single-level, and tests/render-sandbox.bats holds the two equal. */ -}}
-{{-   $hosts := list -}}
-{{-   range $_, $list := (index .ai.sandbox "allow_domain" | default dict) -}}{{- $hosts = concat $hosts $list -}}{{- end -}}
-{{-   with (dig "agents" "claude" dict .ai.sandbox) -}}{{- $hosts = concat $hosts (index . "allow_domain" | default list) -}}{{- end -}}
-{{-   range $id := dig "host" "ai_accounts" list $ -}}
-{{-     with get (index $.ai.providers $id | default dict) "base_url" -}}
-{{-       $hosts = append $hosts (regexReplaceAll "^(?:[A-Za-z][A-Za-z0-9+.-]*://)?([^/:]+).*$" . "${1}") -}}
-{{-     end -}}
-{{-   end -}}
-{{-   $domains := $hosts | uniq | sortAlpha -}}
-{{-   $sandbox = dict "allowUnsandboxedCommands" true "autoAllowBashIfSandboxed" true "enabled" true "failIfUnavailable" true "filesystem" (dict "denyRead" ($denyRead | uniq | sortAlpha)) "network" (dict "allowedDomains" $domains) -}}
+{{- /* The read-deny floor and the egress list are derived through the shared
+  sandbox partials, never duplicated: every other harness's config root (minus
+  claude's own), the shared sandbox deny list, and the claude-only extras in
+  sandbox.toml; the egress floor plus claude's own list and each listed
+  account's endpoint host. tests/render-sandbox.bats holds the two renderers
+  equal. */ -}}
+{{-   $denyRead := includeTemplate "base/ai/sandbox/deny-paths" (dict "root" . "exclude" "claude" "extra" (dig "ai" "sandbox" "claude_builtin" "deny_read" list .) "include_shared" true) | mustFromJson -}}
+{{-   $domains := includeTemplate "base/ai/sandbox/allow-domains" (dict "root" . "agent" "claude") | mustFromJson -}}
+{{-   $sandbox = dict "allowUnsandboxedCommands" true "autoAllowBashIfSandboxed" true "enabled" true "failIfUnavailable" true "filesystem" (dict "denyRead" $denyRead) "network" (dict "allowedDomains" $domains) -}}
 {{- end -}}
 {{- $autoMode := dict "allow" (list "$defaults") "environment" (list "$defaults") -}}
 {{- if eq (dig "host" "distro" "family" "" .) "darwin" -}}
