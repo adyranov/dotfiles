@@ -1,0 +1,340 @@
+#!/usr/bin/env sh
+# ship-state — the Run Ledger of a ship run: one crash-resumable JSON file at
+# <git-common-dir>/ship-runs/<run-id>.json, written atomically (temp file +
+# rename inside this script, so no partial write ever lands on the ledger and
+# no new nono grant is needed: the common git dir is already granted). The
+# ledger carries the run metadata ship-preflight printed, one entry per ticket
+# (status pending|running|checked|merged|blocked, thread, worktree, branch,
+# attempts, resolved Blocked by), and the run's stages (Gate SHA/exit,
+# Reviewer verdict, PR URL). `show`/`resume` print the current wave and the
+# next ready actions, so an interrupted run picks up where it stopped.
+set -eu
+
+die() {
+  printf 'ship-state: %s\n' "$*" >&2
+  exit 1
+}
+
+now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
+
+valid_run_id() {
+  case $1 in
+  "" | . | ..) return 1 ;;
+  *[!A-Za-z0-9._-]*) return 1 ;;
+  esac
+  return 0
+}
+
+verb=${1:-}
+[ -n "$verb" ] ||
+  die "usage: ship-state <init|show|resume|set-ticket|set-stage|finish> <run-id> [...]"
+shift
+
+case $verb in
+init)
+  run_id=${1:-}
+  [ -n "$run_id" ] || die "init needs a run id"
+  shift
+  preflight_file=""
+  force=0
+  while [ $# -gt 0 ]; do
+    case $1 in
+    --preflight)
+      [ $# -ge 2 ] || die "--preflight needs a file"
+      preflight_file=$2
+      shift 2
+      ;;
+    --force)
+      force=1
+      shift
+      ;;
+    *) die "init: unknown option $1" ;;
+    esac
+  done
+
+  valid_run_id "$run_id" || die "init: '$run_id' is not a usable run id"
+
+  if [ -n "$preflight_file" ]; then
+    [ -f "$preflight_file" ] || die "init: no preflight JSON at $preflight_file"
+    preflight=$(cat "$preflight_file")
+  else
+    preflight=$(cat)
+  fi
+  printf '%s' "$preflight" |
+    jq -e 'type == "object" and (.tickets | type) == "array" and (.root | type) == "string"' \
+      >/dev/null 2>&1 ||
+    die "init: the preflight JSON carries no tickets array and no root"
+  root=$(printf '%s' "$preflight" | jq -r '.root')
+  [ -d "$root/issues" ] || die "init: no issues directory at $root/issues"
+
+  # The Blocked by graph is resolved once, at init, and frozen into the ledger:
+  # a resumed run never re-reads the tickets to learn its own wave order.
+  # One line per ticket, tab-separated: id, comma-joined resolved dependencies.
+  deps=$(
+    awk '
+      FNR == 1 {
+        file = FILENAME
+        id = file; sub(/.*\//, "", id); sub(/[^0-9].*$/, "", id)
+        n++
+        ids[n] = id; title[n] = ""; blocked[n] = ""
+        next
+      }
+      /^# / && title[n] == "" {
+        line = $0; sub(/^# [0-9]+:[[:space:]]*/, "", line); title[n] = line
+      }
+      tolower($0) ~ /^\*\*blocked by:/ || tolower($0) ~ /^blocked by:/ {
+        value = $0; sub(/^[^:]*:[[:space:]]*/, "", value)
+        sub(/^\*\*[[:space:]]*/, "", value); sub(/\*\*$/, "", value)
+        blocked[n] = value
+      }
+      END {
+        for (i = 1; i <= n; i++) {
+          norm = tolower(title[i]); gsub(/[ \t]+/, " ", norm); gsub(/^ | $/, "", norm)
+          if (norm != "") tmap[norm] = ids[i]
+        }
+        for (i = 1; i <= n; i++) {
+          m = split(blocked[i], toks, ",")
+          list = ""
+          for (j = 1; j <= m; j++) {
+            tok = toks[j]; gsub(/^[ \t]+/, "", tok); gsub(/[ \t]+$/, "", tok)
+            if (tok == "" || tok == "None" || tok == "None (can start immediately)") continue
+            if (tok ~ /^[0-9]+$/) {
+              dep = ""
+              for (k = 1; k <= n; k++) if (ids[k] + 0 == tok + 0) dep = ids[k]
+              tok = (dep == "" ? tok : dep)
+            } else {
+              norm = tolower(tok); gsub(/[ \t]+/, " ", norm); gsub(/^ | $/, "", norm)
+              if (norm in tmap) tok = tmap[norm]
+            }
+            list = list (list == "" ? "" : ",") tok
+          }
+          print ids[i] "\t" list
+        }
+      }
+    ' "$root"/issues/*.md
+  )
+
+  common_dir=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) ||
+    die "init: not inside a git repository"
+  runs_dir=$common_dir/ship-runs
+  ledger=$runs_dir/$run_id.json
+  if [ -e "$ledger" ] && [ "$force" -eq 0 ]; then
+    die "init: run $run_id already has a ledger at $ledger; pass --force to replace it"
+  fi
+  mkdir -p "$runs_dir" || die "init: cannot create $runs_dir"
+
+  tickets_json=$(printf '%s' "$preflight" | jq -c '.tickets')
+  entries=[]
+  for tid in $(printf '%s' "$tickets_json" | jq -r '.[]'); do
+    dep_list=$(printf '%s\n' "$deps" | awk -F '\t' -v id="$tid" '$1 == id { print $2; exit }')
+    entries=$(printf '%s' "$entries" | jq -c --arg id "$tid" --arg deps "$dep_list" \
+      '. + [{id: $id, status: "pending",
+              blocked_by: ($deps | split(",") | map(select(length > 0))),
+              thread: "", worktree: "", branch: "", attempts: 0}]')
+  done
+
+  ts=$(now)
+  printf '%s' "$preflight" |
+    jq -c --arg run_id "$run_id" --arg ts "$ts" --argjson tickets "$entries" \
+      '{run_id: $run_id, status: "running", created_at: $ts, updated_at: $ts,
+        feature: .feature, root: .root, spec: .spec, base: .base, gate: .gate,
+        branch: .branch, tickets: $tickets,
+        stages: {gate_sha: "", gate_exit: null, reviewer_verdict: "", pr_url: ""}}' \
+      >"$ledger.tmp.$$" || die "init: cannot write the ledger"
+  mv -f -- "$ledger.tmp.$$" "$ledger" || die "init: cannot move the ledger into place"
+  printf '%s\n' "$ledger"
+  ;;
+show | resume)
+  run_id=${1:-}
+  [ -n "$run_id" ] || die "$verb needs a run id"
+  shift
+  as_json=0
+  while [ $# -gt 0 ]; do
+    case $1 in
+    --json)
+      as_json=1
+      shift
+      ;;
+    *) die "$verb: unknown option $1" ;;
+    esac
+  done
+  valid_run_id "$run_id" || die "$verb: '$run_id' is not a usable run id"
+  common_dir=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) ||
+    die "$verb: not inside a git repository"
+  ledger=$common_dir/ship-runs/$run_id.json
+  [ -f "$ledger" ] || die "$verb: no ledger for run $run_id at $ledger"
+  if [ "$as_json" -eq 1 ]; then
+    cat "$ledger"
+    exit 0
+  fi
+  # The ready set: pending tickets whose every dependency already reads
+  # merged or checked. A dependency the ledger does not know keeps a ticket
+  # off the list rather than guessing it is done.
+  jq -r '
+    def by_id: reduce .tickets[] as $t ({}; .[$t.id] = $t);
+    (by_id) as $m |
+    "run \(.run_id) — \(.status) — feature \(.feature) — base \(.base) — branch \(.branch)",
+    "gate: \(.gate)",
+    "tickets:",
+    (.tickets[] |
+      "  \(.id) \(.status)" +
+      (if (.blocked_by | length) > 0 then " (blocked by \(.blocked_by | join(",")))" else "" end) +
+      (if .thread != "" then " thread=\(.thread)" else "" end) +
+      (if .worktree != "" then " worktree=\(.worktree)" else "" end) +
+      (if .branch != "" then " branch=\(.branch)" else "" end) +
+      (if .attempts > 0 then " attempts=\(.attempts)" else "" end)),
+    "stages: gate_sha=\(.stages.gate_sha) gate_exit=\(.stages.gate_exit) reviewer=\(.stages.reviewer_verdict) pr=\(.stages.pr_url)",
+    "next: " + (
+      [.tickets[] | select(.status == "pending") |
+        select([.blocked_by[] as $d | ($m[$d] // {status: "missing"}).status] |
+          all(. == "merged" or . == "checked")) | .id] |
+      if length == 0 then "(none)" else join(" ") end)
+  ' "$ledger"
+  ;;
+set-ticket)
+  run_id=${1:-}
+  [ -n "$run_id" ] || die "set-ticket needs a run id"
+  shift
+  ticket_id=${1:-}
+  [ -n "$ticket_id" ] || die "set-ticket needs a ticket id"
+  shift
+  status=""
+  thread=""
+  worktree=""
+  branch=""
+  attempts=""
+  while [ $# -gt 0 ]; do
+    case $1 in
+    --status)
+      [ $# -ge 2 ] || die "--status needs a value"
+      status=$2
+      shift 2
+      ;;
+    --thread)
+      [ $# -ge 2 ] || die "--thread needs a value"
+      thread=$2
+      shift 2
+      ;;
+    --worktree)
+      [ $# -ge 2 ] || die "--worktree needs a value"
+      worktree=$2
+      shift 2
+      ;;
+    --branch)
+      [ $# -ge 2 ] || die "--branch needs a value"
+      branch=$2
+      shift 2
+      ;;
+    --attempts)
+      [ $# -ge 2 ] || die "--attempts needs a value"
+      attempts=$2
+      shift 2
+      ;;
+    *) die "set-ticket: unknown option $1" ;;
+    esac
+  done
+  case $status in
+  "" | pending | running | checked | merged | blocked) ;;
+  *) die "set-ticket: status '$status' is not pending|running|checked|merged|blocked" ;;
+  esac
+  if [ -n "$attempts" ]; then
+    case $attempts in *[!0-9]*) die "set-ticket: --attempts needs a number" ;; esac
+  fi
+  valid_run_id "$run_id" || die "set-ticket: '$run_id' is not a usable run id"
+  common_dir=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) ||
+    die "set-ticket: not inside a git repository"
+  ledger=$common_dir/ship-runs/$run_id.json
+  [ -f "$ledger" ] || die "set-ticket: no ledger for run $run_id at $ledger"
+  jq -e --arg id "$ticket_id" 'any(.tickets[]; .id == $id)' "$ledger" >/dev/null ||
+    die "set-ticket: run $run_id carries no ticket $ticket_id"
+
+  patch='{}'
+  [ -z "$status" ] || patch=$(printf '%s' "$patch" | jq -c --arg s "$status" '. + {status: $s}')
+  [ -z "$thread" ] || patch=$(printf '%s' "$patch" | jq -c --arg t "$thread" '. + {thread: $t}')
+  [ -z "$worktree" ] || patch=$(printf '%s' "$patch" | jq -c --arg w "$worktree" '. + {worktree: $w}')
+  [ -z "$branch" ] || patch=$(printf '%s' "$patch" | jq -c --arg b "$branch" '. + {branch: $b}')
+  [ -z "$attempts" ] || patch=$(printf '%s' "$patch" | jq -c --argjson a "$attempts" '. + {attempts: $a}')
+
+  ts=$(now)
+  jq -c --arg id "$ticket_id" --argjson patch "$patch" --arg now "$ts" \
+    '.tickets |= map(if .id == $id then . * $patch else . end) | .updated_at = $now' \
+    "$ledger" >"$ledger.tmp.$$" || die "set-ticket: cannot write the ledger"
+  mv -f -- "$ledger.tmp.$$" "$ledger" || die "set-ticket: cannot move the ledger into place"
+  ;;
+set-stage)
+  run_id=${1:-}
+  [ -n "$run_id" ] || die "set-stage needs a run id"
+  shift
+  gate_sha=""
+  gate_exit=""
+  verdict=""
+  pr_url=""
+  while [ $# -gt 0 ]; do
+    case $1 in
+    --gate-sha)
+      [ $# -ge 2 ] || die "--gate-sha needs a value"
+      gate_sha=$2
+      shift 2
+      ;;
+    --gate-exit)
+      [ $# -ge 2 ] || die "--gate-exit needs a value"
+      gate_exit=$2
+      shift 2
+      ;;
+    --reviewer-verdict)
+      [ $# -ge 2 ] || die "--reviewer-verdict needs a value"
+      verdict=$2
+      shift 2
+      ;;
+    --pr-url)
+      [ $# -ge 2 ] || die "--pr-url needs a value"
+      pr_url=$2
+      shift 2
+      ;;
+    *) die "set-stage: unknown option $1" ;;
+    esac
+  done
+  if [ -n "$gate_exit" ]; then
+    case $gate_exit in *[!0-9]*) die "set-stage: --gate-exit needs a number" ;; esac
+  fi
+  case $verdict in
+  "" | pass | block) ;;
+  *) die "set-stage: verdict '$verdict' is not pass|block" ;;
+  esac
+  valid_run_id "$run_id" || die "set-stage: '$run_id' is not a usable run id"
+  common_dir=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) ||
+    die "set-stage: not inside a git repository"
+  ledger=$common_dir/ship-runs/$run_id.json
+  [ -f "$ledger" ] || die "set-stage: no ledger for run $run_id at $ledger"
+
+  patch='{}'
+  [ -z "$gate_sha" ] || patch=$(printf '%s' "$patch" | jq -c --arg s "$gate_sha" '. + {gate_sha: $s}')
+  [ -z "$gate_exit" ] || patch=$(printf '%s' "$patch" | jq -c --argjson e "$gate_exit" '. + {gate_exit: $e}')
+  [ -z "$verdict" ] || patch=$(printf '%s' "$patch" | jq -c --arg v "$verdict" '. + {reviewer_verdict: $v}')
+  [ -z "$pr_url" ] || patch=$(printf '%s' "$patch" | jq -c --arg u "$pr_url" '. + {pr_url: $u}')
+
+  ts=$(now)
+  jq -c --argjson patch "$patch" --arg now "$ts" \
+    '.stages |= (. * $patch) | .updated_at = $now' \
+    "$ledger" >"$ledger.tmp.$$" || die "set-stage: cannot write the ledger"
+  mv -f -- "$ledger.tmp.$$" "$ledger" || die "set-stage: cannot move the ledger into place"
+  ;;
+finish)
+  run_id=${1:-}
+  [ -n "$run_id" ] || die "finish needs a run id"
+  shift
+  [ $# -eq 0 ] || die "finish takes no options"
+  valid_run_id "$run_id" || die "finish: '$run_id' is not a usable run id"
+  common_dir=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) ||
+    die "finish: not inside a git repository"
+  ledger=$common_dir/ship-runs/$run_id.json
+  [ -f "$ledger" ] || die "finish: no ledger for run $run_id at $ledger"
+  ts=$(now)
+  jq -c --arg now "$ts" '.status = "finished" | .updated_at = $now' \
+    "$ledger" >"$ledger.tmp.$$" || die "finish: cannot write the ledger"
+  mv -f -- "$ledger.tmp.$$" "$ledger" || die "finish: cannot move the ledger into place"
+  ;;
+*)
+  die "unknown verb '$verb'"
+  ;;
+esac

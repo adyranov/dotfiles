@@ -3,8 +3,9 @@
 # first thread starts. Validates <root>/spec.md, <root>/issues/*.md, the
 # "Blocked by" DAG (unknown tokens and cycles refused), every "Tools:" spec
 # through `mise where`, a non-primary Lane checkout, the integration branch,
-# the base branch, the base's `Gate:` line and `gh auth status`. On success it
-# prints one structured JSON summary and exits 0; every refusal names its
+# the base branch, the base's `Gate:` line, an early `ship-app detect` and
+# `gh auth status`. On success it prints one structured JSON summary and
+# exits 0; every refusal names its
 # reason on stderr and exits 1.
 set -eu
 
@@ -35,6 +36,21 @@ done
 # shellcheck disable=SC1007 # CDPATH= guards the cd, as in ship-app
 root=$(CDPATH= cd -- "$root" && pwd) || die "cannot read the feature directory $root"
 feature=${root##*/}
+
+# The control app answers before anything else runs: a stopped or conflicting
+# daemon fails the run fast, not after the spec and the graph are checked.
+# shellcheck disable=SC1007 # CDPATH= guards the cd, as in ship-app
+here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+ship_app=""
+for cand in "$here/ship-app" "$here/executable_ship-app"; do
+  [ -f "$cand" ] && {
+    ship_app=$cand
+    break
+  }
+done
+[ -n "$ship_app" ] || die "no ship-app beside $0"
+err=$("$ship_app" detect 2>&1) ||
+  die "ship-app detect fails: ${err:-no control app answers; start one and retry}"
 
 [ -f "$root/spec.md" ] || die "no spec at $root/spec.md"
 [ -d "$root/issues" ] || die "no issues directory at $root/issues"
