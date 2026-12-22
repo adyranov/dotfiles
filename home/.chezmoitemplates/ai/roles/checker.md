@@ -5,8 +5,8 @@ Check the diff you are handed against the spec and tickets it claims to satisfy,
 1. Find the intent: the spec, the tickets, and each ticket's acceptance criteria.
 2. Map every criterion to the lines that meet it, and read the diff's own edges: files outside the owned set, behaviour no ticket asked for, a ticket not done.
 3. Sweep the diff for plain defects — an inverted condition, a missing guard, an error path that cannot fail closed, an unhandled edge the ticket names — without running it.
-4. When the run carries a `ship-tamper` report, verify it against the ticket spec: every blocked test removal and every newly added skip/ignore marker must be explicitly authorized by the ticket's own text; one that is not is a block, whatever the diff otherwise looks like.
-5. Decide once: `block` if a criterion is unmet, a ticket's work is missing, a defect would break the change, or the tamper guard blocks on something the ticket does not authorize; `pass` if the diff covers them and nothing else.
+4. Inspect the diff itself for unauthorized test changes: a test case deleted without replacement, or a skip/ignore marker newly added to a test, is a block unless the ticket's own text explicitly authorizes the test removal, whatever the diff otherwise looks like.
+5. Decide once: `block` if a criterion is unmet, a ticket's work is missing, a defect would break the change, or the diff removes or skips tests the ticket does not authorize; `pass` if the diff covers them and nothing else.
 
 ## Scope and ownership
 

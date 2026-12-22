@@ -3,14 +3,10 @@
 # <sha>, so the gate judges the gated commit and nothing else. The command is
 # --gate when given (the line read once from the base branch), else the Gate:
 # line of <base>:AGENTS.md, --base defaulting to the repository's default
-# branch. It verifies the checked-out SHA, runs the deterministic tamper
-# guard (ship-tamper) over <tamper base>..<sha> — --tamper-base, else
-# --base, else the default branch; --allow-test-removal authorizes test
-# removals there — captures the gate's exact exit code and a bounded tail of
-# its stderr, removes the worktree, and prints one JSON summary
-# {sha, gate, exit, tamper, stderr} as the only stdout line. It exits with
-# the gate's own code, or 3 when the gate passed but the tamper guard
-# blocked. Internal failures exit 2 with the reason on stderr.
+# branch. It verifies the checked-out SHA, captures the gate's exact exit code
+# and a bounded tail of its stderr, removes the worktree, and prints one JSON
+# summary {sha, gate, exit, stderr} as the only stdout line, exiting with the
+# gate's own code. Internal failures exit 2 with the reason on stderr.
 set -eu
 
 die() {
@@ -21,8 +17,6 @@ die() {
 sha=""
 opt_gate=""
 opt_base=""
-opt_tamper_base=""
-opt_allow_removal=0
 while [ $# -gt 0 ]; do
   case $1 in
   --gate)
@@ -35,15 +29,6 @@ while [ $# -gt 0 ]; do
     opt_base=$2
     shift 2
     ;;
-  --tamper-base)
-    [ $# -ge 2 ] || die "--tamper-base needs a ref"
-    opt_tamper_base=$2
-    shift 2
-    ;;
-  --allow-test-removal)
-    opt_allow_removal=1
-    shift
-    ;;
   --*) die "unknown option $1" ;;
   *)
     [ -z "$sha" ] || die "unexpected argument $1"
@@ -52,7 +37,7 @@ while [ $# -gt 0 ]; do
     ;;
   esac
 done
-[ -n "$sha" ] || die "usage: ship-gate <sha> [--gate <command> [--base <branch>]] [--tamper-base <ref>] [--allow-test-removal]"
+[ -n "$sha" ] || die "usage: ship-gate <sha> [--gate <command> [--base <branch>]]"
 
 # Every git command runs from the caller's worktree, never with -C pointing
 # at the primary checkout: a sandbox (nono) denies the primary working tree
@@ -62,51 +47,15 @@ git rev-parse --show-toplevel >/dev/null 2>&1 ||
 sha=$(git rev-parse --verify --quiet "$sha^{commit}") ||
   die "no commit at the sha"
 
-# The tamper guard scans <tamper base>..<sha>: the explicit --tamper-base,
-# else --base, else the repository's default branch. No resolvable ref skips
-# the scan and the summary carries tamper: null.
-tamper_base=$opt_tamper_base
-[ -n "$tamper_base" ] || tamper_base=$opt_base
-if [ -z "$tamper_base" ]; then
-  tamper_base=$(git symbolic-ref --short -q refs/remotes/origin/HEAD 2>/dev/null | sed 's|^origin/||') || tamper_base=""
-fi
-
 gate=$opt_gate
 if [ -z "$gate" ]; then
   base=$opt_base
-  [ -n "$base" ] || base=$tamper_base
-  [ -n "$base" ] || die "cannot determine the default branch; name the gate with --gate or the base with --base"
+  if [ -z "$base" ]; then
+    base=$(git symbolic-ref --short -q refs/remotes/origin/HEAD 2>/dev/null | sed 's|^origin/||') || base=""
+    [ -n "$base" ] || die "cannot determine the default branch; name the gate with --gate or the base with --base"
+  fi
   gate=$(git show "$base:AGENTS.md" 2>/dev/null | awk '/^Gate: /{sub(/^Gate: /, ""); print; exit}')
   [ -n "$gate" ] || die "the base's AGENTS.md carries no 'Gate: <command>' line"
-fi
-
-tamper_json=null
-tamper_status=skipped
-if [ -n "$tamper_base" ]; then
-  # shellcheck disable=SC1007
-  here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-  tamper=""
-  for candidate in "$here/ship-tamper" "$here/executable_ship-tamper"; do
-    if [ -x "$candidate" ]; then
-      tamper=$candidate
-      break
-    fi
-  done
-  [ -n "$tamper" ] || die "no ship-tamper beside ship-gate"
-  set +e
-  if [ "$opt_allow_removal" -eq 1 ]; then
-    tamper_out=$("$tamper" "$tamper_base" "$sha" --allow-test-removal)
-  else
-    tamper_out=$("$tamper" "$tamper_base" "$sha")
-  fi
-  tamper_rc=$?
-  set -eu
-  # ship-tamper exits 0 (pass) or 1 (block); anything else is an internal
-  # failure, and a guard that cannot evaluate fails closed.
-  [ "$tamper_rc" -le 1 ] || die "ship-tamper failed with exit $tamper_rc"
-  tamper_json=$(printf '%s\n' "$tamper_out" | jq -e . 2>/dev/null) ||
-    die "ship-tamper printed no JSON summary"
-  tamper_status=$(printf '%s\n' "$tamper_json" | jq -r .status)
 fi
 
 scratch=$(mktemp -d "${TMPDIR:-/tmp}/ship-gate.XXXXXX") || die "cannot create a scratch directory"
@@ -149,10 +98,7 @@ set -eu
 tail -c 65536 "$out_file" >"$out_file.tail" 2>/dev/null || : >"$out_file.tail"
 
 jq -n --arg sha "$sha" --arg gate "$gate" --argjson exit "$gate_exit" \
-  --argjson tamper "$tamper_json" \
   --rawfile stderr "$out_file.tail" \
-  '{sha: $sha, gate: $gate, exit: $exit, tamper: $tamper, stderr: $stderr}'
+  '{sha: $sha, gate: $gate, exit: $exit, stderr: $stderr}'
 
-[ "$gate_exit" -ne 0 ] && exit "$gate_exit"
-[ "$tamper_status" = block ] && exit 3
-exit 0
+exit "$gate_exit"

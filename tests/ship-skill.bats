@@ -1198,6 +1198,22 @@ Tools: aqua/some/tool@1.0, npm:other@2
 }
 
 # bats test_tags=slow
+@test "ship-gate exports MISE_TRUSTED_CONFIG_PATHS at its own detached worktree" {
+  ship_lane_repo >/dev/null
+  cd "$BATS_TEST_TMPDIR/lanerepo"
+  local sha
+  sha=$(git rev-parse HEAD)
+
+  # The gate command runs with MISE_TRUSTED_CONFIG_PATHS aimed at its own
+  # detached worktree, the verified sha's checkout.
+  run "$SHIP_GATE" "$sha" \
+    --gate 'test -f "$MISE_TRUSTED_CONFIG_PATHS/.git" && echo trusted-worktree-ok || echo trusted-worktree-missing'
+  [ "$status" -eq 0 ] || fail "the gate failed: $output"
+  [[ "$(jq -r .stderr <<<"$output")" == *trusted-worktree-ok* ]] ||
+    fail "the gate worktree is not trusted: $output"
+}
+
+# bats test_tags=slow
 @test "ship-gate keeps the JSON summary its only stdout line when the gate is noisy" {
   ship_lane_repo >/dev/null
   cd "$BATS_TEST_TMPDIR/lanerepo"
@@ -1290,7 +1306,7 @@ exec \"$(command -v git)\" \"\$@\""
   grep -qF 'scripts/ship-gate' "$file" || fail "the gate is not delegated"
   grep -qF '{feature, root, spec, tickets_glob, base, gate, branch, tickets}' "$file" \
     || fail "the preflight JSON summary is not named"
-  grep -qF '{sha, gate, exit, tamper, stderr}' "$file" || fail "the gate JSON summary is not named"
+  grep -qF '{sha, gate, exit, stderr}' "$file" || fail "the gate JSON summary is not named"
   # The manual forms the scripts replaced are gone.
   ! grep -qF 'git worktree add --detach <gate worktree>' "$file" \
     || fail "the manual gate worktree block survived"

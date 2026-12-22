@@ -3,15 +3,12 @@
 
 load 'helper'
 
-# The ship v3 core: the crash-resumable Run Ledger (ship-state), the orphan
-# Thread/worktree reaper (ship-reap), the archive verb, and the zero-worktree
-# read-only spawns. Everything runs from the source tree, like the other suites.
+# The ship-app verbs the v3 engine keeps after the review: the archive verb,
+# the zero-worktree read-only spawns, and the final-assistant-text extraction.
+# Everything runs from the source tree, like the other suites.
 
 SHIP_DIR="$REPO_ROOT/home/private_dot_config/exact_agents/exact_skills/ship"
-SHIP_SCRIPTS="$SHIP_DIR/exact_scripts"
-SHIP_DISPATCHER="$SHIP_SCRIPTS/executable_ship-app"
-SHIP_STATE="$SHIP_SCRIPTS/executable_ship-state"
-SHIP_REAP="$SHIP_SCRIPTS/executable_ship-reap"
+SHIP_DISPATCHER="$SHIP_DIR/exact_scripts/executable_ship-app"
 
 # Write a fixture file without a redirect onto a variable path.
 ship_write() { printf '%s\n' "$2" | tee "$1" >/dev/null; }
@@ -70,148 +67,6 @@ ticket body line'
   ship_write "$BATS_TEST_TMPDIR/roles/checker.md" 'CHECKER BRIEF BODY'
   ship_write "$BATS_TEST_TMPDIR/roles/reviewer.md" 'REVIEWER BRIEF BODY'
   printf '%s\n%s\n' "$feature/issues/03-exa.md" "$feature/spec.md"
-}
-
-# A repo whose issues dir feeds `ship-state init`; prints the repo path and
-# writes the preflight JSON beside it.
-ship_ledger_repo() {
-  local repo="$BATS_TEST_TMPDIR/ledgerrepo"
-  mkdir -p "$repo/issues"
-  git -C "$repo" init -q -b main
-  git -C "$repo" config user.email ship@example.invalid
-  git -C "$repo" config user.name ship
-  ship_write "$repo/AGENTS.md" '# Repo
-
-Gate: mise run check'
-  ship_write "$repo/issues/01-a.md" '# 01: A
-
-Blocked by: None (can start immediately)
-
-- [ ] one'
-  ship_write "$repo/issues/02-b.md" '# 02: B
-
-Blocked by: 01
-
-- [ ] two'
-  ship_write "$repo/issues/03-c.md" '# 03: C
-
-Blocked by: 02
-
-- [ ] three'
-  git -C "$repo" add -A
-  git -C "$repo" commit -qm base
-  jq -n --arg root "$repo" \
-    '{feature: "my-feature", root: $root, spec: ($root + "/spec.md"),
-      tickets_glob: ($root + "/issues/*.md"), base: "main",
-      gate: "mise run check", branch: "feat/my-feature",
-      tickets: ["01", "02", "03"]}' >"$BATS_TEST_TMPDIR/preflight.json"
-  printf '%s\n' "$repo"
-}
-
-ship_ledger() { printf '%s\n' "$(git -C "$1" rev-parse --absolute-git-dir)/ship-runs/r1.json"; }
-
-@test "ship-state init builds the ledger and show prints the wave and the next ready actions" {
-  local repo
-  repo="$(ship_ledger_repo)"
-  cd "$repo"
-
-  run "$SHIP_STATE" init r1 --preflight "$BATS_TEST_TMPDIR/preflight.json"
-  [ "$status" -eq 0 ] || fail "init failed: $output"
-  local ledger
-  ledger="$(ship_ledger "$repo")"
-  [ -f "$ledger" ] || fail "no ledger at $ledger"
-  [ "$(jq -r .status "$ledger")" = "running" ] || fail "the run is not running: $output"
-  [ "$(jq -r '.tickets[0].status' "$ledger")" = "pending" ] || fail "ticket 01 is not pending"
-  [ "$(jq -r '.tickets[1].blocked_by[0]' "$ledger")" = "01" ] ||
-    fail "ticket 02 does not record its dependency on 01"
-
-  run "$SHIP_STATE" show r1
-  [ "$status" -eq 0 ] || fail "show failed: $output"
-  grep -qx "next: 01" <<<"$output" || fail "the next ready action is not 01: $output"
-  grep -qx "  02 pending (blocked by 01)" <<<"$output" ||
-    fail "the wave does not show 02 waiting on 01: $output"
-
-  # A second init refuses to clobber the run; --force replaces it.
-  run "$SHIP_STATE" init r1 --preflight "$BATS_TEST_TMPDIR/preflight.json"
-  [ "$status" -ne 0 ] || fail "init clobbered an existing ledger: $output"
-  [[ "$output" == *"--force"* ]] || fail "the refusal does not name --force: $output"
-  run "$SHIP_STATE" init r1 --preflight "$BATS_TEST_TMPDIR/preflight.json" --force
-  [ "$status" -eq 0 ] || fail "init --force failed: $output"
-}
-
-@test "ship-state records ticket and stage transitions, and finish closes the run" {
-  local repo
-  repo="$(ship_ledger_repo)"
-  cd "$repo"
-  local ledger
-  "$SHIP_STATE" init r1 --preflight "$BATS_TEST_TMPDIR/preflight.json" >/dev/null
-  ledger="$(ship_ledger "$repo")"
-
-  "$SHIP_STATE" set-ticket r1 01 --status running --thread t-1 \
-    --branch my-feature/01 --worktree "$BATS_TEST_TMPDIR/wt01" --attempts 1
-  [ "$(jq -r '.tickets[0] | .status + " " + .thread + " " + .branch + " " + (.attempts | tostring)' "$ledger")" \
-    = "running t-1 my-feature/01 1" ] || fail "the ticket transition was not recorded: $(jq -c '.tickets[0]' "$ledger")"
-  [ "$(jq -r '.tickets[0].worktree' "$ledger")" = "$BATS_TEST_TMPDIR/wt01" ] ||
-    fail "the worktree was not recorded"
-
-  "$SHIP_STATE" set-stage r1 --gate-sha 0123456789abcdef0123456789abcdef01234567 \
-    --gate-exit 0 --reviewer-verdict pass --pr-url https://example.invalid/pr/1
-  [ "$(jq -r '.stages.gate_sha' "$ledger")" = "0123456789abcdef0123456789abcdef01234567" ] ||
-    fail "the gate sha was not recorded"
-  [ "$(jq -r '.stages.gate_exit' "$ledger")" = "0" ] || fail "the gate exit was not recorded"
-  [ "$(jq -r '.stages.reviewer_verdict' "$ledger")" = "pass" ] || fail "the verdict was not recorded"
-  [ "$(jq -r '.stages.pr_url' "$ledger")" = "https://example.invalid/pr/1" ] ||
-    fail "the PR url was not recorded"
-
-  # With 01 merged, 02 becomes the next ready action.
-  "$SHIP_STATE" set-ticket r1 01 --status merged
-  run "$SHIP_STATE" show r1
-  [ "$status" -eq 0 ] || fail "show failed: $output"
-  grep -qx "next: 02" <<<"$output" || fail "02 did not become ready after 01 merged: $output"
-
-  "$SHIP_STATE" finish r1
-  [ "$(jq -r .status "$ledger")" = "finished" ] || fail "finish did not close the run"
-
-  # A bad status, an unknown ticket and a non-numeric attempt count are refused.
-  run "$SHIP_STATE" set-ticket r1 02 --status bogus
-  [ "$status" -ne 0 ] || fail "a bogus status was accepted: $output"
-  run "$SHIP_STATE" set-ticket r1 99 --status pending
-  [ "$status" -ne 0 ] || fail "an unknown ticket was accepted: $output"
-  run "$SHIP_STATE" set-ticket r1 02 --attempts x
-  [ "$status" -ne 0 ] || fail "a non-numeric attempt count was accepted: $output"
-  run "$SHIP_STATE" set-stage r1 --reviewer-verdict maybe
-  [ "$status" -ne 0 ] || fail "a bogus verdict was accepted: $output"
-}
-
-@test "ship-state resumes a run after a simulated crash and ignores a stale temp file" {
-  local repo
-  repo="$(ship_ledger_repo)"
-  cd "$repo"
-  local ledger gitdir
-  "$SHIP_STATE" init r1 --preflight "$BATS_TEST_TMPDIR/preflight.json" >/dev/null
-  ledger="$(ship_ledger "$repo")"
-  gitdir="$(git -C "$repo" rev-parse --absolute-git-dir)"
-
-  # The run dies mid-wave: 01 is running and nothing else is recorded.
-  "$SHIP_STATE" set-ticket r1 01 --status running --thread t-1 --attempts 1
-  # A crash between the temp write and the rename leaves a stale temp file
-  # beside the ledger; the ledger itself is never half-written.
-  ship_write "$gitdir/ship-runs/.r1.json.tmp.4242" 'partial json'
-
-  run "$SHIP_STATE" show r1
-  [ "$status" -eq 0 ] || fail "show failed after the crash: $output"
-  jq -e . "$ledger" >/dev/null || fail "the ledger is not valid JSON after the crash"
-  [ "$(jq -r '.tickets[0].status' "$ledger")" = "running" ] ||
-    fail "the mid-wave state was lost: $(jq -c '.tickets[0]' "$ledger")"
-  grep -qx "  01 running thread=t-1 attempts=1" <<<"$output" ||
-    fail "the resume does not show the running ticket: $output"
-  grep -qx "next: (none)" <<<"$output" || fail "02 is not waiting on 01: $output"
-
-  # The wave continues where it stopped.
-  "$SHIP_STATE" set-ticket r1 01 --status merged
-  run "$SHIP_STATE" resume r1
-  [ "$status" -eq 0 ] || fail "resume failed: $output"
-  grep -qx "next: 02" <<<"$output" || fail "the resumed run does not offer 02: $output"
 }
 
 @test "the paseo checker and reviewer spawns run in the caller workspace, zero worktrees" {
@@ -355,72 +210,4 @@ ship_archive_repo() {
   ship_app archive bstub-9 --worktree "$BATS_TEST_TMPDIR/wt-dirty"
   [ "$status" -ne 0 ] || fail "archive exited 0 with no worktree to check: $output"
   ! ship_log_has "thread archive" || fail "the adapter was called unchecked: $(cat "$BATS_TEST_TMPDIR/app.log")"
-}
-
-# bats test_tags=slow
-@test "ship-reap archives orphaned threads and safe worktrees, and --purge hard-deletes" {
-  ship_stub_bin
-  local repo
-  repo="$(ship_ledger_repo)"
-  cd "$repo"
-  local ledger
-  "$SHIP_STATE" init r1 --preflight "$BATS_TEST_TMPDIR/preflight.json" >/dev/null
-  ledger="$(ship_ledger "$repo")"
-
-  # Ticket 01 merged cleanly and its thread was already archived; ticket 02
-  # is running with a clean worktree on a branch merged into main, and ticket
-  # 03 is running with a dirty worktree.
-  git -C "$repo" worktree add -q -b my-feature/02 "$BATS_TEST_TMPDIR/wt-02"
-  ship_write "$BATS_TEST_TMPDIR/wt-02/w.txt" wip
-  git -C "$BATS_TEST_TMPDIR/wt-02" add w.txt
-  git -C "$BATS_TEST_TMPDIR/wt-02" commit -qm wip
-  git -C "$repo" merge -q --no-ff my-feature/02 -m "merge 02" || fail "the fixture merge failed"
-  git -C "$repo" worktree add -q -b my-feature/03 "$BATS_TEST_TMPDIR/wt-03"
-  ship_write "$BATS_TEST_TMPDIR/wt-03/d.txt" uncommitted work
-  "$SHIP_STATE" set-ticket r1 01 --status merged --thread t-1
-  "$SHIP_STATE" set-ticket r1 02 --status running --thread t-2 \
-    --branch my-feature/02 --worktree "$BATS_TEST_TMPDIR/wt-02"
-  "$SHIP_STATE" set-ticket r1 03 --status running --thread t-3 \
-    --branch my-feature/03 --worktree "$BATS_TEST_TMPDIR/wt-03"
-
-  # A mock ship-app records every call instead of touching a daemon.
-  ship_write "$BATS_TEST_TMPDIR/bin/ship-app" '#!/bin/sh
-printf "ship-app %s\n" "$*" >>"$SHIP_STUB_LOG"
-exit 0'
-  chmod +x "$BATS_TEST_TMPDIR/bin/ship-app"
-  export SHIP_APP_BIN="$BATS_TEST_TMPDIR/bin/ship-app" SHIP_STUB_LOG="$BATS_TEST_TMPDIR/app.log"
-
-  run "$SHIP_REAP" --run r1
-  [ "$status" -eq 0 ] || fail "the reap failed: $output"
-  ship_log_has "ship-app stop t-2" || fail "the orphaned thread was not stopped: $(cat "$BATS_TEST_TMPDIR/app.log")"
-  ship_log_has "ship-app archive t-2" || fail "the orphaned thread was not archived: $(cat "$BATS_TEST_TMPDIR/app.log")"
-  ship_log_has "ship-app archive t-3" || fail "the blocked thread was not archived: $(cat "$BATS_TEST_TMPDIR/app.log")"
-  ! ship_log_has "ship-app archive t-1" || fail "a merged ticket's thread was reaped: $(cat "$BATS_TEST_TMPDIR/app.log")"
-  [ ! -e "$BATS_TEST_TMPDIR/wt-02" ] || fail "the clean merged worktree survived the reap"
-  ! git -C "$repo" show-ref --verify --quiet refs/heads/my-feature/02 \
-    || fail "the merged branch survived the reap"
-  [ -f "$BATS_TEST_TMPDIR/wt-03/d.txt" ] || fail "the dirty worktree was destroyed without --force"
-
-  # --purge hard-deletes the threads instead of archiving them.
-  rm -f "$BATS_TEST_TMPDIR/app.log"
-  run "$SHIP_REAP" --run r1 --purge
-  [ "$status" -eq 0 ] || fail "the purge failed: $output"
-  ship_log_has "ship-app delete t-2" || fail "--purge did not hard-delete: $(cat "$BATS_TEST_TMPDIR/app.log")"
-  ship_log_has "ship-app delete t-3" || fail "--purge did not hard-delete t-3: $(cat "$BATS_TEST_TMPDIR/app.log")"
-  ! ship_log_has "ship-app archive" || fail "--purge still archived: $(cat "$BATS_TEST_TMPDIR/app.log")"
-
-  # --force removes the dirty worktree even without a merge.
-  rm -f "$BATS_TEST_TMPDIR/app.log"
-  run "$SHIP_REAP" --run r1 --force
-  [ "$status" -eq 0 ] || fail "the forced reap failed: $output"
-  [ ! -e "$BATS_TEST_TMPDIR/wt-03" ] || fail "--force did not remove the dirty worktree"
-
-  # A finished run is stale-free: --all skips it and reaps nothing.
-  "$SHIP_STATE" finish r1
-  rm -f "$BATS_TEST_TMPDIR/app.log"
-  run "$SHIP_REAP" --all
-  [ "$status" -eq 0 ] || fail "the --all reap failed: $output"
-  [ ! -s "$BATS_TEST_TMPDIR/app.log" ] ||
-    fail "a finished run was reaped: $(cat "$BATS_TEST_TMPDIR/app.log")"
-  [[ "$output" == *"no unfinished run ledgers"* ]] || fail "the empty reap reports nothing: $output"
 }
