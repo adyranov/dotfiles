@@ -287,15 +287,19 @@ spawn_thread() {
     "$adapter" spawn
 }
 
-# delete removes the thread through the adapter, then its worktree and — only
+# remove_thread serves delete (hard-remove) and archive (soft-delete: the
+# transcript stays, the active sidebar clears). It removes the thread through
+# the adapter, then its worktree and — only
 # when the branch is merged into the --base integration branch — the branch itself.
 # An unmerged branch is kept, a branch without --base is kept, and a worktree
 # git refuses to remove is kept with the command failing: leftovers are
 # reported, never forced. It never runs `git worktree prune`:
 # the app owns its own worktree records.
-delete_thread() {
+remove_thread() {
+  mode=$1
+  shift
   id=${1:-}
-  [ -n "$id" ] || die "delete needs a thread id"
+  [ -n "$id" ] || die "$mode needs a thread id"
   shift
   worktree=""
   branch=""
@@ -315,7 +319,7 @@ delete_thread() {
       shift 2
       ;;
     *)
-      die "delete: unknown option $1"
+      die "$mode: unknown option $1"
       ;;
     esac
   done
@@ -324,21 +328,21 @@ delete_thread() {
   if [ -n "$worktree" ]; then
     if [ -d "$worktree" ]; then
       # shellcheck disable=SC1007 # CDPATH= guards the cd, as at the top of this file
-      worktree=$(CDPATH= cd -- "$worktree" && pwd -P) || die "delete: cannot read $worktree"
+      worktree=$(CDPATH= cd -- "$worktree" && pwd -P) || die "$mode: cannot read $worktree"
       repo=$(git -C "$worktree" rev-parse --path-format=absolute --git-common-dir) ||
-        die "delete: $worktree is no git worktree"
-      list=$(git -C "$repo" worktree list --porcelain) || die "delete: cannot list the worktrees of $repo"
+        die "$mode: $worktree is no git worktree"
+      list=$(git -C "$repo" worktree list --porcelain) || die "$mode: cannot list the worktrees of $repo"
     else
       # A missing path may be a wrong one: the worktree holding --branch is
       # the thread's, and it is checked in its place. None found means
       # nothing proves the thread's work is safe, so nothing is removed; a
       # caller with no worktree to check omits --worktree.
-      list=$(git -C "$repo" worktree list --porcelain) || die "delete: cannot list the worktrees of $repo"
+      list=$(git -C "$repo" worktree list --porcelain) || die "$mode: cannot list the worktrees of $repo"
       found=""
       [ -z "$branch" ] || found=$(printf '%s\n' "$list" |
         awk -v b="branch refs/heads/$branch" '/^worktree /{ p = $0; sub(/^worktree /, "", p) } $0 == b { print p; exit }')
       [ -n "$found" ] ||
-        die "delete: kept thread $id${branch:+ and branch $branch}: no worktree at $worktree to check${branch:+, and none has $branch checked out}"
+        die "$mode: kept thread $id${branch:+ and branch $branch}: no worktree at $worktree to check${branch:+, and none has $branch checked out}"
       worktree=$found
     fi
     # Refused before the adapter is called: a dirty or locked worktree keeps
@@ -346,14 +350,14 @@ delete_thread() {
     # from git's record, so a locked entry whose directory is gone is refused.
     if printf '%s\n' "$list" |
       awk -v wt="$worktree" '/^worktree /{ p = $0; sub(/^worktree /, "", p) } p == wt && $1 == "locked" { f = 1 } END { exit !f }'; then
-      die "delete: kept worktree $worktree, its thread and its branch: the worktree is locked"
+      die "$mode: kept worktree $worktree, its thread and its branch: the worktree is locked"
     fi
     if [ -d "$worktree" ]; then
       # A status git cannot read is never taken for a clean one.
       dirty=$(git -C "$worktree" status --porcelain) ||
-        die "delete: kept worktree $worktree, its thread and its branch: git status failed"
+        die "$mode: kept worktree $worktree, its thread and its branch: git status failed"
       [ -z "$dirty" ] ||
-        die "delete: kept worktree $worktree, its thread and its branch: it carries uncommitted changes"
+        die "$mode: kept worktree $worktree, its thread and its branch: it carries uncommitted changes"
     fi
   fi
 
@@ -361,46 +365,46 @@ delete_thread() {
   # not go is reported while its thread and worktree still stand.
   sha=""
   if [ -n "$branch" ]; then
-    [ -n "$base" ] || die "delete: kept branch $branch: --base is required to judge whether it is merged"
+    [ -n "$base" ] || die "$mode: kept branch $branch: --base is required to judge whether it is merged"
     if sha=$(git -C "$repo" rev-parse --verify --quiet "refs/heads/$branch"); then
       if ! git -C "$repo" merge-base --is-ancestor "$sha" "$base"; then
         sha=""
-        printf 'ship-app: delete: kept branch %s: not merged into %s\n' "$branch" "$base" >&2
+        printf 'ship-app: %s: kept branch %s: not merged into %s\n' "$mode" "$branch" "$base" >&2
       fi
     else
       sha=""
     fi
   fi
 
-  "$adapter" delete "$id" || die "delete: the app refused to delete thread $id"
+  "$adapter" "$mode" "$id" || die "$mode: the app refused to $mode thread $id"
 
   # The app may already have removed the worktree with the thread: remove only
   # what still stands, so the branch cleanup below is never aborted. No force
   # flag: a refusal is a leftover to report, never work to discard.
   if [ -n "$worktree" ] && [ -d "$worktree" ]; then
     err=$(git -C "$repo" worktree remove "$worktree" 2>&1) ||
-      die "delete: kept worktree $worktree and its branch: $err"
+      die "$mode: kept worktree $worktree and its branch: $err"
   fi
 
   if [ -n "$sha" ]; then
     # update-ref consults no HEAD (git branch -d judges against the primary
     # checkout's), so it must refuse a branch checked out elsewhere itself; the
     # old value makes it a compare-and-swap against a branch moved since.
-    list=$(git -C "$repo" worktree list --porcelain) || die "delete: kept branch $branch: cannot list the worktrees of $repo"
+    list=$(git -C "$repo" worktree list --porcelain) || die "$mode: kept branch $branch: cannot list the worktrees of $repo"
     if printf '%s\n' "$list" | grep -qxF "branch refs/heads/$branch"; then
-      die "delete: kept branch $branch: it is checked out in another worktree"
+      die "$mode: kept branch $branch: it is checked out in another worktree"
     fi
     git -C "$repo" update-ref -d "refs/heads/$branch" "$sha" ||
-      die "delete: git refused to delete branch $branch"
+      die "$mode: git refused to delete branch $branch"
   fi
 }
 
 verb=${1:-}
-[ -n "$verb" ] || die "usage: ship-app <detect|spawn|model|wait|output|stop|delete|ask-parent> ..."
+[ -n "$verb" ] || die "usage: ship-app <detect|spawn|model|wait|output|stop|delete|archive|ask-parent> ..."
 shift
 
 case $verb in
-detect | spawn | model | wait | output | stop | delete | ask-parent) ;;
+detect | spawn | model | wait | output | stop | delete | archive | ask-parent) ;;
 *) die "unknown verb '$verb'" ;;
 esac
 
@@ -409,6 +413,7 @@ adapter=$(adapter_for "$app") || die "no adapter for $app"
 
 case $verb in
 spawn) spawn_thread "$@" ;;
-delete) delete_thread "$@" ;;
+delete) remove_thread delete "$@" ;;
+archive) remove_thread archive "$@" ;;
 *) exec "$adapter" "$verb" "$@" ;;
 esac
