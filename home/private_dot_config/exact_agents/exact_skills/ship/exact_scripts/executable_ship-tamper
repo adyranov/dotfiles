@@ -1,0 +1,116 @@
+#!/usr/bin/env sh
+# ship-tamper — the deterministic Tamper Guard of a ship run: it inspects
+# git diff <base>..<head> across test files (tests/**, *_test.*, *.test.*,
+# *.spec.*, *.bats) for test cases deleted without a matching replacement and
+# for skip/ignore markers newly added to them. It prints one JSON summary
+# {status, findings} as its only stdout line — status is "pass" or "block" —
+# and exits 0 on pass, 1 on block, 2 on an internal failure. A ticket that
+# explicitly authorizes removing tests authorizes it here with
+# --allow-test-removal; no flag softens a skip/ignore marker.
+set -eu
+
+die() {
+  printf 'ship-tamper: %s\n' "$*" >&2
+  exit 2
+}
+
+# A test-case declaration in one of the covered languages: Bats (@test),
+# Python (def test_), Go (func Test), JS/TS (it( / test(), Rust (#[test]).
+DECL_RE='@[[:space:]]*test([[:space:]]|\()|def[[:space:]]+test_|func[[:space:]]+Test|(^|[^A-Za-z0-9_])it\(|(^|[^A-Za-z0-9_])test\(|#\[[[:space:]]*test\]'
+# A skip/ignore marker newly written into a test: the Bats skip command,
+# Jest/Mocha .skip(, xit(, xtest(, the Rust #[ignore] attribute and the
+# pytest skip marker (skipif included as a prefix of skip).
+SKIP_RE='(^|[^A-Za-z0-9_])skip([[:space:](]|$)|\.skip\(|(^|[^A-Za-z0-9_])xit\(|(^|[^A-Za-z0-9_])xtest\(|#\[[[:space:]]*ignore\]|@pytest\.mark\.skip'
+
+allow_removal=0
+base=""
+head=""
+while [ $# -gt 0 ]; do
+  case $1 in
+  --allow-test-removal)
+    allow_removal=1
+    shift
+    ;;
+  --*) die "unknown option $1" ;;
+  *)
+    if [ -z "$base" ]; then
+      base=$1
+    elif [ -z "$head" ]; then
+      head=$1
+    else
+      die "unexpected argument $1"
+    fi
+    shift
+    ;;
+  esac
+done
+[ -n "$base" ] && [ -n "$head" ] ||
+  die "usage: ship-tamper <base> <head> [--allow-test-removal]"
+
+git rev-parse --verify --quiet "$base^{commit}" >/dev/null || die "no commit at $base"
+git rev-parse --verify --quiet "$head^{commit}" >/dev/null || die "no commit at $head"
+
+is_test_file() {
+  case $1 in
+  tests/* | *.bats | *_test.* | *.test.* | *.spec.*) return 0 ;;
+  esac
+  return 1
+}
+
+# Findings accumulate as TSV lines in a scratch file so the per-file loop may
+# run in a pipeline subshell; the status is derived from the file at the end.
+scratch=$(mktemp -d "${TMPDIR:-/tmp}/ship-tamper.XXXXXX") || die "cannot create a scratch directory"
+# shellcheck disable=SC2329 # invoked by the EXIT trap below
+cleanup() { rm -rf -- "$scratch"; }
+trap cleanup EXIT
+findings=$scratch/findings.tsv
+: >"$findings"
+
+add_finding() {
+  # file, kind, detail — sanitized to one TSV line, detail bounded.
+  printf '%s\t%s\t%s\n' "$1" "$2" \
+    "$(printf '%s' "$3" | tr '\t\n' '  ' | cut -c1-200)" >>"$findings"
+}
+
+count_decls() {
+  # stdin -> count of declaration lines; never fails on zero matches.
+  grep -cE "$DECL_RE" || true
+}
+
+git diff --name-only "$base" "$head" | while IFS= read -r file; do
+  is_test_file "$file" || continue
+  diff=$(git diff --no-color --no-ext-diff "$base" "$head" -- "$file")
+  removed=$(printf '%s\n' "$diff" | grep '^-' | grep -v '^---' || :)
+  added=$(printf '%s\n' "$diff" | grep '^+' | grep -v '^+++' || :)
+
+  removed_decls=$(printf '%s\n' "$removed" | grep -E "$DECL_RE" || :)
+  removed_n=$(printf '%s\n' "$removed_decls" | count_decls)
+  added_n=$(printf '%s\n' "$added" | count_decls)
+  if [ "$removed_n" -gt "$added_n" ] && [ "$allow_removal" -eq 0 ]; then
+    first=$(printf '%s\n' "$removed_decls" | head -1 | cut -c2- | sed 's/^[[:space:]]*//')
+    add_finding "$file" test-removal \
+      "$((removed_n - added_n)) test case(s) removed without replacement; first: $first"
+  fi
+
+  skips=$(printf '%s\n' "$added" | grep -E "$SKIP_RE" || :)
+  if [ -n "$skips" ]; then
+    skips_n=$(printf '%s\n' "$skips" | grep -cE "$SKIP_RE" || true)
+    first=$(printf '%s\n' "$skips" | head -1 | sed 's/^+//; s/^[[:space:]]*//')
+    add_finding "$file" skip-marker \
+      "$skips_n new skip/ignore marker(s); first: $first"
+  fi
+done
+
+if [ -s "$findings" ]; then
+  status=block
+else
+  status=pass
+fi
+
+jq -R -s --arg status "$status" '
+  [splits("\n") | select(length > 0) | split("\t") |
+    {file: .[0], kind: .[1], detail: .[2]}] |
+  {status: $status, findings: .}' <"$findings"
+
+[ "$status" = block ] && exit 1
+exit 0
