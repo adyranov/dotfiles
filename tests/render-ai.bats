@@ -1368,7 +1368,6 @@ for name, lib in skills.items():
     assert entry["exact"] is True, f"{name}: {entry}"
 # A group that loses its path would render flat and still pass the loop above.
 assert data[".config/agents/skills/to-spec"]["include"] == ["*/skills/engineering/to-spec/**"]
-assert data[".config/agents/skills/grill-me"]["include"] == ["*/skills/productivity/grill-me/**"]
 assert data[".config/agents/skills/karpathy-guidelines"]["stripComponents"] == 3
 assert data[".config/agents/skills/karpathy-guidelines"]["include"] == ["*/skills/karpathy-guidelines/**"]
 assert ".config/llama.cpp/qwen-froggeric.jinja" in data

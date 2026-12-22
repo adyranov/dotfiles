@@ -21,7 +21,6 @@ include = [
   "implement",
   "pr",
   "retro",
-  "setup-matt-pocock-skills",
   "tdd",
   "to-spec",
   "to-tickets"
@@ -30,7 +29,7 @@ path = "engineering"
 repository = "mattpocock"
 
 [ai.libraries.skills.mattpocock-productivity]
-include = ["grill-me", "grilling", "writing-for-agents"]
+include = ["grilling", "writing-for-agents"]
 path = "productivity"
 repository = "mattpocock"
 

@@ -325,6 +325,47 @@ EOF
   ! grep -q . "$out/linux.yaml" || fail "a Linux host rendered a colima template: $(cat "$out/linux.yaml")"
 }
 
+# The Rust LSP follows its toolchain like gopls follows golang, and the local
+# GGUF server only reaches a persistent llama.cpp host.
+# bats test_tags=slow
+@test "rust-analyzer and its Claude plugin follow the rust toolchain, and llamacpp only a persistent linux host" {
+  local cfg="$BATS_TEST_TMPDIR/rustgate-chezmoi.yaml" darwin_cfg="$BATS_TEST_TMPDIR/rustgate-darwin-chezmoi.yaml"
+  mkdir -p "$BATS_TEST_TMPDIR/home"
+  write_fixture_config "$cfg" amd64 '"ubuntu"' linux ubuntu
+  write_fixture_config "$darwin_cfg" arm64 '"darwin"'
+  walk() { # $1 config, $2 host override
+    chezmoi --config "$1" --source "$REPO_ROOT" --override-data "$2" \
+      execute-template <<'EOF'
+{{ includeTemplate "base/packages/walk" (dict "root" .) }}
+EOF
+  }
+  local count
+  count="$(walk "$cfg" '{"toolchains":{"ai":true,"rust":true}}' | jq '[.[] | select(.id == "rust-analyzer")] | length')"
+  [ "$count" = 1 ] || fail "a rust host lost the rust-analyzer package"
+  count="$(walk "$cfg" '{"toolchains":{"ai":true,"rust":false}}' | jq '[.[] | select(.id == "rust-analyzer")] | length')"
+  [ "$count" = 0 ] || fail "a host without the rust toolchain still gets rust-analyzer"
+  count="$(walk "$cfg" '{"toolchains":{"ai":true}}' | jq '[.[] | select(.id == "llamacpp")] | length')"
+  [ "$count" = 1 ] || fail "a persistent linux host lost llamacpp"
+  count="$(walk "$cfg" '{"host":{"type":"ephemeral"},"toolchains":{"ai":true}}' | jq '[.[] | select(.id == "llamacpp")] | length')"
+  [ "$count" = 0 ] || fail "an ephemeral host still gets llamacpp"
+  count="$(walk "$darwin_cfg" '{"toolchains":{"ai":true}}' | jq '[.[] | select(.id == "llamacpp")] | length')"
+  [ "$count" = 0 ] || fail "a darwin host still gets llamacpp (oMLX serves Apple Silicon, brew the rest)"
+
+  local out="$BATS_TEST_TMPDIR/rustgate-settings" flag
+  mkdir -p "$out"
+  for flag in true false; do
+    render_with_data "$REPO_ROOT/home/.chezmoitemplates/ai/claude/settings.json" "$out/settings-$flag.json" \
+      "{\"toolchains\":{\"claude\":true,\"rust\":$flag}}"
+    if [ "$flag" = true ]; then
+      jq -e '.enabledPlugins["rust-analyzer-lsp@claude-plugins-official"] == true' "$out/settings-$flag.json" >/dev/null \
+        || fail "the rust-analyzer plugin is not enabled on a rust host"
+    else
+      jq -e '.enabledPlugins | has("rust-analyzer-lsp@claude-plugins-official") | not' "$out/settings-$flag.json" >/dev/null \
+        || fail "the rust-analyzer plugin is enabled without the rust toolchain"
+    fi
+  done
+}
+
 # bats test_tags=slow
 @test "the corporate CA bundle, the Java trust and the Colima CA provision render only on a flagged host" {
   local out="$BATS_TEST_TMPDIR/ca" flag
