@@ -60,7 +60,7 @@ ship(role)          = the first harness in roles[role].runs_on whose toolchain i
 
 What a thread then starts with: claude `--model <id> --thinking <effort>`; pi `--model <provider>/<model-id> --thinking <effort>`, and neither where that host's pi mapping for the role is empty; codex `--model <id> --thinking <effort>`, where the launcher rewrites `--thinking` to the `-c model_reasoning_effort` override codex actually reads; agy `--model <id>` plus its effort, verified live on 1.6.1, so like every other harness its thread carries the role's route and no row is exempt.
 
-Every check on those tables runs in `tests/render-ai.bats` (the AI suite of the `render-*` domain split, over the shared `tests/render-helper.bash`), not inside a template: an account a mapping names that the host does not list, a model id the account does not enable, an effort a harness or declared model ladder does not accept, a preset naming an account no provider carries. A template renders; it does not validate.
+Every check on those tables runs in `tests/render-ai-routing.bats` (the routing suite of the `render-*` domain split, over the shared `tests/render-helper.bash`), not inside a template: an account a mapping names that the host does not list, a model id the account does not enable, an effort a harness or declared model ladder does not accept, a preset naming an account no provider carries. A template renders; it does not validate.
 
 ### agy's models
 
