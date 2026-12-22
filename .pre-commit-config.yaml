@@ -142,6 +142,15 @@ repos:
         files: (\.tmpl$|modify_.*\.(json|toml|ya?ml)(\.tmpl)?$|modify_private_config$)
         exclude: \.chezmoi\.yaml\.tmpl$
         stages: [pre-commit]
+      # The shellcheck-py hook excludes templates and .chezmoitemplates: the
+      # launcher is shellchecked rendered, the shared shell partials verbatim.
+      - id: shellcheck-rendered-shell
+        name: Shellcheck Rendered Agent and Shell Partials
+        entry: sh -c 'd=$(mktemp -d "${TMPDIR:-/tmp}/shellcheck-chezmoi.XXXXXX") || exit 1; sed "s|\${HOME}|$d|g; s|\${SOURCE}|$PWD|g" tests/fixtures/chezmoi-mock.yaml >"$d/chezmoi.yaml"; rc=0; HOME="$d" chezmoi --config "$d/chezmoi.yaml" --source . execute-template -f home/private_dot_local/exact_bin/executable_agent.tmpl >"$d/agent.sh" || rc=1; if [ "$rc" -eq 0 ]; then shellcheck -S warning "$d/agent.sh" || rc=1; fi; shellcheck -S warning -s sh home/.chezmoitemplates/base/helpers/container-detect || rc=1; shellcheck -S warning -s bash home/.chezmoitemplates/base/ai/app-sync || rc=1; rm -f "$d/chezmoi.yaml" "$d/agent.sh"; rmdir "$d"; exit "$rc"' --
+        language: system
+        files: ^(home/private_dot_local/exact_bin/executable_agent\.tmpl|home/\.chezmoitemplates/base/(helpers/container-detect|ai/app-sync))$
+        pass_filenames: false
+        stages: [pre-commit]
       - id: node-syntax-check
         name: Check JS/MJS Syntax
         entry: sh -c 'rc=0; for f in "$@"; do if ! node --check "$f"; then printf "failed JS syntax %s\n" "$f" >&2; rc=1; fi; done; exit "$rc"' --

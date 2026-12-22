@@ -77,8 +77,14 @@ setup_harness() {
     harness_args_fn=codex_args
     harness_sandbox_fn=codex_sandbox_prep
     ;;
+  "")
+    usage_hint
+    exit 1
+    ;;
   *)
-    die "unknown harness: $1"
+    usage_hint
+    printf 'unknown agent "%s"\n' "$1" >&2
+    exit 1
     ;;
   esac
 }
@@ -625,22 +631,8 @@ sandbox_exec() {
 
 # The agent word names the harness; everything after it belongs to the harness
 # or to the launcher flags parsed below.
-AGENT_ARG="${1:-}"
-case "$AGENT_ARG" in
-pi | claude | cc | agy | codex)
-  shift
-  setup_harness "$AGENT_ARG"
-  ;;
-"")
-  usage_hint
-  exit 1
-  ;;
-*)
-  usage_hint
-  printf 'unknown agent "%s"\n' "$AGENT_ARG" >&2
-  exit 1
-  ;;
-esac
+setup_harness "${1:-}"
+shift
 
 # Exit-only flags (--help/-h/--print-env) are consumed anywhere after the agent
 # word and before the first --; args after -- reach the binary verbatim.

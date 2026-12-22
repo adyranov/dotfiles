@@ -362,6 +362,57 @@ ticket body line'
     || fail "the read-only role carries a branch instruction: $log"
 }
 
+@test "a read-only spawn carries Target ref in its prompt and --cwd even without a base ref" {
+  ship_stub_bin
+  export SHIP_STUB_PASEO_UP=0 SHIP_STUB_BB_UP=0 BB_PROJECT_ID=proj-1
+  local ticket spec
+  { read -r ticket; read -r spec; } < <(ship_feature target-feature)
+  export SHIP_ROLES_DIR="$BATS_TEST_TMPDIR/roles"
+  ship_write "$SHIP_ROLES_DIR/checker.md" 'CHECKER BRIEF BODY'
+  ship_write "$SHIP_ROLES_DIR/reviewer.md" 'REVIEWER BRIEF BODY'
+
+  # The checker's base defaults to the ticket's branch, and the assembled
+  # prompt names that ref, so a cold thread knows what to inspect without a
+  # context file.
+  export SHIP_APP=bb
+  ship_app spawn --role checker --ticket "$ticket" --spec "$spec"
+  [ "$status" -eq 0 ] || fail "the checker spawn failed: $output"
+  ship_log_has "Target ref: target-feature/03" \
+    || fail "the checker prompt names no target ref: $(cat "$BATS_TEST_TMPDIR/app.log")"
+
+  # A reviewer on the gated sha names the sha the same way.
+  ship_clear_log
+  local sha=0123456789abcdef0123456789abcdef01234567
+  ship_app spawn --role reviewer --spec "$spec" --base "$sha"
+  [ "$status" -eq 0 ] || fail "the reviewer spawn failed: $output"
+  ship_log_has "Target ref: $sha" \
+    || fail "the reviewer prompt names no target ref: $(cat "$BATS_TEST_TMPDIR/app.log")"
+
+  # A worker's --base is the integration branch, not the thread's target:
+  # its prompt names no target ref.
+  ship_clear_log
+  ship_app spawn --role worker --ticket "$ticket" --spec "$spec" --base feat/x
+  [ "$status" -eq 0 ] || fail "the worker spawn failed: $output"
+  ! ship_log_has "Target ref:" || fail "a worker prompt names a target ref: $(cat "$BATS_TEST_TMPDIR/app.log")"
+
+  # Paseo pins the caller workspace for a read-only role even when the spawn
+  # names no base ref at all.
+  ship_clear_log
+  export SHIP_APP=paseo
+  unset BB_PROJECT_ID
+  local prompt="$BATS_TEST_TMPDIR/prompt.txt"
+  ship_write "$prompt" 'brief and ticket'
+  cd "$BATS_TEST_TMPDIR/target-feature"
+  ship_app spawn --role checker --prompt-file "$prompt"
+  [ "$status" -eq 0 ] || fail "the read-only spawn failed: $output"
+  local log
+  log="$(cat "$BATS_TEST_TMPDIR/app.log")"
+  ship_log_has "--cwd $BATS_TEST_TMPDIR/target-feature" \
+    || fail "the read-only spawn does not run in the caller workspace: $log"
+  ! ship_log_has "--new-workspace" || fail "the read-only spawn created a workspace: $log"
+  ! ship_log_has "--new-branch" || fail "the read-only spawn created a branch: $log"
+}
+
 @test "ask-parent messages the parent in each app and refuses with a reason when there is none" {
   ship_stub_bin
   local msg="$BATS_TEST_TMPDIR/msg.txt"
@@ -1279,19 +1330,23 @@ Tools: aqua/some/tool@1.0, npm:other@2
 }
 
 # bats test_tags=slow
-@test "ship-gate exports MISE_TRUSTED_CONFIG_PATHS at its own detached worktree" {
+@test "ship-gate appends its detached worktree to MISE_TRUSTED_CONFIG_PATHS" {
   ship_lane_repo >/dev/null
   cd "$BATS_TEST_TMPDIR/lanerepo"
-  local sha
+  local sha caller_trust
   sha=$(git rev-parse HEAD)
+  caller_trust="$BATS_TEST_TMPDIR/caller-trust"
+  mkdir -p "$caller_trust"
 
-  # The gate command runs with MISE_TRUSTED_CONFIG_PATHS aimed at its own
-  # detached worktree, the verified sha's checkout.
-  run "$SHIP_GATE" "$sha" \
-    --gate 'test -f "$MISE_TRUSTED_CONFIG_PATHS/.git" && echo trusted-worktree-ok || echo trusted-worktree-missing'
+  # The gate command runs with the caller's trusted paths kept and its own
+  # detached worktree appended: the last entry resolves to the worktree the
+  # command runs in, and the caller's entry survives the append.
+  run env MISE_TRUSTED_CONFIG_PATHS="$caller_trust" \
+    "$SHIP_GATE" "$sha" \
+    --gate 'case ":$MISE_TRUSTED_CONFIG_PATHS:" in *":'"$caller_trust"':"*) c=kept ;; *) c=lost ;; esac; last=${MISE_TRUSTED_CONFIG_PATHS##*:}; r=$(cd -- "$last" 2>/dev/null && pwd -P) || r=""; [ "$c" = kept ] && [ "$r" = "$(pwd -P)" ] && echo trusted-both || echo trusted-bad'
   [ "$status" -eq 0 ] || fail "the gate failed: $output"
-  [[ "$(jq -r .stderr <<<"$output")" == *trusted-worktree-ok* ]] ||
-    fail "the gate worktree is not trusted: $output"
+  [[ "$(jq -r .stderr <<<"$output")" == *trusted-both* ]] ||
+    fail "the gate worktree did not join the caller's trusted paths: $output"
 }
 
 # bats test_tags=slow

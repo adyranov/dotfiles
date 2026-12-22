@@ -66,15 +66,20 @@ spawn() {
     set -- "$@" --new-workspace worktree --worktree-mode branch-off \
       --new-branch "$branch"
     [ -z "$base_ref" ] || set -- "$@" --base "$base_ref"
-  elif [ -n "$base_ref" ]; then
-    # A read-only role takes no worktree and no branch of its own: it runs in
-    # the caller's workspace and reads the diffs with git diff / git show
-    # against the ref the spawn names, so no throwaway branch is ever made.
+  else
     case $role in
-    checker | reviewer) set -- "$@" --cwd "$PWD" ;;
+    checker | reviewer)
+      # A read-only role takes no worktree and no branch of its own: it runs
+      # in the caller's workspace — --cwd pins it even when no base ref is
+      # named — and reads the diffs with git diff / git show, so no
+      # throwaway branch is ever made.
+      set -- "$@" --cwd "$PWD"
+      ;;
     *)
-      printf 'paseo: spawn with a base and no branch needs --role checker or reviewer\n' >&2
-      return 2
+      if [ -n "$base_ref" ]; then
+        printf 'paseo: spawn with a base and no branch needs --role checker or reviewer\n' >&2
+        return 2
+      fi
       ;;
     esac
   fi
