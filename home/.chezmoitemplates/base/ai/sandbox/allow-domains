@@ -1,0 +1,23 @@
+{{- /* base/ai/sandbox/allow-domains — the flattened egress allowlist every
+  renderer shares: the sandbox.allow_domain groups, an agent's own list when one
+  is named, and the host each listed account's base_url names (scheme, port and
+  path stripped, because the grant follows the account), deduplicated and sorted.
+  Args (dict): root — template data root; agent — optional agent name whose own
+  allow_domain joins the floor.
+*/ -}}
+{{- $root := .root -}}
+{{- $s := $root.ai.sandbox -}}
+{{- $agent := index . "agent" -}}
+{{- $hosts := list -}}
+{{- range $_, $list := (index $s "allow_domain" | default dict) -}}
+{{-   $hosts = concat $hosts $list -}}
+{{- end -}}
+{{- if $agent -}}
+{{-   $hosts = concat $hosts (dig "agents" $agent "allow_domain" list $s) -}}
+{{- end -}}
+{{- range $id := dig "host" "ai_accounts" list $root -}}
+{{-   with get (index $root.ai.providers $id | default dict) "base_url" -}}
+{{-     $hosts = append $hosts (regexReplaceAll "^(?:[A-Za-z][A-Za-z0-9+.-]*://)?([^/:]+).*$" . "${1}") -}}
+{{-   end -}}
+{{- end -}}
+{{- $hosts | uniq | sortAlpha | toJson -}}

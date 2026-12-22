@@ -7,7 +7,7 @@ load 'helper'
 bats_require_minimum_version 1.5.0
 
 SHIP_DIR="$REPO_ROOT/home/private_dot_config/exact_agents/exact_skills/ship"
-SHIP_DISPATCHER="$SHIP_DIR/scripts/executable_ship-app"
+SHIP_DISPATCHER="$SHIP_DIR/exact_scripts/executable_ship-app"
 
 # Stubs for the two control apps, recorded the way tests/ai.bats stubs nono:
 # every argv lands in $SHIP_STUB_LOG, and each app answers `status` only when
@@ -934,9 +934,9 @@ STUB
 
 # The three deterministic core scripts ship v2 added: preflight, verdict and
 # gate. They run from the source tree like the dispatcher does.
-SHIP_PREFLIGHT="$SHIP_DIR/scripts/executable_ship-preflight"
-SHIP_VERDICT="$SHIP_DIR/scripts/executable_ship-verdict"
-SHIP_GATE="$SHIP_DIR/scripts/executable_ship-gate"
+SHIP_PREFLIGHT="$SHIP_DIR/exact_scripts/executable_ship-preflight"
+SHIP_VERDICT="$SHIP_DIR/exact_scripts/executable_ship-verdict"
+SHIP_GATE="$SHIP_DIR/exact_scripts/executable_ship-gate"
 
 # Stub mise and gh for the preflight tests: `mise where <spec>` succeeds
 # unless SHIP_STUB_MISE_MISSING names the spec; `gh auth status` succeeds

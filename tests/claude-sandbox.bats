@@ -20,6 +20,7 @@ claude_sandbox_fixture() {
   printf '{"sandbox":{"enabled":true,"failIfUnavailable":true}}\n' >"$fake_cfg/dcg/claude-settings.json"
   printf '{"sandbox":{"enabled":false,"failIfUnavailable":false}}\n' >"$fake_cfg/dcg/claude-settings-nono.json"
   install -m 755 "$REPO_ROOT/home/private_dot_config/exact_dcg/executable_claude-hook.sh" "$fake_cfg/dcg/claude-hook.sh"
+  install -m 644 "$REPO_ROOT/home/private_dot_config/exact_dcg/dcg-hook.sh" "$fake_cfg/dcg/dcg-hook.sh"
   printf '{"hooks":{"PreToolUse":[{"hooks":[{"command":"%s"}]}]}}\n' \
     "$fake_cfg/dcg/claude-hook.sh" >"$fake_cfg/claude/settings.json"
   # The stub nono records the argv claude will be handed under the sandbox, and

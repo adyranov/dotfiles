@@ -1,0 +1,31 @@
+{{- /* base/ai/sandbox/deny-paths — the flattened deny wall every renderer shares:
+  the shared sandbox deny list (unless include_shared is false), every harness's
+  config roots from agent_base.deny_roots except the excluded owner, and any
+  extras the caller names, each `~/`-expanded to the home directory, deduplicated
+  and sorted.
+  Args (dict): root — template data root; exclude — optional deny_roots owner to
+  skip; extra — optional list appended after the roots; include_shared — optional
+  bool, default true: whether the shared deny list joins.
+*/ -}}
+{{- $root := .root -}}
+{{- $s := $root.ai.sandbox -}}
+{{- $home := trimSuffix "/" $root.chezmoi.homeDir -}}
+{{- $exclude := index . "exclude" -}}
+{{- $extra := index . "extra" | default list -}}
+{{- $paths := list -}}
+{{- if dig "include_shared" true . -}}
+{{-   range $p := index $s "deny" | default list -}}
+{{-     $paths = append $paths (ternary (printf "%s/%s" $home (trimPrefix "~/" $p)) $p (hasPrefix "~/" $p)) -}}
+{{-   end -}}
+{{- end -}}
+{{- range $owner, $list := (index (index $s "agent_base" | default dict) "deny_roots" | default dict) -}}
+{{-   if ne $owner $exclude -}}
+{{-     range $p := $list -}}
+{{-       $paths = append $paths (ternary (printf "%s/%s" $home (trimPrefix "~/" $p)) $p (hasPrefix "~/" $p)) -}}
+{{-     end -}}
+{{-   end -}}
+{{- end -}}
+{{- range $p := $extra -}}
+{{-   $paths = append $paths (ternary (printf "%s/%s" $home (trimPrefix "~/" $p)) $p (hasPrefix "~/" $p)) -}}
+{{- end -}}
+{{- $paths | uniq | sortAlpha | toJson -}}
