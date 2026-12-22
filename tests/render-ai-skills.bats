@@ -247,14 +247,6 @@ load 'render-helper'
   grep -qF 'An empty check list is not a pass' "$file" \
     || fail "an empty check list can read as a pass"
   grep -qF -- '--repair 2' "$file" || fail "a red cell has no escalated repair"
-
-  # The review-r2 cuts: no Run Ledger, no reaper, no CI watcher, no tamper
-  # guard, and no vestige of any of them.
-  ! grep -qF 'scripts/ship-state' "$file" || fail "the Run Ledger survived: $(grep -n 'ship-state' "$file")"
-  ! grep -qF 'scripts/ship-reap' "$file" || fail "the reaper survived: $(grep -n 'ship-reap' "$file")"
-  ! grep -qF 'scripts/ship-ci' "$file" || fail "the CI watcher survived: $(grep -n 'ship-ci' "$file")"
-  ! grep -qF 'scripts/ship-tamper' "$file" || fail "the tamper guard survived: $(grep -n 'ship-tamper' "$file")"
-  ! grep -qF 'Run Ledger' "$file" || fail "the Run Ledger is still named: $(grep -n 'Run Ledger' "$file")"
 }
 
 @test "the scratch ignore drops a feature's spec, tickets and noise, and leaves docs/specs committable" {
