@@ -196,26 +196,13 @@ load 'render-helper'
     || fail "the worker brief does not forbid editing mise config or state"
 }
 
-@test "the ship skill drives the v3 Run Ledger, reaper, CI watcher and tamper guard" {
+@test "the ship skill archives merged workers, watches CI directly and keeps no ledger" {
   local file="$BATS_TEST_TMPDIR/ship-v3.md"
   render_with_data "$REPO_ROOT/home/private_dot_config/exact_agents/exact_skills/ship/SKILL.md.tmpl" "$file" '{"toolchains":{"agy":true}}'
 
-  # The Run Ledger opens where the preflight ends, carries the run id the
-  # threads are labeled with, and resumes a dead run instead of restarting.
-  grep -qF 'scripts/ship-state init <run-id> --preflight <file>' "$file" \
-    || fail "the ledger is not initialized from the preflight summary"
-  grep -qF 'scripts/ship-state resume <run-id>' "$file" \
-    || fail "a dead run does not resume from the ledger"
+  # The threads still carry the run id, as the label the adapters ride.
   grep -qF 'SHIP_RUN_ID=<run-id>' "$file" \
-    || fail "the threads do not carry the ledger's run id"
-  grep -qF 'scripts/ship-state set-ticket <run-id> <NN> --status running' "$file" \
-    || fail "a ticket spawn is not recorded in the ledger"
-  grep -qF 'scripts/ship-state set-ticket <run-id> <NN> --status merged' "$file" \
-    || fail "a merge is not recorded in the ledger"
-  grep -qF 'scripts/ship-state set-stage <run-id> --gate-sha <gated sha> --gate-exit <exit>' "$file" \
-    || fail "the gate result is not recorded in the ledger"
-  grep -qF -- '--reviewer-verdict' "$file" || fail "the reviewer verdict is not recorded"
-  grep -qF 'scripts/ship-state finish <run-id>' "$file" || fail "the ledger is never closed"
+    || fail "the threads do not carry the run id"
 
   # The merge retires the worker's git side and archives its thread while
   # the transcript stays; a failed ticket keeps both, unarchived.
@@ -229,26 +216,32 @@ load 'render-helper'
     || fail "the read-only threads do not run in the Lane workspace"
   ! grep -qF 'ship-ro' "$file" || fail "a throwaway branch survived: $(grep -n 'ship-ro' "$file")"
 
-  # The tamper guard runs on the ticket's own diff before the merge, with
-  # the one flag a ticket can earn.
-  grep -qF 'scripts/ship-tamper <integration branch> <feature>/<NN>' "$file" \
-    || fail "the ticket's diff is not guarded before the merge"
-  grep -qF -- '--allow-test-removal' "$file" \
-    || fail "an authorized test removal has no flag"
+  # The checker inspects the ticket's own diff for test removals and skip
+  # markers itself; no separate guard script and no flag exist any more.
+  grep -qF 'inspects the diff itself for test cases deleted without replacement' "$file" \
+    || fail "the checker does not inspect the diff for test changes"
+  grep -qF 'authorizes the test removal' "$file" \
+    || fail "an authorized test removal is not the exception"
 
-  # The CI wait is the watcher's, and the failure it prints feeds the
-  # bounded repair: one repair, then one escalated attempt.
-  grep -qF 'scripts/ship-ci --pr <pr> --run-id <run-id>' "$file" \
-    || fail "the CI wait is not the watcher"
+  # The CI wait is direct gh against the draft PR: watch with --fail-fast,
+  # read the failing run's bounded log, and an empty check list is never a
+  # pass. The failure feeds the bounded repair: one repair, then one
+  # escalated attempt.
+  grep -qF 'gh pr checks <pr> --watch --fail-fast' "$file" \
+    || fail "the CI wait is not the direct gh watch"
+  grep -qF 'gh run view <id> --log-failed | tail -n 80' "$file" \
+    || fail "the failing run's log is not read directly"
+  grep -qF 'An empty check list is not a pass' "$file" \
+    || fail "an empty check list can read as a pass"
   grep -qF -- '--repair 2' "$file" || fail "a red cell has no escalated repair"
 
-  # The reaper closes the run, completed or aborted, archiving by default;
-  # the hard delete is the operator's, never the run's.
-  grep -qF 'scripts/ship-reap --run <run-id>' "$file" \
-    || fail "the run does not end with the reaper"
-  grep -qF -- '--purge' "$file" || fail "the purge is not named"
-  grep -qF "never the run's" "$file" \
-    || fail "the reaper may hard-delete threads on its own"
+  # The review-r2 cuts: no Run Ledger, no reaper, no CI watcher, no tamper
+  # guard, and no vestige of any of them.
+  ! grep -qF 'scripts/ship-state' "$file" || fail "the Run Ledger survived: $(grep -n 'ship-state' "$file")"
+  ! grep -qF 'scripts/ship-reap' "$file" || fail "the reaper survived: $(grep -n 'ship-reap' "$file")"
+  ! grep -qF 'scripts/ship-ci' "$file" || fail "the CI watcher survived: $(grep -n 'ship-ci' "$file")"
+  ! grep -qF 'scripts/ship-tamper' "$file" || fail "the tamper guard survived: $(grep -n 'ship-tamper' "$file")"
+  ! grep -qF 'Run Ledger' "$file" || fail "the Run Ledger is still named: $(grep -n 'Run Ledger' "$file")"
 }
 
 @test "the scratch ignore drops a feature's spec, tickets and noise, and leaves docs/specs committable" {

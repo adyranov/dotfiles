@@ -9,13 +9,28 @@
 {{- $ponytailRepo := lower (index .ai.libraries.repositories "ponytail" "repo") -}}
 {{- $sandbox := dict "enabled" false -}}
 {{- if eq (dig "host" "distro" "family" "" .) "darwin" -}}
-{{- /* The read-deny floor and the egress list are derived through the shared
-  sandbox partials, never duplicated: every other harness's config root (minus
-  claude's own), the shared sandbox deny list, and the claude-only extras in
-  sandbox.toml; the egress floor plus claude's own list and each listed
-  account's endpoint host. tests/render-sandbox.bats holds the two renderers
-  equal. */ -}}
-{{-   $denyRead := includeTemplate "base/ai/sandbox/deny-paths" (dict "root" . "exclude" "claude" "extra" (dig "ai" "sandbox" "claude_builtin" "deny_read" list .) "include_shared" true) | mustFromJson -}}
+{{- /* The read-deny floor is derived here and the egress list through the
+  shared allow-domains partial, never duplicated: the shared sandbox deny
+  list, every other harness's config root (agent_base.deny_roots minus
+  claude's own), and the claude-only extras in sandbox.toml; the egress floor
+  plus claude's own list and each listed account's endpoint host.
+  tests/render-sandbox.bats holds the renderers equal. */ -}}
+{{-   $sbx := index . "ai" "sandbox" -}}
+{{-   $denyRead := list -}}
+{{-   range $p := index $sbx "deny" | default list -}}
+{{-     $denyRead = append $denyRead (ternary (printf "%s/%s" $home (trimPrefix "~/" $p)) $p (hasPrefix "~/" $p)) -}}
+{{-   end -}}
+{{-   range $owner, $roots := index (index $sbx "agent_base" | default dict) "deny_roots" | default dict -}}
+{{-     if ne $owner "claude" -}}
+{{-       range $p := $roots -}}
+{{-         $denyRead = append $denyRead (ternary (printf "%s/%s" $home (trimPrefix "~/" $p)) $p (hasPrefix "~/" $p)) -}}
+{{-       end -}}
+{{-     end -}}
+{{-   end -}}
+{{-   range $p := dig "ai" "sandbox" "claude_builtin" "deny_read" list . -}}
+{{-     $denyRead = append $denyRead (ternary (printf "%s/%s" $home (trimPrefix "~/" $p)) $p (hasPrefix "~/" $p)) -}}
+{{-   end -}}
+{{-   $denyRead = uniq ($denyRead | sortAlpha) -}}
 {{-   $domains := includeTemplate "base/ai/sandbox/allow-domains" (dict "root" . "agent" "claude") | mustFromJson -}}
 {{-   $sandbox = dict "allowUnsandboxedCommands" true "autoAllowBashIfSandboxed" true "enabled" true "failIfUnavailable" true "filesystem" (dict "denyRead" $denyRead) "network" (dict "allowedDomains" $domains) -}}
 {{- end -}}
