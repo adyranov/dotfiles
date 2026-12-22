@@ -54,10 +54,12 @@ while [ $# -gt 0 ]; do
 done
 [ -n "$sha" ] || die "usage: ship-gate <sha> [--gate <command> [--base <branch>]] [--tamper-base <ref>] [--allow-test-removal]"
 
-repo=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) ||
+# Every git command runs from the caller's worktree, never with -C pointing
+# at the primary checkout: a sandbox (nono) denies the primary working tree
+# inside a linked worktree Lane while granting the common git dir.
+git rev-parse --show-toplevel >/dev/null 2>&1 ||
   die "not inside a git repository"
-repo=${repo%/.git}
-sha=$(git -C "$repo" rev-parse --verify --quiet "$sha^{commit}") ||
+sha=$(git rev-parse --verify --quiet "$sha^{commit}") ||
   die "no commit at the sha"
 
 # The tamper guard scans <tamper base>..<sha>: the explicit --tamper-base,
@@ -66,7 +68,7 @@ sha=$(git -C "$repo" rev-parse --verify --quiet "$sha^{commit}") ||
 tamper_base=$opt_tamper_base
 [ -n "$tamper_base" ] || tamper_base=$opt_base
 if [ -z "$tamper_base" ]; then
-  tamper_base=$(git -C "$repo" symbolic-ref --short -q refs/remotes/origin/HEAD 2>/dev/null | sed 's|^origin/||') || tamper_base=""
+  tamper_base=$(git symbolic-ref --short -q refs/remotes/origin/HEAD 2>/dev/null | sed 's|^origin/||') || tamper_base=""
 fi
 
 gate=$opt_gate
@@ -74,7 +76,7 @@ if [ -z "$gate" ]; then
   base=$opt_base
   [ -n "$base" ] || base=$tamper_base
   [ -n "$base" ] || die "cannot determine the default branch; name the gate with --gate or the base with --base"
-  gate=$(git -C "$repo" show "$base:AGENTS.md" 2>/dev/null | awk '/^Gate: /{sub(/^Gate: /, ""); print; exit}')
+  gate=$(git show "$base:AGENTS.md" 2>/dev/null | awk '/^Gate: /{sub(/^Gate: /, ""); print; exit}')
   [ -n "$gate" ] || die "the base's AGENTS.md carries no 'Gate: <command>' line"
 fi
 
@@ -113,7 +115,7 @@ worktree_added=0
 # shellcheck disable=SC2329 # invoked by the EXIT trap below
 cleanup() {
   if [ "$worktree_added" -eq 1 ]; then
-    if git -C "$repo" worktree remove --force "$worktree" >/dev/null 2>&1; then
+    if git worktree remove --force "$worktree" >/dev/null 2>&1; then
       rm -rf -- "$scratch"
     else
       printf 'ship-gate: kept the gate worktree %s\n' "$worktree" >&2
@@ -125,7 +127,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-git -C "$repo" worktree add --detach --quiet "$worktree" "$sha" >/dev/null 2>&1 ||
+git worktree add --detach --quiet "$worktree" "$sha" >/dev/null 2>&1 ||
   die "cannot create a detached worktree at the sha"
 worktree_added=1
 checked=$(git -C "$worktree" rev-parse HEAD) || die "cannot read the worktree's HEAD"

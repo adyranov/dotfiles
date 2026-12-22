@@ -1248,6 +1248,36 @@ Gate: exit 3'
   [ "$status" -ne 0 ] || fail "a missing Gate: line passed: $output"
 }
 
+# bats test_tags=slow
+@test "ship-gate never aims a git command at the primary checkout from a Lane worktree" {
+  ship_lane_repo >/dev/null
+  # git reports physical paths, so the deny pattern must be physical too
+  # (/var is a symlink to /private/var on macOS).
+  local primary
+  primary=$(cd "$BATS_TEST_TMPDIR/lanerepo" && pwd -P)
+  cd "$BATS_TEST_TMPDIR/lanewt"
+  local sha
+  sha=$(git rev-parse HEAD)
+
+  # A nono Lane grants the worktree and the common git dir but denies the
+  # primary checkout's working tree; a git wrapper fails any command aimed
+  # there, the way the sandbox would, so -C into the primary fails the gate.
+  local stub="$BATS_TEST_TMPDIR/gatebin"
+  mkdir -p "$stub"
+  ship_write "$stub/git" "#!/bin/sh
+for arg in \"\$@\"; do
+  case \$arg in
+  \"$primary\"|\"$primary\"/*) exit 128 ;;
+  esac
+done
+exec \"$(command -v git)\" \"\$@\""
+  chmod +x "$stub/git"
+
+  run env PATH="$stub:$PATH" "$SHIP_GATE" "$sha" --gate 'true' --base main
+  [ "$status" -eq 0 ] || fail "the gate failed from the Lane worktree: $output"
+  [ "$(jq -r .exit <<<"$output")" = 0 ] || fail "the summary does not carry exit 0: $output"
+}
+
 # The rendered skill delegates the run's mechanical steps to the ship v2 core
 # scripts, and routes agy like every other harness: ticket 03 verified
 # agy 1.6.1 `--model` / `--effort` live, so the caveats that dropped them are
