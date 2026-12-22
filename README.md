@@ -220,14 +220,12 @@ Install Manager Legend:
 
 | Tool | Description | Install | macOS | Ubuntu | Fedora | Arch |
 | --- | --- | --- | --- | --- | --- | --- |
-| [codegraph](https://github.com/colbymchenry/codegraph) | Code knowledge graph MCP server | `mise ✅` | ✅ | ✅ | ✅ | ✅ |
 | [Engram](https://github.com/Gentleman-Programming/engram) | Agent memory and MCP server | `mise ✅` | ✅ | ✅ | ✅ | ✅ |
 | [exa-mcp-server](https://npmjs.com/package/exa-mcp-server) | Exa search and fetch MCP server | `mise ✅` | ✅ | ✅ | ✅ | ✅ |
 | [Hugging Face CLI](https://huggingface.co/docs/huggingface_hub) | Model download and repository CLI | `mise ✅` | ✅ | ✅ | ✅ | ✅ |
-| [llama.cpp](https://github.com/ggml-org/llama.cpp) | Local GGUF inference server | `mise ✅` (macOS: `brew`) | ✅ | ✅ | ✅ | ✅ |
+| [llama.cpp](https://github.com/ggml-org/llama.cpp) | Local GGUF inference server | `mise ✅` (macOS Intel: `brew`) | ❌ (arm64) | ✅ | ✅ | ✅ |
 | [oMLX](https://github.com/jundot/omlx) | Local Apple Silicon inference | `system` | ❌ (amd64) | ❌ | ❌ | ❌ |
 | [Pyright](https://github.com/microsoft/pyright) | Python type checker and language server (agent LSP) | `mise ✅` | ✅ | ✅ | ✅ | ✅ |
-| [rust-analyzer](https://github.com/rust-lang/rust-analyzer) | Rust language server (agent LSP) | `mise ✅` | ✅ | ✅ | ✅ | ✅ |
 | [SkyPilot](https://docs.skypilot.co) | Multi-cloud workload launcher | `mise ✅` | ✅ | ✅ | ✅ | ✅ |
 | [typescript-language-server](https://github.com/typescript-language-server/typescript-language-server) | TypeScript and JavaScript language server (agent LSP) | `mise ✅` | ✅ | ✅ | ✅ | ✅ |
 
@@ -347,6 +345,7 @@ Install Manager Legend:
 | Tool | Description | Install | macOS | Ubuntu | Fedora | Arch |
 | --- | --- | --- | --- | --- | --- | --- |
 | [Rust](https://www.rust-lang.org) | Rust toolchain | `mise ✅` | ✅ | ✅ | ✅ | ✅ |
+| [rust-analyzer](https://github.com/rust-lang/rust-analyzer) | Rust language server (agent LSP) | `mise ✅` | ✅ | ✅ | ✅ | ✅ |
 
 ### 🍺 Homebrew Casks
 

@@ -1,8 +1,9 @@
 {{- $home := trimSuffix "/" .chezmoi.homeDir -}}
 {{- $plans := .ai.agents.claude.plans_directory -}}
 {{- if hasPrefix "~/" $plans -}}{{- $plans = printf "%s/%s" $home (trimPrefix "~/" $plans) -}}{{- end -}}
-{{- $plugins := dict "engram@engram" true "ponytail@ponytail" true "pyright-lsp@claude-plugins-official" true "rust-analyzer-lsp@claude-plugins-official" true "typescript-lsp@claude-plugins-official" true -}}
+{{- $plugins := dict "engram@engram" true "ponytail@ponytail" true "pyright-lsp@claude-plugins-official" true "typescript-lsp@claude-plugins-official" true -}}
 {{- if dig "toolchains" "golang" false . -}}{{- $_ := set $plugins "gopls-lsp@claude-plugins-official" true -}}{{- end -}}
+{{- if dig "toolchains" "rust" false . -}}{{- $_ := set $plugins "rust-analyzer-lsp@claude-plugins-official" true -}}{{- end -}}
 {{- /* The ponytail marketplace is the library's own repo entry, so its owner is
   stated once; the plugin and the marketplace are named after the library. */ -}}
 {{- $ponytailRepo := lower (index .ai.libraries.repositories "ponytail" "repo") -}}

@@ -1,7 +1,3 @@
-[ai.mcp.servers.codegraph]
-args = ["serve", "--mcp"]
-command = "codegraph"
-
 [ai.mcp.servers.engram]
 args = ["mcp", "--tools=agent"]
 command = "engram"

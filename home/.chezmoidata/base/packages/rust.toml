@@ -1,3 +1,7 @@
+[packages.base.rust]
+# aqua release build, not the rustup component: mise installs the server binary directly.
+rust-analyzer = { description = "Rust language server (agent LSP)", manager = "mise", name = "rust-analyzer", package = "aqua:rust-lang/rust-analyzer", url = "https://github.com/rust-lang/rust-analyzer" }
+
 [packages.base.rust.rust]
 description = "Rust toolchain"
 manager = "mise"

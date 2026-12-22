@@ -20,7 +20,6 @@ skills = ["code-review"]
 
 [ai.roles.explorer]
 description = "Answers questions about local code by reading it; read-only, no shell; cites file:line, names what it could not determine. Use when locating code, mapping an area before a change, or tracing a flow."
-mcps = ["codegraph"]
 permission = "research"
 runs_on = ["pi", "claude", "agy"]
 skills = []

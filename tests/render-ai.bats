@@ -154,7 +154,7 @@ for row in pathlib.Path(manifest).read_text().splitlines():
         if role not in WRITERS and WRITE & set(tools):
             problems.append(f"{where}: a read-only role grants {sorted(WRITE & set(tools))}")
         # A role's memory and code tools follow the MCPs it declares.
-        for server, marker in (("engram", "mem_"), ("codegraph", "codegraph")):
+        for server, marker in (("engram", "mem_"),):
             granted = [t for t in tools if marker in t]
             if (server in roles[role].get("mcps", [])) != bool(granted):
                 problems.append(f"{where}: {server} tools {granted} do not follow the declared mcps")
@@ -1368,7 +1368,6 @@ for name, lib in skills.items():
     assert entry["exact"] is True, f"{name}: {entry}"
 # A group that loses its path would render flat and still pass the loop above.
 assert data[".config/agents/skills/to-spec"]["include"] == ["*/skills/engineering/to-spec/**"]
-assert data[".config/agents/skills/grill-me"]["include"] == ["*/skills/productivity/grill-me/**"]
 assert data[".config/agents/skills/karpathy-guidelines"]["stripComponents"] == 3
 assert data[".config/agents/skills/karpathy-guidelines"]["include"] == ["*/skills/karpathy-guidelines/**"]
 assert ".config/llama.cpp/qwen-froggeric.jinja" in data

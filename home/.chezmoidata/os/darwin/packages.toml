@@ -4,7 +4,7 @@
 [packages.os.darwin.ai]
 # The b* build pin belongs to the mise github backend on Linux; macOS takes
 # whatever the tap publishes, and the tap has no versioned formula.
-llamacpp = { bin = "llama-server", manager = "brew", package = "adyranov/tap/llama-cpp", pin = "" }
+llamacpp = { bin = "llama-server", exclude = { arch = ["arm64"], type = ["ephemeral"] }, manager = "brew", package = "adyranov/tap/llama-cpp", pin = "" }
 omlx = { description = "Local Apple Silicon inference", exclude = { arch = ["amd64"] }, manager = "brew", name = "oMLX", package = "jundot/omlx/omlx", url = "https://github.com/jundot/omlx" }
 
 [packages.os.darwin.cloud]

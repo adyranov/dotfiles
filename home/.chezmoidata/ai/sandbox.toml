@@ -151,7 +151,7 @@ codex = ["~/.config/codex"]
 pi = ["~/.config/pi", "~/.pi"]
 
 # Per-agent overlay: the upstream pack plus read/write paths for the dirs this
-# repo relocates (XDG config dirs, engram, codegraph). A
+# repo relocates (XDG config dirs, engram). A
 # leading `~/` expands to the home directory at render.
 # The dcg read grants keep the guard hook on custom packs and user approvals
 # instead of falling back to the 3 default packs; both upstream config homes
@@ -192,7 +192,6 @@ allow_domain = [
 
 [ai.sandbox.agents.claude]
 allow = [
-  "~/.codegraph",
   "~/.config/ponytail/band",
   # The enabled plugins' in-use markers and store record: without them every start
   # fails to mark the plugin active, while the code stays read-only on purpose.
@@ -233,7 +232,6 @@ allow_domain = ["chatgpt.com"]
 [ai.sandbox.agents.pi]
 allow = [
   "~/.cache/pi",
-  "~/.codegraph",
   "~/.config/ponytail/band",
   "~/.config/rpiv-todo",
   "~/.local/state/pi",

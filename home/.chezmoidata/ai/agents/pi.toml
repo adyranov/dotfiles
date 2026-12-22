@@ -1,8 +1,9 @@
 [ai.agents.pi]
 # Single config root (~/.config/pi/agent): pi reads skills from the one shared
 # directory, resolved relative to the agent dir by the managed settings.
-# No engram server here: engram arrives through the gentle-engram pi package.
-mcp_servers = ["codegraph"]
+# No MCP servers here: engram arrives through the gentle-engram pi package,
+# and code navigation rides pi-lens (LSP + ast-grep).
+mcp_servers = []
 # Preference when the default mapping cannot run here: the first preset whose
 # accounts this host all lists becomes this host's baseline.
 preset_order = ["fast", "copilot", "cursor", "cloud", "home-ai"]
