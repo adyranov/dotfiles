@@ -75,8 +75,9 @@ spawn() {
       ;;
     esac
   fi
-  # The thread answers with full permissions, so the worker is not stopped on
-  # approvals; the parent wiring rides only when this session is itself a bb
+  # The writer answers at full permissions, so it is not stopped on approvals;
+  # bb has no read-only mode (accept-edits|auto|full), so the read-only roles
+  # get auto. The parent wiring rides only when this session is itself a bb
   # thread, for there is no parent to reach outside one. A writer thread gets
   # a fresh worktree; a read-only role (checker, reviewer) takes none: it runs
   # in the caller's workspace and reads the diffs with git diff / git show
@@ -85,14 +86,14 @@ spawn() {
   set -- thread spawn --json --prompt-file "$prompt"
   case $role in
   checker | reviewer)
-    set -- "$@" --environment "$PWD"
+    set -- "$@" --environment "$PWD" --permission-mode auto
     ;;
   *)
-    set -- "$@" --new-environment worktree
+    set -- "$@" --new-environment worktree --permission-mode full
     [ -z "$base_ref" ] || set -- "$@" --base-branch "$base_ref"
     ;;
   esac
-  set -- "$@" --permission-mode full --project "$BB_PROJECT_ID"
+  set -- "$@" --project "$BB_PROJECT_ID"
   [ -z "${BB_THREAD_ID:-}" ] ||
     set -- "$@" --parent-self --parent-notifications auto
   [ -z "$title" ] || set -- "$@" --title "$title"
