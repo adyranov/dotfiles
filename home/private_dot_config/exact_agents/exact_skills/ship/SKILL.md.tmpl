@@ -108,7 +108,7 @@ Threads never open dialogs: a thread that needs a decision — a criterion that
 reads two ways, a file its ticket does not own, a conflict its brief does not
 cover — writes the question to a file, sends it with `ship-app ask-parent
 --message-file <file>`, and ends blocked; the orchestrator answers it by
-sending a new prompt to the same thread, or by asking the operator. Export `SHIP_RUN_ID=<run-id>` once per run: the adapters label every thread they start, which is how a run's threads are found for cleanup.
+sending a new prompt to the same thread, or by asking the operator. Export `SHIP_RUN_ID=<run-id>` once per run: the adapters label every thread they start `ship-run=<run-id>`, so the UI can filter a run's threads.
 
 A route is a request, not a result: Silent model substitution makes a
 misrouted thread look identical to a routed one. After starting any thread,
@@ -149,7 +149,7 @@ Escalation is not a role: if the repair fails too, the same role runs once more 
 
 ## The clock
 
-Every thread carries the run: `SHIP_RUN_ID=<run-id>` is exported once, and the adapters label the threads they start, which is how a run's threads are found for cleanup. The wall clock, the one repair plus one escalated attempt per stage and the `ai.subagent_limit` wave are the limits on a run: the wave caps the threads, the clock and the repair cap the run.
+The wall clock, the one repair plus one escalated attempt per stage and the `ai.subagent_limit` wave are the limits on a run: the wave caps the threads, the clock and the repair cap the run.
 
 A run lasts 2 hours from its first thread; the operator may name a different limit when invoking `ship`. Pass what is left of it as each wait's timeout — `ship-app wait <id> --timeout <seconds>` — so no thread outlives the clock. On expiry start no new thread, cancel the running ones (`ship-app stop <id>`), and report what merged and what did not.
 
