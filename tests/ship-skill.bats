@@ -1260,7 +1260,7 @@ Gate: exit 3'
   grep -qF 'scripts/ship-gate' "$file" || fail "the gate is not delegated"
   grep -qF '{feature, root, spec, tickets_glob, base, gate, branch, tickets}' "$file" \
     || fail "the preflight JSON summary is not named"
-  grep -qF '{sha, gate, exit, stderr}' "$file" || fail "the gate JSON summary is not named"
+  grep -qF '{sha, gate, exit, tamper, stderr}' "$file" || fail "the gate JSON summary is not named"
   # The manual forms the scripts replaced are gone.
   ! grep -qF 'git worktree add --detach <gate worktree>' "$file" \
     || fail "the manual gate worktree block survived"

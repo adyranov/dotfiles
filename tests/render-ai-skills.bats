@@ -83,14 +83,15 @@ load 'render-helper'
   grep -qF 'never pushes, rewrites history' "$file" \
     || fail "the worker prompt disagrees with the worker brief on pushing and history"
 
-  # The worker runs the declared gate in its own worktree, and its run is
-  # evidence: the verdict is the orchestrator's gate on the merged tree.
-  grep -qF 'declared gate in its worktree before reporting done' "$file" \
-    || fail "the worker does not run the declared gate: $(grep -n 'gate' "$file")"
-  grep -qF 'gate run is evidence, not the verdict' "$file" \
-    || fail "the worker's gate run is not named as evidence"
+  # The worker proves its change with the narrowest check; the repo's Gate:
+  # is not the worker's: the verdict is the orchestrator's gate on the
+  # merged tree, and the old per-worker gate requirement is gone.
+  grep -qF 'narrowest check that exercises it' "$file" \
+    || fail "the worker does not run its narrowest check: $(grep -n 'gate' "$file")"
   grep -qF 'the one you run once on the merged tree' "$file" \
     || fail "the merged-tree gate is not kept as the verdict"
+  ! grep -qF 'declared gate in its worktree' "$file" \
+    || fail "the per-worker gate requirement survived: $(grep -n 'declared gate' "$file")"
   ! grep -qF 'because a worktree cannot run the full gate' "$file" \
     || fail "the old worktree-cannot-gate rule survived: $(grep -n 'cannot run the full gate' "$file")"
   grep -qF 'gh auth status' "$file" || fail "preflight does not check gh auth"
@@ -193,6 +194,61 @@ load 'render-helper'
     || fail "the worker brief does not forbid installing or trusting tools"
   grep -qF 'never edits mise config or state' "$file" \
     || fail "the worker brief does not forbid editing mise config or state"
+}
+
+@test "the ship skill drives the v3 Run Ledger, reaper, CI watcher and tamper guard" {
+  local file="$BATS_TEST_TMPDIR/ship-v3.md"
+  render_with_data "$REPO_ROOT/home/private_dot_config/exact_agents/exact_skills/ship/SKILL.md.tmpl" "$file" '{"toolchains":{"agy":true}}'
+
+  # The Run Ledger opens where the preflight ends, carries the run id the
+  # threads are labeled with, and resumes a dead run instead of restarting.
+  grep -qF 'scripts/ship-state init <run-id> --preflight <file>' "$file" \
+    || fail "the ledger is not initialized from the preflight summary"
+  grep -qF 'scripts/ship-state resume <run-id>' "$file" \
+    || fail "a dead run does not resume from the ledger"
+  grep -qF 'SHIP_RUN_ID=<run-id>' "$file" \
+    || fail "the threads do not carry the ledger's run id"
+  grep -qF 'scripts/ship-state set-ticket <run-id> <NN> --status running' "$file" \
+    || fail "a ticket spawn is not recorded in the ledger"
+  grep -qF 'scripts/ship-state set-ticket <run-id> <NN> --status merged' "$file" \
+    || fail "a merge is not recorded in the ledger"
+  grep -qF 'scripts/ship-state set-stage <run-id> --gate-sha <gated sha> --gate-exit <exit>' "$file" \
+    || fail "the gate result is not recorded in the ledger"
+  grep -qF -- '--reviewer-verdict' "$file" || fail "the reviewer verdict is not recorded"
+  grep -qF 'scripts/ship-state finish <run-id>' "$file" || fail "the ledger is never closed"
+
+  # The merge retires the worker's git side and archives its thread while
+  # the transcript stays; a failed ticket keeps both, unarchived.
+  grep -qF 'ship-app archive <worker-id> --worktree <path> --branch <feature>/<NN> --base <integration branch>' "$file" \
+    || fail "a merged worker is not archived with its worktree and branch"
+  grep -qF 'stays unarchived with its worktree intact' "$file" \
+    || fail "a failed or blocked ticket is archived anyway"
+
+  # The read-only threads run in the Lane workspace: no throwaway branch.
+  grep -qF "this Lane's workspace" "$file" \
+    || fail "the read-only threads do not run in the Lane workspace"
+  ! grep -qF 'ship-ro' "$file" || fail "a throwaway branch survived: $(grep -n 'ship-ro' "$file")"
+
+  # The tamper guard runs on the ticket's own diff before the merge, with
+  # the one flag a ticket can earn.
+  grep -qF 'scripts/ship-tamper <integration branch> <feature>/<NN>' "$file" \
+    || fail "the ticket's diff is not guarded before the merge"
+  grep -qF -- '--allow-test-removal' "$file" \
+    || fail "an authorized test removal has no flag"
+
+  # The CI wait is the watcher's, and the failure it prints feeds the
+  # bounded repair: one repair, then one escalated attempt.
+  grep -qF 'scripts/ship-ci --pr <pr> --run-id <run-id>' "$file" \
+    || fail "the CI wait is not the watcher"
+  grep -qF -- '--repair 2' "$file" || fail "a red cell has no escalated repair"
+
+  # The reaper closes the run, completed or aborted, archiving by default;
+  # the hard delete is the operator's, never the run's.
+  grep -qF 'scripts/ship-reap --run <run-id>' "$file" \
+    || fail "the run does not end with the reaper"
+  grep -qF -- '--purge' "$file" || fail "the purge is not named"
+  grep -qF "never the run's" "$file" \
+    || fail "the reaper may hard-delete threads on its own"
 }
 
 @test "the scratch ignore drops a feature's spec, tickets and noise, and leaves docs/specs committable" {
