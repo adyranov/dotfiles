@@ -196,7 +196,7 @@ load 'render-helper'
     || fail "the worker brief does not forbid editing mise config or state"
 }
 
-@test "the ship skill archives merged workers, watches CI directly and keeps no ledger" {
+@test "the ship skill keeps winning threads in Done, archives noise, and watches CI directly" {
   local file="$BATS_TEST_TMPDIR/ship-v3.md"
   render_with_data "$REPO_ROOT/home/private_dot_config/exact_agents/exact_skills/ship/SKILL.md.tmpl" "$file" '{"toolchains":{"agy":true}}'
 
@@ -204,25 +204,28 @@ load 'render-helper'
   grep -qF 'SHIP_RUN_ID=<run-id>' "$file" \
     || fail "the threads do not carry the run id"
 
-  # The merge retires the worker's git side and archives its thread while
-  # the transcript stays; a failed ticket keeps both, unarchived.
-  grep -qF 'ship-app archive <worker-id> --worktree <path> --branch <feature>/<NN> --base <integration branch>' "$file" \
-    || fail "a merged worker is not archived with its worktree and branch"
+  # Merging retires the worker's git worktree and branch via plain git while
+  # keeping the winning worker thread visible in Done; a failed ticket keeps
+  # both, unarchived.
+  grep -qF 'git worktree remove <path>' "$file" \
+    || fail "a merged worker's worktree is not removed with plain git"
+  grep -qF 'git branch -d <feature>/<NN>' "$file" \
+    || fail "a merged worker's branch is not removed with plain git"
+  grep -qF 'leaving the winning worker thread unarchived in Done' "$file" \
+    || fail "a winning worker thread is not kept visible in Done"
   grep -qF 'stays unarchived with its worktree intact' "$file" \
     || fail "a failed or blocked ticket is archived anyway"
 
-  # The read-only threads are archived too, bare: they own no worktree or
-  # branch, so every thread of the run leaves the sidebar cleanly.
+  # Mechanical checkers and superseded retries are archived while the final
+  # reviewer stays visible in Done alongside the winning workers.
   grep -qF 'scripts/ship-app archive <checker-id>' "$file" \
     || fail "the checker's thread is not archived after its verdict"
-  grep -qF 'scripts/ship-app archive <reviewer-id>' "$file" \
-    || fail "the reviewer's thread is not archived after its verdict"
-
-  # After the CI wait, merged post-gate repair workers and superseded ticket
-  # attempts are archived too; archive safely keeps unmerged branches and
-  # dirty worktrees.
-  grep -qF 'scripts/ship-app archive <id> --worktree <path> --branch <name> --base <integration branch>' "$file" \
-    || fail "post-gate repairs and superseded attempts are not archived after the wait"
+  grep -qF 'Keep the final reviewer'\''s thread unarchived in Done' "$file" \
+    || fail "the final reviewer's thread is not kept visible in Done"
+  grep -qF 'scripts/ship-app archive <superseded-id> --worktree <path> --branch <name> --base <integration branch>' "$file" \
+    || fail "superseded ticket attempts are not archived when a repair merges"
+  grep -qF 'git branch -d <feature>/review-r<n>' "$file" \
+    || fail "merged post-gate repair branches are not removed after the CI wait"
 
   # The read-only threads run in the Lane workspace: no throwaway branch.
   grep -qF "this Lane's workspace" "$file" \
