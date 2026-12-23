@@ -311,7 +311,8 @@ PY
   jq -e '.userCustomFlag == true and .agent == "orchestrator" and .theme == "dark-ansi" and .disableAllHooks == false
     and (has("apiKeyHelper") | not) and (has("proxyAuthHelper") | not) and (has("enableAllProjectMcpServers") | not)
     and (has("mcpServers") | not) and (.autoMode | has("soft_deny") | not) and (.extraKnownMarketplaces | has("rogue") | not)
-    and (.sandbox | has("excludedCommands") | not) and (.hooks.PreToolUse[0].hooks[0].command | contains("/.config/dcg/claude-hook.sh"))' \
+    and (.sandbox | has("excludedCommands") | not) and (.hooks.PreToolUse[0].hooks[0].command | contains("/.config/dcg/claude-hook.sh"))
+    and (.permissions.allow == ["mcp__engram__mem_save","mcp__engram__mem_session_summary","mcp__engram__mem_update"])' \
     "$out/claude.json" >/dev/null || fail "the Claude modify did not merge as managed-wins"
 
   # pi settings: the shared base holds every literal, the host's default account

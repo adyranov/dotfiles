@@ -120,6 +120,11 @@
   "model": {{ $m.model | toJson }},
 {{- end }}
   "permissions": {
+    "allow": [
+      "mcp__engram__mem_save",
+      "mcp__engram__mem_session_summary",
+      "mcp__engram__mem_update"
+    ],
     "defaultMode": "auto",
     "deny": [
       "Agent(fork)",
