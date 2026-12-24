@@ -14,7 +14,7 @@ const DCG_TIMEOUT_MS = 10000;
 // Custom-pack ids have no `dcg allow` route, so they take the allowlist; the shape test keeps interpolation safe.
 function dcgApprovalCommand(rule, command) {
   if (typeof rule !== "string" || !/^[A-Za-z0-9._:-]+$/.test(rule)) return null;
-  if (rule.startsWith("user.") || rule.startsWith("chezmoi.custom:"))
+  if (rule.startsWith("user."))
     return `dcg allowlist add-command '${String(command).split("'").join("'\\''")}'`;
   return `dcg allow ${rule} --reason "dcg-guard block ${rule} ${new Date().toISOString()}"`;
 }
@@ -68,6 +68,11 @@ export function dcgBlockReason(command, cwd) {
   return `Blocked by DCG: dcg ended without a verdict (exit ${result.status}${result.signal ? ` signal ${result.signal}` : ""}; fail-closed).`;
 }
 
+// Only the operator's own ~/.pi is a control tree; a repo-local .pi/ is ordinary project content.
+const HOME_PI_PATTERNS = process.env.HOME
+  ? [new RegExp(`^${process.env.HOME.replace(/\/+$/, "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/\\.pi(/|$)`, "i")]
+  : [];
+
 // Tool-axis write floors (Bash writes never reach here): lexical and symlink-resolved shapes, case-folded for APFS.
 const WRITE_AXIS_FLOORS = [
   {
@@ -75,8 +80,8 @@ const WRITE_AXIS_FLOORS = [
     verdict: "is git hook-persistence — writing git's config (config or config.worktree) can point core.hooksPath/include.path at code git runs, a hooks-dir write IS that code",
     patterns: [
       /(^|\/)\.git$/i,
-      /(^|\/)[^/]*\.git(?:\/(?:modules|worktrees)\/.+)?\/(?:config|config\.worktree)$/i,
-      /(^|\/)[^/]*\.git(?:\/(?:modules|worktrees)\/.+)?\/hooks(\/|$)/i,
+      /(^|\/)\.git(?:\/(?:modules|worktrees)\/.+)?\/(?:config|config\.worktree)$/i,
+      /(^|\/)\.git(?:\/(?:modules|worktrees)\/.+)?\/hooks(\/|$)/i,
     ],
   },
   {
@@ -99,9 +104,9 @@ const WRITE_AXIS_FLOORS = [
       /(^|\/)(?:\.gemini|\.config\/gemini)\/config\/agents(\/|$)/i,
       /(^|\/)\.mcp\.json$/i,
       /(^|\/)\.claude\.json$/i,
-      /(^|\/)\.pi(\/|$)/i,
+      ...HOME_PI_PATTERNS,
       /(^|\/)(?:\.config\/claude|\.claude)\/(?:(?:hooks|agents)(\/|$)|settings(?:\.local)?\.json$)/i,
-      /(^|\/)(?:\.config\/pi|\.pi)\/agent\/(?:(?:extensions|agents)(\/|$)|settings\.json$|config\.yml$|mcp\.json$|SYSTEM\.md$|APPEND_SYSTEM\.md$|models\.json$|models\.yml$|auth\.json$)/i,
+      /(^|\/)\.config\/pi\/agent\/(?:(?:extensions|agents)(\/|$)|settings\.json$|config\.yml$|mcp\.json$|SYSTEM\.md$|APPEND_SYSTEM\.md$|models\.json$|models\.yml$|auth\.json$)/i,
     ],
   },
 ];

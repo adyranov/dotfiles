@@ -27,6 +27,34 @@ status) exit "${SHIP_STUB_PASEO_UP:-1}" ;;
 run) echo pstub-1 ;;
 logs) cat "${SHIP_STUB_PASEO_LOGS:-/dev/null}" ;;
 inspect) echo '{}' ;;
+ls) cat "${SHIP_STUB_PASEO_AGENTS:-/dev/null}" ;;
+workspace)
+  case $2 in
+  ls) cat "${SHIP_STUB_PASEO_WORKSPACES:-/dev/null}" ;;
+  archive) mkdir -p "$BATS_TEST_TMPDIR/paseo-stub" && touch "$BATS_TEST_TMPDIR/paseo-stub/$2" ;;
+  esac
+  ;;
+archive)
+  # Live paseo archives a workspace's threads with the workspace, so a later
+  # archive of such a thread fails as already archived.
+  wsid=$(jq -r --arg id "$2" '[.[] | select(.id == $id)][0].workspaceId // empty' \
+    "${SHIP_STUB_PASEO_AGENTS:-/dev/null}" 2>/dev/null) || wsid=""
+  if [ -n "$wsid" ] && [ -f "$BATS_TEST_TMPDIR/paseo-stub/$wsid" ]; then
+    echo "Error: Agent $2 is already archived" >&2
+    exit 1
+  fi
+  ;;
+wait)
+  d=${SHIP_STUB_WAIT_DIR:-}
+  if [ -n "$d" ] && [ -f "$d/$2" ]; then
+    read -r delay st <"$d/$2"
+    if [ "$delay" != 0 ]; then
+      echo "$$" >>"$SHIP_STUB_WAIT_PIDS"
+      exec sleep "$delay"
+    fi
+    exit "$st"
+  fi
+  ;;
 esac
 exit 0
 STUB
@@ -167,6 +195,80 @@ ship_log_has() { grep -qF -e "$1" "$BATS_TEST_TMPDIR/app.log" 2>/dev/null; }
   ship_log_has "--model gemini-4-carbon-low" || fail "the agy thread drops its model: $(cat "$BATS_TEST_TMPDIR/app.log")"
   ship_log_has "--thinking high" || fail "the agy thread drops its effort: $(cat "$BATS_TEST_TMPDIR/app.log")"
   ship_log_has "--provider antigravity" || fail "the agy spawn is not on the antigravity provider: $(cat "$BATS_TEST_TMPDIR/app.log")"
+}
+
+@test "the paseo spawn passes each harness its unattended --mode, and none for pi" {
+  ship_stub_bin
+  local prompt="$BATS_TEST_TMPDIR/prompt.txt" harness want
+  ship_write "$prompt" 'brief and ticket'
+
+  export SHIP_APP=paseo SHIP_STUB_PASEO_UP=0
+
+  # Threads inside nono + dcg must never stall on an interactive dialog: a
+  # harness with an unattended mode gets one, and pi has no modes.
+  for harness in claude agy codex pi; do
+    ship_clear_log
+    ship_app spawn --role worker --harness "$harness" --base feat/x \
+      --branch "ship-mode-$harness" --title "mode-$harness" --prompt-file "$prompt"
+    [ "$status" -eq 0 ] || fail "the $harness spawn failed: $output"
+    local log
+    log="$(cat "$BATS_TEST_TMPDIR/app.log")"
+    case $harness in
+    claude) want="--mode bypassPermissions" ;;
+    agy) want="--mode full-access" ;;
+    codex) want="--mode full-access" ;;
+    pi) want="" ;;
+    esac
+    if [ -n "$want" ]; then
+      ship_log_has "$want" || fail "the $harness thread has no $want: $log"
+    else
+      ! ship_log_has "--mode" || fail "the pi thread carries a --mode: $log"
+    fi
+  done
+}
+
+# Poll the pids the stub recorded for blocking waiters until none is alive; a
+# killed waiter is briefly a zombie, so this retries before calling it an orphan.
+ship_wait_no_orphans() {
+  local file="$1" p i alive
+  for i in 1 2 3 4 5 6 7 8 9 10; do
+    alive=0
+    while read -r p; do
+      [ -n "$p" ] || continue
+      kill -0 "$p" 2>/dev/null && alive=1
+    done <"$file"
+    [ "$alive" -eq 0 ] && return 0
+    sleep 0.2
+  done
+  return 1
+}
+
+@test "ship-app wait-any returns the first finished id, propagates its exit code, and leaves no orphan waiter" {
+  ship_stub_bin
+  local waits="$BATS_TEST_TMPDIR/waits" pids="$BATS_TEST_TMPDIR/wait.pids"
+  mkdir -p "$waits"
+  ship_write "$waits/slow-a" "30 0"
+  ship_write "$waits/slow-b" "30 0"
+  ship_write "$waits/slow-c" "30 0"
+  ship_write "$waits/fast" "0 0"
+  ship_write "$waits/boom" "0 1"
+  : >"$pids"
+
+  export SHIP_APP=paseo SHIP_STUB_WAIT_DIR="$waits" SHIP_STUB_WAIT_PIDS="$pids"
+
+  # The first thread to finish is reported with its own exit code, and the
+  # losing waiters are killed, not orphaned.
+  ship_app wait-any slow-a fast slow-b
+  [ "$status" -eq 0 ] || fail "wait-any failed: $output"
+  [ "$output" = fast ] || fail "wait-any did not print the first-finished id: $output"
+  ship_wait_no_orphans "$pids" || fail "a losing waiter outlived wait-any: $(cat "$pids")"
+
+  # A waiter that finishes with an error propagates that exit code.
+  : >"$pids"
+  ship_app wait-any slow-c boom
+  [ "$status" -eq 1 ] || fail "wait-any did not propagate the waiter's exit code: $status $output"
+  [ "$output" = boom ] || fail "wait-any did not print the first-finished id: $output"
+  ship_wait_no_orphans "$pids" || fail "a losing waiter outlived wait-any: $(cat "$pids")"
 }
 
 # bats test_tags=slow
@@ -846,6 +948,55 @@ ship_archive_repo() {
     || fail "the adapter did not archive through bb: $(cat "$BATS_TEST_TMPDIR/app.log")"
 }
 
+@test "the paseo archive and delete archive a dedicated worker workspace and never the caller's Lane" {
+  ship_stub_bin
+  export SHIP_APP=paseo SHIP_STUB_PASEO_UP=0
+  local agents="$BATS_TEST_TMPDIR/paseo-agents.json"
+
+  # A finished worker's own worktree workspace is archived with the thread, so
+  # no empty worktree workspace survives in the sidebar.
+  ship_write "$agents" '[{"id":"pstub-9","workspaceId":"wks-9","cwd":"'"$BATS_TEST_TMPDIR"'/wt"}]'
+  export SHIP_STUB_PASEO_AGENTS="$agents"
+
+  ship_app archive pstub-9
+  [ "$status" -eq 0 ] || fail "the archive failed: $output"
+  ship_log_has "paseo workspace archive wks-9" \
+    || fail "the dedicated workspace survived the archive: $(cat "$BATS_TEST_TMPDIR/app.log")"
+  # The workspace archive also archives the threads inside it; a second
+  # archive of the thread would fail as already archived.
+  ! ship_log_has "paseo archive pstub-9" \
+    || fail "the thread was archived twice: $(cat "$BATS_TEST_TMPDIR/app.log")"
+
+  ship_clear_log
+  ship_app delete pstub-9
+  [ "$status" -eq 0 ] || fail "the delete failed: $output"
+  ship_log_has "paseo workspace archive wks-9" \
+    || fail "the dedicated workspace survived the delete: $(cat "$BATS_TEST_TMPDIR/app.log")"
+  ship_log_has "paseo delete pstub-9" \
+    || fail "the thread was not deleted: $(cat "$BATS_TEST_TMPDIR/app.log")"
+
+  # A read-only thread shares the caller's workspace: the Lane it runs in is
+  # never archived, while the thread itself still goes.
+  ship_clear_log
+  ship_write "$agents" '[{"id":"pstub-9","workspaceId":"wks-9","cwd":"'"$PWD"'"}]'
+  ship_app archive pstub-9
+  [ "$status" -eq 0 ] || fail "the archive failed: $output"
+  ! ship_log_has "workspace archive" \
+    || fail "the caller's Lane was archived: $(cat "$BATS_TEST_TMPDIR/app.log")"
+  ship_log_has "paseo archive pstub-9" \
+    || fail "the thread was not archived: $(cat "$BATS_TEST_TMPDIR/app.log")"
+
+  # The delete skips the workspace archive for the shared Lane too, and still
+  # deletes the thread.
+  ship_clear_log
+  ship_app delete pstub-9
+  [ "$status" -eq 0 ] || fail "the delete failed: $output"
+  ! ship_log_has "workspace archive" \
+    || fail "the caller's Lane was archived by the delete: $(cat "$BATS_TEST_TMPDIR/app.log")"
+  ship_log_has "paseo delete pstub-9" \
+    || fail "the thread was not deleted: $(cat "$BATS_TEST_TMPDIR/app.log")"
+}
+
 @test "a reviewer spawn with --branch is refused" {
   ship_stub_bin
   export SHIP_APP=bb SHIP_STUB_BB_UP=0 BB_PROJECT_ID=proj-1
@@ -1270,6 +1421,28 @@ Tools: aqua/some/tool@1.0, npm:other@2
   [ "$status" -ne 0 ] || fail "a missing tool spec passed: $output"
   [[ "$output" == *"mise install aqua/some/tool@1.0 npm:other@2"* ]] ||
     fail "the refusal does not print one operator install line: $output"
+}
+
+@test "ship-preflight reads Tools: None, none and - as no tools" {
+  ship_core_stub_bin
+  ship_lane_repo >/dev/null
+  cd "$BATS_TEST_TMPDIR/lanewt"
+  local root="$BATS_TEST_TMPDIR/lanewt/specs/my-feature" tools
+
+  # A stub mise that fails on these specs would refuse the run if the token
+  # reached `mise where`; a clean pass proves it never gets there.
+  export SHIP_STUB_MISE_MISSING="None none -"
+  for tools in None none -; do
+    ship_write "$root/issues/01-a.md" "# 01: A
+
+Blocked by: None (can start immediately)
+Tools: $tools
+
+- [ ] one"
+    ship_preflight --base main
+    [ "$status" -eq 0 ] || fail "Tools: $tools was not read as no tools: $output"
+  done
+  unset SHIP_STUB_MISE_MISSING
 }
 
 @test "ship-verdict accepts the two verdicts and refuses anything else with a retry hint" {

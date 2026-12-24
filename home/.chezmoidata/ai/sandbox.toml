@@ -21,7 +21,9 @@
 [ai.sandbox]
 # Shared writable state every harness uses: Engram memory store plus the
 # isolated agent cache root named in [ai.sandbox.set_vars] (pre-created by the
-# launcher so nono never drops it).
+# launcher so nono never drops it). The dev tool caches the set_vars redirect
+# (cargo, go, pip, pnpm, pre-commit, mise state) all live under this root, so
+# the one recursive grant covers every one of them.
 allow = [
   "~/.cache/agents",
   "~/.local/share/engram"
@@ -103,8 +105,9 @@ unix_socket_dir = ["~/.local/share/ssh/agent-join"]
 # a writable ~/.config/worktrunk would let an agent plant user-level hooks.
 # The managed shell rc files, per file so .zshrc.local and history stay hidden.
 # Control-app CLI state files: per file so `ship-app` (`paseo`/`bb` CLI) can
-# reach a live loopback daemon without granting `bb.db`, `auth-secret`,
-# `paseo/config.json`, or write access to either app's data dir.
+# reach a live loopback daemon and `paseo status` can read the daemon config
+# without granting `bb.db`, `auth-secret`, or write access to either app's
+# data dir.
 read_file = [
   "~/.config/bash/bashrc",
   "~/.config/certificates/ca-bundle.pem",
@@ -128,6 +131,7 @@ read_file = [
   "~/.local/share/bb/config.json",
   "~/.local/share/bb/env.json",
   "~/.local/share/paseo/cli-client-id",
+  "~/.local/share/paseo/config.json",
   "~/.local/share/paseo/local-credential",
   "~/.local/share/paseo/paseo.pid"
 ]
@@ -233,6 +237,9 @@ allow = [
   "~/.cache/pi",
   "~/.config/ponytail/band",
   "~/.config/rpiv-todo",
+  # Seatbelt matches a path as written, and ~/.pi-lens is a symlink into this
+  # tree, so the target needs its own grant beside the link.
+  "~/.local/share/pi-lens",
   "~/.local/state/pi",
   "~/.pi-lens"
 ]
@@ -245,6 +252,17 @@ allow = [
 # guard-tamper check already does.
 pack = "nolabs-ai/pi"
 read = ["~/.config/ponytail"]
+
+# Account-scoped egress: a group's domains reach the pi profile only on a host
+# whose `ai_accounts` list names the account (render-profile gates them), so a
+# host without the account grants no host its tool never contacts. The cursor
+# account's pi-cursor-sdk package is the only client of these hosts, and the
+# account itself is scoped to the seat that pays for it.
+[ai.sandbox.agents.pi.account_domain]
+cursor = [
+  "*.cursor.sh",
+  "api.cursor.com"
+]
 
 # Egress allowlist, grouped for review; the render flattens every group. A
 # non-empty allowlist turns on proxy filtering: unlisted hosts are refused.
@@ -370,6 +388,7 @@ kubernetes_release = ["*.k3s.io", "dl.k8s.io", "get.helm.sh"]
 models_catalog = ["models.dev", "pi.dev"]
 registries = [
   "*.crates.io",
+  "bun.com",
   "*.golang.org",
   "*.jdx.dev",
   "*.npmjs.org",
@@ -397,6 +416,7 @@ registries = [
 ]
 runtime_binaries = [
   "*.deno.land",
+  "bun.sh",
   "*.nodejs.org",
   "cache.ruby-lang.org",
   "cdn.playwright.dev",
@@ -539,23 +559,18 @@ credential_key = "env://OPENROUTER_API_KEY"
 env_var = "OPENROUTER_API_KEY"
 upstream = "https://openrouter.ai"
 
-# TEMPORARY: the pi sandbox receives the real HOME_AI_API_KEY. deny_vars beats
-# allow_vars inside nono, so `*_KEY` still strips the key from every agent env;
-# env_credentials is injected after that filtering, which is the only route that
-# survives without narrowing deny_vars. The key only opens the home inference
-# endpoint. Once infer01 serves HTTPS the fix is two changes here: a
-# [ai.sandbox.credentials.home-ai] route, and deleting this table.
-# `account` scopes the entry the way an egress host is scoped — only the hosts
-# that list home-ai get it — and `agents` keeps it to pi.
-[ai.sandbox.env_credentials.HOME_AI_API_KEY]
-account = "home-ai"
-agents = ["pi"]
-source = "env://HOME_AI_API_KEY"
-
 [ai.sandbox.set_vars]
 # Skip /etc/gitconfig (unreadable under Linux Landlock) and isolate caches under ~/.cache/agents.
+CARGO_HOME = "~/.cache/agents/cargo"
+GOCACHE = "~/.cache/agents/go/build"
 GIT_CONFIG_NOSYSTEM = "1"
+GOMODCACHE = "~/.cache/agents/go/pkg/mod"
+GOPATH = "~/.cache/agents/go"
 MISE_CACHE_DIR = "~/.cache/agents/mise"
+MISE_STATE_DIR = "~/.cache/agents/mise/state"
 NPM_CONFIG_CACHE = "~/.cache/agents/npm"
+PIP_CACHE_DIR = "~/.cache/agents/pip"
+PNPM_HOME = "~/.cache/agents/pnpm"
+PRE_COMMIT_HOME = "~/.cache/agents/pre-commit"
 PREK_HOME = "~/.cache/agents/prek"
 UV_CACHE_DIR = "~/.cache/agents/uv"

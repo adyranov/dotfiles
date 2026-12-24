@@ -2,12 +2,13 @@
 id: user.docker
 name: User Docker rules
 version: "1.0.0"
-description: Belt-and-suspenders deny for docker prune and compose down/rm.
+description: Belt-and-suspenders deny for docker prune, compose rm and volume/image-removing compose down.
 keywords:
   - docker
 destructive_patterns:
+  # A plain `compose down` is routine and stays allowed; `run --rm` is not the rm subcommand.
   - name: docker-prune-down
-    pattern: '\bdocker\b[^;&|\n]*?\bprune\b|\bdocker\b[^;&|\n]*?\bcompose\b[^;&|\n]*?\b(?:down|rm)\b'
+    pattern: '\bdocker\s+(?:(?:system|volume|image|container|network|builder)\s+)?prune\b|\bdocker\b[^;&|\n]*?\bcompose\b[^;&|\n]*?(?:\sdown\b[^;&|\n]*?(?:\s-v\b|--volumes\b|--rmi\b)|\srm\b)'
     severity: high
-    description: docker prune and compose down/rm tear down state
-    explanation: Belt-and-suspenders for the prune/down triage family.
+    description: docker prune, compose rm and compose down -v/--rmi tear down state
+    explanation: Belt-and-suspenders for the prune family; volumes and images removed by compose down are not recoverable.

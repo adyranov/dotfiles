@@ -1,4 +1,5 @@
 # DCG policy pack: AWS/Azure CLIs. Managed source: edit the chezmoi source, never this file.
+# Rows anchor to the verb slot (aws <service> <verb>, az <group> ... <verb>) so a filter or query that mentions a verb never matches.
 id: user.cloud
 name: User cloud rules
 version: "1.0.0"
@@ -8,12 +9,13 @@ keywords:
   - az
 destructive_patterns:
   - name: aws-mutate
-    pattern: '\baws\b[^;&|\n]*?\b(?:delete\w*|destroy|put\w*|remove\w*|update\w*|terminate\w*|rotate-secret|configure|rm|sync)\b'
+    pattern: '\baws\s+(?:--[\w-]+(?:=\S+|\s+[^-\s;&|]\S*)?\s+)*(?:configure\b|\S+\s+(?:delete\w*|destroy|put\w*|remove\w*|update\w*|terminate\w*|rotate-secret|rm|sync)\b)'
     severity: high
     description: aws mutating verbs (delete/destroy/put/remove/update/terminate/rotate-secret/configure/s3 rm/s3 sync)
     explanation: All 12 triage aws rows. Cloud mutations are remote, shared, and often irreversible.
+  # shortcut: the verb must follow at most three positional words, so an option between the group and its verb (az vm -g x delete) is not seen; upgrade if agents write that order.
   - name: azure-mutate
-    pattern: '\baz\b[^;&|\n]*?\b(?:create|delete|purge|remove|update)\w*\b'
+    pattern: '\baz\s+(?:--[\w-]+(?:=\S+|\s+[^-\s;&|]\S*)?\s+)*(?:[a-z][\w-]*\s+){0,3}?(?:create|delete|purge|remove|update)\w*\b'
     severity: high
     description: az mutating verbs (create/delete/purge/remove/update)
     explanation: All 5 triage az rows. Purge in particular is unrecoverable.

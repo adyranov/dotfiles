@@ -522,9 +522,27 @@ sandbox_exec() {
 
   SANDBOX_ARGV=()
   "${harness_sandbox_fn}"
-  # nono silently drops an allow entry whose path does not exist yet,
-  # so the shared agent cache root is created here, before nono starts.
-  mkdir -p "$HOME/.cache/agents"
+  # nono silently drops an allow entry whose path does not exist yet, so every
+  # granted agent directory and every set_vars dev cache under the shared agent
+  # cache root is created here, before nono starts.
+  mkdir -p \
+    "$HOME/.cache/agents/cargo" \
+    "$HOME/.cache/agents/go/build" \
+    "$HOME/.cache/agents/go/pkg/mod" \
+    "$HOME/.cache/agents/mise/state" \
+    "$HOME/.cache/agents/npm" \
+    "$HOME/.cache/agents/pip" \
+    "$HOME/.cache/agents/pnpm" \
+    "$HOME/.cache/agents/pre-commit" \
+    "$HOME/.cache/agents/prek" \
+    "$HOME/.cache/agents/uv" \
+    "$HOME/.cache/pi" \
+    "$HOME/.config/ponytail/band" \
+    "$HOME/.config/rpiv-todo" \
+    "$HOME/.local/share/claude/plugins/data" \
+    "$HOME/.local/share/claude/plugins/store" \
+    "$HOME/.local/share/pi-lens" \
+    "$HOME/.local/state/claude"
   local common_dir primary lane_root git_grant wt_grant
   # One `git rev-parse` feeds both lane grants: --git-common-dir is the shared dir
   # even from a linked worktree, and its parent is the primary checkout.
@@ -576,6 +594,12 @@ sandbox_exec() {
   # value; a plain terminal launch has no token, so nothing is mapped.
   if [ -n "${BB_PI_BRIDGE_CHANNEL_TOKEN:-}" ]; then
     grants+=(--env-credential-map "env://BB_PI_BRIDGE_CHANNEL_TOKEN" BB_PI_BRIDGE_CHANNEL_TOKEN)
+  fi
+  # The home-ai key maps only when the launching shell exported it: nono fails
+  # closed on a credential source that is unset, so no rendered profile entry
+  # carries it, and only pi's profile uses the key.
+  if [ "$NONO_PROFILE" = pi ] && [ -n "${HOME_AI_API_KEY:-}" ]; then
+    grants+=(--env-credential-map "env://HOME_AI_API_KEY" HOME_AI_API_KEY)
   fi
   if [ -n "$wt_grant" ]; then
     mkdir -p "$wt_grant"

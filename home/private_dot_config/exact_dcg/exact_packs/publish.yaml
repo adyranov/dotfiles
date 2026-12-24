@@ -1,4 +1,5 @@
 # DCG policy pack: publish/login families core package_managers misses. Managed source: edit the chezmoi source.
+# Rows anchor to the subcommand slot so a test path or script name that merely contains the verb never matches.
 id: user.publish
 name: User publish rules
 version: "1.0.0"
@@ -12,22 +13,22 @@ keywords:
   - yarn
 destructive_patterns:
   - name: hf-write
-    pattern: '\bhf\b[^;&|\n]*?\b(?:upload|create|delete)\b'
+    pattern: '\bhf\s+(?:[a-z][\w-]*\s+){0,2}?(?:upload|create|delete)(?![\w.\-/])'
     severity: high
     description: huggingface-cli uploads/creates/deletes repos and files
     explanation: Triage hf rows (repo create/delete/upload, upload). Public repo mutations.
   - name: uv-publish
-    pattern: '\buv\b[^;&|\n]*?\bpublish\b'
+    pattern: '\buv\s+(?:--?[\w-]+(?:=\S+)?\s+)*publish\b'
     severity: high
     description: uv publish releases packages
     explanation: uv publish is not in the package_managers pack pattern set.
   - name: bun-publish
-    pattern: '\bbun\b[^;&|\n]*?\bpublish\b'
+    pattern: '\bbun\s+(?:--?[\w-]+(?:=\S+)?\s+)*publish\b'
     severity: high
     description: bun publish releases packages
     explanation: bun publish is not in the package_managers pack pattern set.
   - name: registry-login
-    pattern: '\b(?:npm|pnpm|yarn|bun)\b[^;&|\n]*?\b(?:login|logout|adduser|token)\w*\b'
+    pattern: '\b(?:npm|pnpm|yarn|bun)\s+(?:--?[\w-]+(?:=\S+)?\s+)*(?:npm\s+)?(?:login|logout|adduser|token)\b'
     severity: medium
     description: registry login/logout/adduser/token changes auth state
     explanation: npm publish-login/login-class rules; agents do not own registry auth.

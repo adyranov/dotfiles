@@ -298,7 +298,7 @@ EOF
   mkdir -p "$out"
 
   for flag in true false; do
-    render_with_data "$REPO_ROOT/home/private_dot_config/claude/modify_settings.json" "$out/settings-$flag.json" "{\"toolchains\":{\"golang\":$flag}}"
+    render_with_data "$REPO_ROOT/home/private_dot_config/private_claude/modify_settings.json" "$out/settings-$flag.json" "{\"toolchains\":{\"golang\":$flag}}"
     render_with_data "$REPO_ROOT/home/private_dot_config/exact_dcg/claude-managed.json.tmpl" "$out/manifest-$flag.json" "{\"toolchains\":{\"golang\":$flag}}"
     if [ "$flag" = true ]; then
       jq -e '.enabledPlugins["gopls-lsp@claude-plugins-official"] == true' "$out/settings-$flag.json" >/dev/null \

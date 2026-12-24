@@ -6,8 +6,14 @@ import { dcgBlockReason, fileWritesBlockReason } from "./guard-core.mjs";
 
 // codex serializes both guarded tools' payload as tool_input.command: Bash a
 // string array, apply_patch the freeform patch text.
+// Quote each argv element so dcg sees the token boundaries the shell would; a bare `~` stays literal so tilde rules still fire.
+function shellQuote(arg) {
+  const text = String(arg);
+  return /^[\w@%+=:,./~-]+$/.test(text) ? text : `'${text.split("'").join("'\\''")}'`;
+}
+
 function commandText(value) {
-  if (Array.isArray(value)) return value.join(" ");
+  if (Array.isArray(value)) return value.map(shellQuote).join(" ");
   return typeof value === "string" ? value : null;
 }
 

@@ -1,0 +1,22 @@
+allow git rebase --continue
+allow git rebase --abort
+allow git -C repo rebase --continue
+allow git stash pop
+allow git stash
+allow git -c pull.rebase=true pull
+allow git config pull.rebase true
+allow echo hi > example.git/config.bak
+allow git commit -m "fix: rebase handling and gh release create docs"
+deny git rebase main
+deny git rebase -i HEAD~3
+deny git stash drop
+deny git stash clear
+deny git push --force
+deny git push origin --force-with-lease=main:abc
+deny git push origin --delete feat
+deny git config core.hooksPath /x
+deny echo x > .git/config
+deny echo x >> .git/config
+deny echo x > .git/config.worktree
+deny echo x | tee -a .git/config
+deny echo x > .git/worktrees/a/config

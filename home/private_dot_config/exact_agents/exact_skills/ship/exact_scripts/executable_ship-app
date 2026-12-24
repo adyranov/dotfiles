@@ -411,12 +411,115 @@ remove_thread() {
   fi
 }
 
+# wait_one is one wait-any child waiter: it runs the adapter's wait for a
+# single id, and the first to finish takes an atomic mkdir lock and announces
+# itself over the FIFO. The dispatcher re-invokes it as a child (see wait_any)
+# so each waiter can own a process group that the cleanup kills whole.
+wait_one() {
+  id=$1
+  adapter=$2
+  timeout=$3
+  fifo=$4
+  lock=$5
+  wpid=""
+  # A TERM from the cleanup takes the adapter down with the waiter, never
+  # orphaning it.
+  trap 'kill "$wpid" 2>/dev/null || true; exit 143' TERM INT
+  st=0
+  if [ -n "$timeout" ]; then
+    "$adapter" wait "$id" --timeout "$timeout" &
+  else
+    "$adapter" wait "$id" &
+  fi
+  wpid=$!
+  wait "$wpid" || st=$?
+  # mkdir is atomic: exactly the first waiter to finish wins the lock and is
+  # the only one that announces over the fifo.
+  if mkdir "$lock" 2>/dev/null; then
+    printf '%s %s\n' "$id" "$st" >"$fifo"
+  fi
+  exit "$st"
+}
+
+# wait_any waits on every named thread at once and reports the first one to
+# finish: one child waiter per id (wait_one, re-invoked below) runs the
+# adapter's wait, the first to finish takes an atomic mkdir lock and announces
+# itself over a FIFO, and the losing waiters are killed by the EXIT/INT/TERM
+# trap, so no waiter outlives the call. Harness- and app-agnostic: every
+# adapter implements `wait`.
+wait_any() {
+  timeout=""
+  if [ "${1:-}" = --timeout ]; then
+    [ $# -ge 2 ] || die "wait-any: --timeout needs a number of seconds"
+    timeout=$2
+    shift 2
+  fi
+  [ $# -ge 1 ] || die "wait-any needs at least one thread id"
+
+  # Each waiter must own a process group so the cleanup can take the waiter,
+  # the adapter it spawned, and that adapter's own child down together. bash
+  # job control (set -m) does this; dash turns job control off, so there each
+  # waiter is launched under setsid, which makes it a new session and group
+  # leader. Either way the cleanup group-kills each waiter's pid.
+  if command -v setsid >/dev/null 2>&1; then
+    wa_group=setsid
+  else
+    wa_group=
+    set -m 2>/dev/null || true
+  fi
+  tmp=$(mktemp -d "${TMPDIR:-/tmp}/ship-app-wait-any.XXXXXX") ||
+    die "wait-any: cannot create the temp directory"
+  fifo=$tmp/fifo
+  lock=$tmp/lock
+  mkfifo "$fifo" || {
+    rm -f -- "$fifo"
+    rmdir -- "$tmp"
+    die "wait-any: cannot create the winner fifo"
+  }
+  pids=""
+  # shellcheck disable=SC2329 # cleanup runs from the EXIT/INT/TERM traps below
+  cleanup() {
+    trap - EXIT INT TERM
+    # shellcheck disable=SC2086 # deliberately word-split: one pid per word
+    for pid in $pids; do
+      kill -TERM -- "-$pid" 2>/dev/null || kill -TERM "$pid" 2>/dev/null || true
+    done
+    # shellcheck disable=SC2086 # deliberately word-split: one pid per word
+    for pid in $pids; do
+      wait "$pid" 2>/dev/null || true
+    done
+    rm -f -- "$fifo" 2>/dev/null || true
+    rmdir -- "$lock" 2>/dev/null || true
+    rmdir -- "$tmp" 2>/dev/null || true
+  }
+  trap cleanup EXIT
+  trap 'cleanup; exit 130' INT
+  trap 'cleanup; exit 143' TERM
+  for id in "$@"; do
+    # shellcheck disable=SC2086 # $wa_group is an optional command prefix, empty under job control
+    $wa_group "$0" __wa_wait "$id" "$adapter" "$timeout" "$fifo" "$lock" &
+    pids="$pids $!"
+  done
+  [ -n "$wa_group" ] || set +m 2>/dev/null || true
+
+  # One announcement arrives, from the first waiter to finish.
+  read -r winner wstatus <"$fifo"
+  printf '%s\n' "$winner"
+  exit "$wstatus"
+}
+
 verb=${1:-}
-[ -n "$verb" ] || die "usage: ship-app <detect|spawn|model|wait|output|stop|delete|archive|ask-parent> ..."
+[ -n "$verb" ] || die "usage: ship-app <detect|spawn|model|wait|wait-any|output|stop|delete|archive|ask-parent> ..."
 shift
 
+# Internal: one wait-any child waiter, re-invoked by wait_any so it can own a
+# process group. Not part of the public contract.
+if [ "$verb" = __wa_wait ]; then
+  wait_one "$@"
+fi
+
 case $verb in
-detect | spawn | model | wait | output | stop | delete | archive | ask-parent) ;;
+detect | spawn | model | wait | wait-any | output | stop | delete | archive | ask-parent) ;;
 *) die "unknown verb '$verb'" ;;
 esac
 
@@ -427,5 +530,6 @@ case $verb in
 spawn) spawn_thread "$@" ;;
 delete) remove_thread delete "$@" ;;
 archive) remove_thread archive "$@" ;;
+wait-any) wait_any "$@" ;;
 *) exec "$adapter" "$verb" "$@" ;;
 esac

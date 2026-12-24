@@ -159,11 +159,14 @@ records=$(
 )
 
 # Every Tools: spec must be installed; the missing ones print as one operator
-# install line, never a worker install.
+# install line, never a worker install. None, none and - read as no tools, as
+# the Blocked by field does, and never reach mise where.
 missing=$(printf '%s\n' "$records" | cut -f3 | tr ',' '\n' |
   sed 's/^[[:space:]]*//; s/[[:space:]]*$//' |
   while IFS= read -r spec; do
     [ -n "$spec" ] || continue
+    spec_lc=$(printf '%s' "$spec" | tr '[:upper:]' '[:lower:]')
+    [ "$spec_lc" = none ] || [ "$spec_lc" = - ] && continue
     mise where "$spec" >/dev/null 2>&1 || printf '%s\n' "$spec"
   done)
 if [ -n "$missing" ]; then

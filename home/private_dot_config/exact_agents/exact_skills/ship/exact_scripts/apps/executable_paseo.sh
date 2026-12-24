@@ -53,6 +53,13 @@ spawn() {
   set -- run --no-wait -q
   [ -z "$title" ] || set -- "$@" --title "$title"
   [ -z "$provider" ] || set -- "$@" --provider "$provider"
+  # The thread runs inside nono + dcg and an interactive permission dialog
+  # would stall it forever: every provider with an unattended mode gets one.
+  # pi has no modes.
+  case $provider in
+  claude) set -- "$@" --mode bypassPermissions ;;
+  antigravity | codex) set -- "$@" --mode full-access ;;
+  esac
   [ -z "$model" ] || set -- "$@" --model "$model"
   [ -z "$effort" ] || set -- "$@" --thinking "$effort"
   [ -z "$role" ] || set -- "$@" --label "role=$role"
@@ -143,12 +150,39 @@ stop() {
   "$PASEO_BIN" stop "$1"
 }
 
+# Archive the thread's workspace when it is a dedicated worktree: a finished
+# worker would otherwise leave an empty worktree workspace in the sidebar. A
+# read-only thread shares the caller's workspace ($PWD), whose Lane must never
+# be archived from under the caller.
+archive_dedicated_workspace() {
+  id=$1
+  ws_archived=0
+  agent=$("$PASEO_BIN" ls --json 2>/dev/null |
+    jq -c --arg id "$id" '[.[] | select(.id == $id)] | .[0] // empty') || agent=""
+  [ -n "$agent" ] || return 0
+  ws_id=$(printf '%s\n' "$agent" | jq -r '.workspaceId // empty') || ws_id=""
+  cwd=$(printf '%s\n' "$agent" | jq -r '.cwd // empty') || cwd=""
+  # A cwd the CLI reports under ~ is the caller's home-relative Lane, not a
+  # dedicated worktree.
+  case $cwd in
+  \~/*) cwd=$HOME/${cwd#\~/} ;;
+  esac
+  [ -n "$ws_id" ] || return 0
+  [ -n "$cwd" ] || return 0
+  [ "$cwd" != "$PWD" ] || return 0
+  "$PASEO_BIN" workspace archive "$ws_id" && ws_archived=1
+}
+
 delete() {
+  archive_dedicated_workspace "$1"
   "$PASEO_BIN" delete "$1"
 }
 
 archive() {
-  "$PASEO_BIN" archive "$1"
+  archive_dedicated_workspace "$1"
+  # A workspace archive also archives the threads inside it, and a second
+  # paseo archive on such a thread fails as already archived.
+  [ "$ws_archived" = 1 ] || "$PASEO_BIN" archive "$1"
 }
 
 ask_parent() {

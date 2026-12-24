@@ -1,0 +1,99 @@
+allow gh api graphql -f query='{ viewer { login } }'
+allow gh api graphql -f query='query { viewer { login } }'
+allow gh api repos/o/r -X GET
+allow gh api repos/o/r --method GET -f per_page=5
+allow gh api repos/o/r/issues
+allow gh pr list --json title -q '.[] | select(.title | test("delete"))'
+allow bun test tests/token-auth.test.ts
+allow bun test publish.test.ts
+allow npm run test:login
+allow uv run pytest -k publish
+allow hf download org/model
+allow docker compose down
+allow docker compose up -d
+allow docker compose run --rm app test
+allow yq -i '.a = 1' f.yaml
+allow chown -R me:staff /var/folders/ab/cd/T/x
+allow chown me /tmp/x
+allow chown me /private/var/folders/ab/cd/T/x
+allow mv "$TMPDIR/a" ./b
+allow mv "${TMPDIR}/a" ./b
+allow mv /var/folders/xx/yyyy/T/a ./b
+allow mv /private/var/folders/xx/yyyy/T/a ./b
+allow mv /var/tmp/a ./b
+allow aws s3 ls --query 'Contents[?contains(Key, `delete`)]'
+allow aws ec2 describe-instances --filters Name=tag:Name,Values=update
+allow az vm list --query "[?name=='create']"
+allow sky status
+allow sky queue
+allow sky exec c launch.yaml
+deny gh release create v1
+deny gh pr merge 12
+deny gh api repos/o/r -X POST
+deny gh api repos/o/r -X DELETE
+deny gh api repos/o/r -f title=x
+deny gh api repos/o/r -F title=x
+deny gh api repos/o/r --field title=x
+deny gh api repos/o/r --input body.json
+deny gh api graphql -f query='mutation { x }'
+deny gh api graphql --input body.json
+deny gh api graphql -f query='{ x }' -X POST
+deny npm publish
+deny bun publish
+deny uv publish
+deny uv --quiet publish
+deny npm login
+deny npm token create
+deny pnpm logout
+deny yarn npm login
+deny hf repo create x
+deny hf upload x y
+deny mv /etc/hosts ./x
+deny mv ./x /etc/hosts
+deny mv /usr/local/bin/x ./y
+deny mv ./x /var/log/y
+deny mv ./x /Library/y
+deny mv /etc/hosts x
+deny mv /usr/bin/x y
+deny mv /foo x
+deny mv -f /foo/ x
+deny mv ~ x
+deny mv "$HOME" x
+deny mv "$TMPDIR" x
+deny mv $TMPDIR/.. x
+deny mv "$TMPDIR/.." x
+deny mv $TMPDIR/a /etc/hosts
+deny mv $TMPDIR/a ./b; mv /etc x
+deny chown me /private/etc/x
+deny chown root /etc/passwd
+deny chown me /tmp/a /etc/y
+deny dd if=/dev/zero of=/dev/sda
+deny dd if=/var/tmp/x of=/dev/disk2
+deny docker system prune -af
+deny docker volume prune -f
+deny docker image prune -a
+deny docker compose down -v
+deny docker compose down --volumes
+deny docker compose down --rmi all
+deny docker compose rm -f
+deny kubectl delete pod x
+deny aws s3 rm s3://b/k
+deny aws --profile prod s3 rm s3://b --recursive
+deny aws --region us-east-1 ec2 terminate-instances --instance-ids i-1
+deny aws iam delete-user --user-name x
+deny aws configure set x y
+deny aws s3 sync . s3://b
+deny aws s3api put-object --bucket b --key k
+deny az group delete -n x
+deny az --only-show-errors group delete -n x
+deny az vm create -n x
+deny az role assignment create --assignee x
+deny az keyvault purge -n x
+deny sky down c
+deny sky launch x.yaml
+deny sky jobs launch x.yaml
+deny sky serve up s.yaml
+deny sky jobs pool apply p.yaml
+deny runpod pod create
+deny runpod project deploy
+deny runpod ssh add-key

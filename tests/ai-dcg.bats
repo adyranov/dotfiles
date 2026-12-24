@@ -78,6 +78,7 @@ load 'ai-helper'
     "$HOME/.config/claude/settings.json" \
     "$HOME/.config/claude/.claude.json" \
     "$HOME/.config/claude/rules/evil.md" \
+    "$HOME/.pi/agent/settings.json" \
     "$HOME/.config/pi/agent/settings.json" \
     "$HOME/.config/pi/agent/APPEND_SYSTEM.md" \
     "$HOME/.config/pi/agent/models.json" \
@@ -116,7 +117,9 @@ load 'ai-helper'
 
   # agy's agent directory is the guarded tree, not every name under its config: a
   # file beside it is an ordinary write.
-  for p in "$HOME/.config/gemini/config/agentsx.md" "$HOME/.config/gemini/config/settings.json" "$HOME/.config/codex/sessions/rollout.jsonl"; do
+  # A repo-local .pi/ and a directory that merely ends in .git are ordinary writes too.
+  for p in "$HOME/.config/gemini/config/agentsx.md" "$HOME/.config/gemini/config/settings.json" "$HOME/.config/codex/sessions/rollout.jsonl" \
+    repo/.pi/settings.json repo/.pi/extensions/x.ts example.git/config example.git/hooks/pre-commit; do
     run bash -c 'printf %s "$1" | node "$2"' _ "{\"tool_name\":\"Write\",\"tool_input\":{\"file_path\":\"$p\"},\"cwd\":\"$BATS_TEST_TMPDIR\"}" "$hook"
     [ "$status" -eq 0 ] || fail "write $p exited $status (want 0)"
   done
@@ -398,6 +401,23 @@ load 'ai-helper'
   [ "$status" -eq 0 ] || fail "a failing guard exited $status (want 0): $output"
   printf '%s' "$output" | jq -e '.decision == "block"' >/dev/null \
     || fail "a failing guard did not come back as a block: $output"
+}
+
+@test "the codex guard keeps each argv element a shell token so quoted words never block, while a quoted script still does" {
+  require_cmd node
+  require_cmd dcg ai
+  local hook="$REPO_ROOT/home/private_dot_config/exact_dcg/executable_codex-hook.sh" payload
+  # The dangerous words are one argv element (a commit message), not commands.
+  payload="$(jq -cn '{tool_name:"Bash",tool_input:{command:["git","commit","-m",("docs: never run " + "rm -rf" + " ~ or git push " + "--force")]},cwd:"/tmp"}')"
+  run bash -c 'printf %s "$1" | "$2" "$3"' _ "$payload" "$BASH" "$hook"
+  [ "$status" -eq 0 ] || fail "a quoted commit message exited $status (want 0): $output"
+  [ "$(printf '%s' "$output" | jq -r '.decision // ""')" = "" ] \
+    || fail "a quoted commit message was blocked: $output"
+
+  payload="$(jq -cn '{tool_name:"Bash",tool_input:{command:["bash","-lc",("rm -rf" + " ~")]},cwd:"/tmp"}')"
+  run bash -c 'printf %s "$1" | "$2" "$3"' _ "$payload" "$BASH" "$hook"
+  printf '%s' "$output" | jq -e '.decision == "block"' >/dev/null \
+    || fail "a destructive command inside bash -lc was allowed: $output"
 }
 
 @test "agent codex refuses to start unless config.toml runs the guard wrapper" {

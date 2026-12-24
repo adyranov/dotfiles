@@ -98,7 +98,7 @@ print(json.dumps(tomllib.load(open(sys.argv[1], "rb"))["ai"]["account_order"]))'
     local harness dir tmpl rendered compared=0
     for harness in claude pi; do
       case "$harness" in
-        claude) dir="$REPO_ROOT/home/private_dot_config/claude/exact_agents" ;;
+        claude) dir="$REPO_ROOT/home/private_dot_config/private_claude/exact_agents" ;;
         pi) dir="$REPO_ROOT/home/private_dot_config/exact_pi/exact_agent/exact_agents" ;;
       esac
       tmpl="$dir/${role}.md.tmpl"
@@ -130,7 +130,7 @@ PY
   mkdir -p "$out"
 
   # claude wires the catalog entry into .claude.json's mcpServers.
-  render_modify_with_stdin "$REPO_ROOT/home/private_dot_config/claude/modify_private_dot_claude.json" "" "$out/claude.json" \
+  render_modify_with_stdin "$REPO_ROOT/home/private_dot_config/private_claude/modify_private_dot_claude.json" "" "$out/claude.json" \
     || fail "claude's .claude.json failed to render"
   jq -e '.mcpServers.exa == {args: [], command: "exa-mcp-server", type: "stdio"}' "$out/claude.json" >/dev/null \
     || fail "claude did not wire the exa MCP server: $(jq -c .mcpServers "$out/claude.json")"
@@ -160,7 +160,7 @@ PY
 import json, sys, tomllib
 print(json.dumps(tomllib.load(open(sys.argv[1],"rb"))["ai"]["account_order"]))' "$REPO_ROOT/home/.chezmoidata/ai/models.toml")"
   data="{\"host\":{\"ai_accounts\":$accounts},\"toolchains\":{\"claude\":true,\"pi\":true,\"agy\":true}}"
-  render_with_data "$REPO_ROOT/home/private_dot_config/claude/exact_agents/researcher.md.tmpl" "$out/claude-researcher.md" "$data" \
+  render_with_data "$REPO_ROOT/home/private_dot_config/private_claude/exact_agents/researcher.md.tmpl" "$out/claude-researcher.md" "$data" \
     || fail "the claude researcher failed to render"
   grep -q -- '^  - mcp__exa__\*$' "$out/claude-researcher.md" \
     || fail "the claude researcher grants no Exa tools: $(sed -n '1,20p' "$out/claude-researcher.md")"
