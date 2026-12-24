@@ -1,9 +1,9 @@
-# DCG policy pack: system (power/services, in-place edits, coreutils, keychain). Managed source: edit the chezmoi source.
+# DCG policy pack: system (power/services, coreutils, keychain). Managed source: edit the chezmoi source.
 # rm -rf /* is omitted: default-enabled core.filesystem already denies it outside /tmp and /var/tmp.
 id: user.system
 name: User system rules
 version: "1.0.0"
-description: Custom denies for power/services, in-place edits, coreutils, and macOS keychain mutations.
+description: Custom denies for power/services, coreutils, and macOS keychain mutations.
 keywords:
   - chmod
   - chown
@@ -19,7 +19,6 @@ keywords:
   - shred
   - shutdown
   - systemctl
-  - yq
 destructive_patterns:
   - name: system-shutdown
     pattern: '(?:^|[;&|]\s*)(?:shutdown|reboot|halt|poweroff)\b'
@@ -41,23 +40,18 @@ destructive_patterns:
     severity: medium
     description: crontab -e/-r edits or removes the whole crontab
     explanation: crontab -e/crontab -r. crontab -r wipes all scheduled jobs in one shot.
-  - name: yq-in-place
-    pattern: '\byq\b[^;&|\n]*?\s-i\b'
-    severity: high
-    description: yq -i rewrites files in place
-    explanation: yq -i / yq * -i. In-place YAML edits silently replace the file.
   - name: chmod-world-writable
     pattern: '\bchmod\b[^;&|\n]*?\b(?:777|o\+w|a\+w)\b'
     severity: high
     description: chmod makes files world-writable
     explanation: chmod 777 / chmod -R 777 / chmod o+w. World-writable paths are a security and integrity risk.
   - name: chown-absolute-path
-    pattern: '\bchown\b[^;&|\n]*?\s/'
+    pattern: '\bchown\b[^;&|\n]*?\s/(?!(?:var/folders|var/tmp|tmp)/)'
     severity: high
     description: chown on absolute paths changes ownership
     explanation: chown * /* and chown -R * /*. Ownership changes outside the project can break services.
   - name: dd-invocation
-    pattern: '(?:^|[;&|]\s*)dd\b'
+    pattern: '(?:^|[;&|]\s*)dd\b(?![^;&|\n]*?\sof=["'']?(?:\$\{?TMPDIR\}?|/var/folders|/var/tmp|/tmp)/)'
     severity: high
     description: dd overwrites raw files or devices
     explanation: Row dd *. A wrong of= destroys data with no undo.
@@ -72,7 +66,7 @@ destructive_patterns:
     description: Symlink replacing entries under system paths
     explanation: ln -sf * /etc/* and ln -sf * /usr/*. Replacing system entries affects every consumer.
   - name: mv-from-system-paths
-    pattern: '\bmv\b[^;&|\n]*?\s/(?:etc|usr|bin|sbin|var|lib|System|Library|Applications)/'
+    pattern: '\bmv\b[^;&|\n]*?\s/(?:etc|usr|bin|sbin|lib|System|Library|Applications|var(?!/(?:folders|tmp)/))/'
     severity: high
     description: Moving files out of or into system paths
     explanation: mv /etc/* * and mv /usr/* *. Moving system files breaks tooling that expects them in place.

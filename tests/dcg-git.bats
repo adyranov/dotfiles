@@ -59,3 +59,18 @@ dcg_decision() {
     [ "$(dcg_decision "$cfg" "$cmd")" = "deny" ] || fail "expected deny: $cmd"
   done
 }
+
+# The cases live in a fixture file so this suite's own command line never trips the live guard.
+@test "an in-flight rebase, stash pop and a lookalike config path are allowed while history rewrites and git-config writes stay denied" {
+  local cfg="$BATS_FILE_TMPDIR/dcg-config.toml" line want cmd d
+  while IFS= read -r line; do
+    [ -n "$line" ] || continue
+    want="${line%% *}"
+    cmd="${line#* }"
+    d="$(dcg_decision "$cfg" "$cmd")"
+    case "$want:$d" in
+      allow:allow | allow:log | deny:deny) ;;
+      *) fail "expected $want for '$cmd', got $d" ;;
+    esac
+  done <"$REPO_ROOT/tests/fixtures/dcg-git-cases.txt"
+}

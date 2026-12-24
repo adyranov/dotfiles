@@ -3,6 +3,39 @@
 
 load 'helper'
 
+# One dcg process answers every "<allow|deny> <command>" line of a fixture file,
+# against the source packs; the literals stay in the file so this suite's own
+# command line never trips the live guard. allow also accepts log.
+check_dcg_cases() {
+  local cases="$1" cfg="$BATS_TEST_TMPDIR/dcg-config.toml" line cmd verdicts v i=0
+  local -a want=() cmds=()
+  sed "s#~/.config/dcg/packs/\*.yaml#$REPO_ROOT/home/private_dot_config/exact_dcg/exact_packs/*.yaml#" \
+    "$REPO_ROOT/home/private_dot_config/exact_dcg/config.toml" >"$cfg"
+  while IFS= read -r line; do
+    [ -n "$line" ] || continue
+    want+=("${line%% *}")
+    cmds+=("${line#* }")
+  done <"$cases"
+  verdicts="$(
+    for cmd in "${cmds[@]}"; do
+      jq -cn --arg c "$cmd" '{tool_name:"Bash",tool_input:{command:$c}}'
+    done | env DCG_CONFIG="$cfg" DCG_FAIL_CLOSED=1 dcg hook --robot --batch | jq -r '.decision // "none"'
+  )"
+  while IFS= read -r v; do
+    case "${want[$i]}:$v" in
+      allow:allow | allow:log | deny:deny) ;;
+      *) fail "expected ${want[$i]} for '${cmds[$i]}', got $v" ;;
+    esac
+    i=$((i + 1))
+  done <<<"$verdicts"
+  [ "$i" -eq "${#cmds[@]}" ] || fail "dcg answered $i of ${#cmds[@]} commands"
+}
+
+@test "the user packs allow routine read-only and test commands and keep catastrophic mutations denied" {
+  require_cmd dcg
+  check_dcg_cases "$REPO_ROOT/tests/fixtures/dcg-pack-cases.txt"
+}
+
 # The packs source tree is exact_, so chezmoi manages ~/.config/dcg/packs
 # exactly: a pack that only exists in the destination is scheduled for removal.
 # A whole-tree chezmoi status: a per-tree subprocess scan that exceeds the fast
