@@ -51,7 +51,7 @@ BB_ACP_SCRIPT="$REPO_ROOT/home/.chezmoiscripts/toolchains/ai/run_onchange_after_
     fail "the custom-agent script render failed: $(cat "$out" 2>/dev/null)"
   grep -Fq "bb plugin config provider-acp set customAgents" "$out" ||
     fail "the script does not push the customAgents setting: $(cat "$out")"
-  # A stopped daemon is a warning, never a failed apply (ADR 0002), while a
+  # A stopped daemon is a warning, never a failed apply, while a
   # live daemon rejecting `bb plugin config` fails closed (exit 1) so bb is not
   # silently left on bare unwrapped `agy acp`.
   grep -Fq "bb plugin list --json" "$out" ||

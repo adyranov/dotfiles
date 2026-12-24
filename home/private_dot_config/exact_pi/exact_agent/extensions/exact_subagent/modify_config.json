@@ -1,7 +1,6 @@
 {{- /* chezmoi:modify-template */ -}}
 {{- /* pi-subagents concurrency budget: managed keys merge over user keys;
-      empty stdin restores managed defaults. The patch partial owns the hujson
-      mechanics, so the operator's own keys keep their formatting. */ -}}
+      empty stdin restores managed defaults. */ -}}
 {{- $limit := .ai.subagent_limit | int -}}
 {{- /* Child lanes stay off (worktree is deliberately not set here): these two
       keys only decide how a lane would be made and named once the operator

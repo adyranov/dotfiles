@@ -2,9 +2,6 @@
 #MISE description="Reconcile declared Control App plugins (bb, paseo) when their daemons run"
 set -euo pipefail
 
-# The sync logic lives once, in the template the control-app run_onchange
-# scripts include; this task sources the same source verbatim, so the apply
-# path and the on-demand path cannot drift.
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 # shellcheck source=/dev/null
 . "$root/home/.chezmoitemplates/base/ai/app-sync"
@@ -20,8 +17,8 @@ sync_bb() {
   fi
   app_sync_bb "$(jq -r '(.ai.apps.bb.plugins // []) | join(" ")' <<<"$data")" "$installed" \
     "$(jq -r '.toolchains.claude // false' <<<"$data")" "$(jq -r '.toolchains.codex // false' <<<"$data")"
-  # Derived from the same [ai.apps.bb.acp_antigravity] table as
-  # run_onchange_after_85_bb-acp-custom-agent so the entry cannot drift.
+  # Derived from the shared [ai.apps.bb.acp_antigravity] table so the entry
+  # cannot drift.
   if jq -e '.toolchains.agy' <<<"$data" >/dev/null 2>&1; then
     app_sync_bb_acp "$(jq -c '.ai.apps.bb.acp_antigravity' <<<"$data")" || exit 1
   fi

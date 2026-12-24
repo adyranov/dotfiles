@@ -13,8 +13,7 @@
   shared allow-domains partial, never duplicated: the shared sandbox deny
   list, every other harness's config root (agent_base.deny_roots minus
   claude's own), and the claude-only extras in sandbox.toml; the egress floor
-  plus claude's own list and each listed account's endpoint host.
-  tests/render-sandbox.bats holds the renderers equal. */ -}}
+  plus claude's own list and each listed account's endpoint host. */ -}}
 {{-   $sbx := index . "ai" "sandbox" -}}
 {{-   $denyRead := list -}}
 {{-   range $p := index $sbx "deny" | default list -}}

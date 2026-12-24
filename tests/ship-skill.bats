@@ -158,8 +158,8 @@ ship_log_has() { grep -qF -e "$1" "$BATS_TEST_TMPDIR/app.log" 2>/dev/null; }
   ship_log_has "Reply with exactly this JSON" || fail "the schema fold does not ask for exactly this JSON: $(cat "$BATS_TEST_TMPDIR/app.log")"
   ship_log_has '{"type":"object"}' || fail "the schema is not in the prompt: $(cat "$BATS_TEST_TMPDIR/app.log")"
 
-  # Ticket 03's live check passed for agy 1.6.1 --model / --effort: the agy
-  # thread carries them, on Paseo's built-in antigravity provider.
+  # The agy thread carries --model / --effort, on Paseo's built-in
+  # antigravity provider.
   ship_clear_log
   ship_app spawn --role worker --harness agy --model gemini-4-carbon-low --effort high \
     --base feat/x --branch ship/04 --title ship-04 --prompt-file "$prompt"
@@ -1044,8 +1044,8 @@ ship_archive_repo() {
     || fail "the context file's text is not in the prompt: $log"
 }
 
-# The three deterministic core scripts ship v2 added: preflight, verdict and
-# gate. They run from the source tree like the dispatcher does.
+# The three deterministic core scripts: preflight, verdict and gate. They
+# run from the source tree like the dispatcher does.
 SHIP_PREFLIGHT="$SHIP_DIR/exact_scripts/executable_ship-preflight"
 SHIP_VERDICT="$SHIP_DIR/exact_scripts/executable_ship-verdict"
 SHIP_GATE="$SHIP_DIR/exact_scripts/executable_ship-gate"
@@ -1440,12 +1440,12 @@ exec \"$(command -v git)\" \"\$@\""
   [ "$(jq -r .exit <<<"$output")" = 0 ] || fail "the summary does not carry exit 0: $output"
 }
 
-# The rendered skill delegates the run's mechanical steps to the ship v2 core
-# scripts, and routes agy like every other harness: ticket 03 verified
-# agy 1.6.1 `--model` / `--effort` live, so the caveats that dropped them are
-# gone and the model ids carry the hyphenated forms the harnesses list.
-@test "the rendered ship skill delegates preflight, verdict validation and the gate to the v2 scripts" {
-  local file="$BATS_TEST_TMPDIR/ship-v2.md"
+# The rendered skill delegates the run's mechanical steps to the ship core
+# scripts, and routes agy like every other harness: live verification of
+# agy 1.6.1 `--model` / `--effort` keeps them, and the model ids carry the
+# hyphenated forms the harnesses list.
+@test "the rendered ship skill delegates preflight, verdict validation and the gate to the core scripts" {
+  local file="$BATS_TEST_TMPDIR/ship.md"
   render_with_data "$SHIP_SKILL_TMPL" "$file" '{"toolchains":{"agy":true}}'
   grep -qF 'scripts/ship-preflight' "$file" || fail "preflight is not delegated"
   grep -qF 'scripts/ship-verdict' "$file" || fail "verdict validation is not delegated"

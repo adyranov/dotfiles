@@ -23,10 +23,7 @@ die() {
   exit 1
 }
 
-# The shared container/WSL detection is a template partial
-# (.chezmoi.yaml.tmpl reads the same one).
 {{ includeTemplate "base/helpers/container-detect" }}
-# Harness metadata dispatch and the env layer every launch mode shares.
 
 # Per-harness state every later phase reads, and the names of the harness's
 # own phase functions: its env exports, its guardrail checks, its argv
@@ -145,10 +142,6 @@ set_runtime_env() {
   note "Config: $AGENT_CONFIG_DIR"
 }
 
-# Launch-context guards and the grants a sandboxed launch needs: the
-# directories the launcher refuses to run from, the probe exceptions that move
-# it, and the repo git and lane directories.
-
 cwd_guard() {
   # Every comparison uses resolved paths: `pwd -P` follows symlinks (a temp home under
   # /var is /private/var), and an unresolved $HOME would never match it.
@@ -193,54 +186,6 @@ pi_rpc_probe() {
   done
   return 1
 }
-
-# apply_rpc_probe_cwd moves the rpc probe off $HOME (see pi_rpc_probe above);
-# an interactive launch from $HOME stays refused by cwd_guard.
-apply_rpc_probe_cwd() {
-  [ "$AGENT_NAME" = pi ] || return 0
-  pi_rpc_probe "$@" || return 0
-  resolved_home="$(cd "$HOME" 2>/dev/null && pwd -P)" || resolved_home="$HOME"
-  if [ "$(pwd -P)" = "$resolved_home" ]; then
-    probe_cwd="${TMPDIR:-/tmp}/agent-pi-probe"
-    mkdir -p "$probe_cwd"
-    cd "$probe_cwd"
-    note "pi rpc probe: cwd moved from $HOME to $probe_cwd"
-  fi
-}
-
-# resolve_repo_grants collects the two grants a sandboxed git launch needs;
-# sandbox_exec reads the results.
-resolve_repo_grants() {
-  # One `git rev-parse` feeds both lane grants: --git-common-dir is the shared dir
-  # even from a linked worktree, and its parent is the primary checkout.
-  common_dir="$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || common_dir=''
-
-  # git_grant: a lane's objects, refs and index all live in the primary checkout's
-  # common .git, which sits outside both the lane (the cwd) and the lane root, so
-  # without it git status, diff, commit and the footer's branch lookup all fail
-  # inside a lane.
-  git_grant="$common_dir"
-
-  # wt_grant: lanes live outside the cwd (<repo>.wt/<name>) and the sandbox is
-  # built once here, so the lane root is granted next to --allow-cwd; without it a
-  # child lane opened in a sandboxed session is read-only. Only an existing root is
-  # granted, so a lane-free repo grows no empty directory, and a symlinked root is
-  # dropped rather than granted through. A bare or submodule layout has no
-  # <repo>.git to sit beside, so it grants no lane root.
-  wt_grant=''
-  case "$common_dir" in
-  */.git)
-    primary="${common_dir%/.git}"
-    lane_root="${primary%/*}/${primary##*/}.wt"
-    if [ -d "$lane_root" ] && [ ! -L "$lane_root" ]; then
-      wt_grant="$lane_root"
-    fi
-    ;;
-  esac
-}
-
-# The DCG guardrail verifier: the startup floors every harness guard shares,
-# each harness's own check, and the entry verify_guardrails.
 
 # The node runtime the guards need, resolved the way the DCG hook wrappers
 # resolve it: lib-node.sh tries mise's lts install, then latest, then PATH,
@@ -515,9 +460,6 @@ codex_args() {
   done
 }
 
-# The nono exec site: sandbox-only preparation, the grant-collecting argv
-# builder, and the nono-path environment.
-
 # Sandbox-only preparation, run inside sandbox_exec on the nono path alone: the
 # harness creates the grant targets nono would silently drop and hands back any
 # flags that path needs in SANDBOX_ARGV.
@@ -583,6 +525,34 @@ sandbox_exec() {
   # nono silently drops an allow entry whose path does not exist yet,
   # so the shared agent cache root is created here, before nono starts.
   mkdir -p "$HOME/.cache/agents"
+  local common_dir primary lane_root git_grant wt_grant
+  # One `git rev-parse` feeds both lane grants: --git-common-dir is the shared dir
+  # even from a linked worktree, and its parent is the primary checkout.
+  common_dir="$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || common_dir=''
+
+  # git_grant: a lane's objects, refs and index all live in the primary checkout's
+  # common .git, which sits outside both the lane (the cwd) and the lane root, so
+  # without it git status, diff, commit and the footer's branch lookup all fail
+  # inside a lane.
+  git_grant="$common_dir"
+
+  # wt_grant: lanes live outside the cwd (<repo>.wt/<name>) and the sandbox is
+  # built once here, so the lane root is granted next to --allow-cwd; without it a
+  # child lane opened in a sandboxed session is read-only. Only an existing root is
+  # granted, so a lane-free repo grows no empty directory, and a symlinked root is
+  # dropped rather than granted through. A bare or submodule layout has no
+  # <repo>.git to sit beside, so it grants no lane root.
+  wt_grant=''
+  case "$common_dir" in
+  */.git)
+    primary="${common_dir%/.git}"
+    lane_root="${primary%/*}/${primary##*/}.wt"
+    if [ -d "$lane_root" ] && [ ! -L "$lane_root" ]; then
+      wt_grant="$lane_root"
+    fi
+    ;;
+  esac
+
   local -a grants=()
   # bb's pi bridge hands the agent a unix socket to report back on, and the session
   # has to be granted exactly that path or the bridge cannot connect.
@@ -679,7 +649,15 @@ if [ "$version_probe" = true ] && [ "$#" -eq 1 ]; then
   exec "$BINARY_NAME" "$1"
 fi
 
-apply_rpc_probe_cwd "$@"
+if [ "$AGENT_NAME" = pi ] && pi_rpc_probe "$@"; then
+  resolved_home="$(cd "$HOME" 2>/dev/null && pwd -P)" || resolved_home="$HOME"
+  if [ "$(pwd -P)" = "$resolved_home" ]; then
+    probe_cwd="${TMPDIR:-/tmp}/agent-pi-probe"
+    mkdir -p "$probe_cwd"
+    cd "$probe_cwd"
+    note "pi rpc probe: cwd moved from $HOME to $probe_cwd"
+  fi
+fi
 cwd_guard
 
 set_runtime_env
@@ -741,7 +719,5 @@ fi
 # Engram starts before the sandboxed launch: its health check must reach
 # localhost directly, not through the nono proxy.
 ensure_engram
-
-resolve_repo_grants
 
 sandbox_exec "$@"

@@ -210,7 +210,7 @@ assert c["hooks"]["state"]["x:pre_tool_use:0:0"]["trusted_hash"] == "sha256:abc"
 assert "SessionStart" not in c["hooks"]
 assert "codex-hook.sh" in c["hooks"]["PreToolUse"][0]["hooks"][0]["command"]
 assert c["tui"]["screen_reader_detection_done"] is True and c["projects"]["/repo"]["trust_level"] == "trusted"
-# ADR 0002: codex's native memory is pinned off; codex's own feature flags survive.
+# codex's native memory is pinned off; codex's own feature flags survive.
 assert c["features"]["memories"] is False, c["features"]
 assert c["features"]["pets"] is True, c["features"]
 PY

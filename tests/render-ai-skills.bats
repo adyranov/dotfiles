@@ -84,8 +84,7 @@ load 'render-helper'
     || fail "the worker prompt disagrees with the worker brief on pushing and history"
 
   # The worker proves its change with the narrowest check; the repo's Gate:
-  # is not the worker's: the verdict is the orchestrator's gate on the
-  # merged tree, and the old per-worker gate requirement is gone.
+  # is not the worker's: the verdict is the orchestrator's gate on the merged tree.
   grep -qF 'narrowest check that exercises it' "$file" \
     || fail "the worker does not run its narrowest check: $(grep -n 'gate' "$file")"
   grep -qF 'the one you run once on the merged tree' "$file" \
@@ -197,7 +196,7 @@ load 'render-helper'
 }
 
 @test "the ship skill keeps winning threads in Done, archives noise, and watches CI directly" {
-  local file="$BATS_TEST_TMPDIR/ship-v3.md"
+  local file="$BATS_TEST_TMPDIR/ship.md"
   render_with_data "$REPO_ROOT/home/private_dot_config/exact_agents/exact_skills/ship/SKILL.md.tmpl" "$file" '{"toolchains":{"agy":true}}'
 
   # The threads still carry the run id, as the label the adapters ride.
@@ -233,7 +232,7 @@ load 'render-helper'
   ! grep -qF 'ship-ro' "$file" || fail "a throwaway branch survived: $(grep -n 'ship-ro' "$file")"
 
   # The checker inspects the ticket's own diff for test removals and skip
-  # markers itself; no separate guard script and no flag exist any more.
+  # markers itself.
   grep -qF 'inspects the diff itself for test cases deleted without replacement' "$file" \
     || fail "the checker does not inspect the diff for test changes"
   grep -qF 'authorizes the test removal' "$file" \
