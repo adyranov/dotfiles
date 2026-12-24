@@ -411,12 +411,90 @@ remove_thread() {
   fi
 }
 
+# wait_any waits on every named thread at once and reports the first one to
+# finish: one child waiter per id runs the adapter's wait, the first to finish
+# takes an atomic mkdir lock and announces itself over a FIFO, and the losing
+# waiters are killed by the EXIT/INT/TERM trap, so no waiter outlives the call.
+# Harness- and app-agnostic: every adapter implements `wait`.
+wait_any() {
+  timeout=""
+  if [ "${1:-}" = --timeout ]; then
+    [ $# -ge 2 ] || die "wait-any: --timeout needs a number of seconds"
+    timeout=$2
+    shift 2
+  fi
+  [ $# -ge 1 ] || die "wait-any needs at least one thread id"
+
+  # Job control gives each background waiter its own process group so the
+  # cleanup can take a waiter and the adapter it spawned down together; it is
+  # turned off again once the waiters run, so the shell does not report each
+  # killed waiter on stderr.
+  set -m 2>/dev/null || true
+  tmp=$(mktemp -d "${TMPDIR:-/tmp}/ship-app-wait-any.XXXXXX") ||
+    die "wait-any: cannot create the temp directory"
+  fifo=$tmp/fifo
+  lock=$tmp/lock
+  mkfifo "$fifo" || {
+    rm -f -- "$fifo"
+    rmdir -- "$tmp"
+    die "wait-any: cannot create the winner fifo"
+  }
+  pids=""
+  # shellcheck disable=SC2329 # cleanup runs from the EXIT/INT/TERM traps below
+  cleanup() {
+    trap - EXIT INT TERM
+    # shellcheck disable=SC2086 # deliberately word-split: one pid per word
+    for pid in $pids; do
+      kill -TERM -- "-$pid" 2>/dev/null || kill -TERM "$pid" 2>/dev/null || true
+    done
+    # shellcheck disable=SC2086 # deliberately word-split: one pid per word
+    for pid in $pids; do
+      wait "$pid" 2>/dev/null || true
+    done
+    rm -f -- "$fifo" 2>/dev/null || true
+    rmdir -- "$lock" 2>/dev/null || true
+    rmdir -- "$tmp" 2>/dev/null || true
+  }
+  trap cleanup EXIT
+  trap 'cleanup; exit 130' INT
+  trap 'cleanup; exit 143' TERM
+  for id in "$@"; do
+    (
+      # The waiter runs the adapter's wait as its own child so a TERM from the
+      # cleanup takes the adapter down too, never orphaning it.
+      wpid=""
+      trap 'kill "$wpid" 2>/dev/null || true; exit 143' TERM INT
+      st=0
+      if [ -n "$timeout" ]; then
+        "$adapter" wait "$id" --timeout "$timeout" &
+      else
+        "$adapter" wait "$id" &
+      fi
+      wpid=$!
+      wait "$wpid" || st=$?
+      # mkdir is atomic: exactly the first waiter to finish wins the lock and
+      # is the only one that announces over the fifo.
+      if mkdir "$lock" 2>/dev/null; then
+        printf '%s %s\n' "$id" "$st" >"$fifo"
+      fi
+      exit "$st"
+    ) &
+    pids="$pids $!"
+  done
+  set +m 2>/dev/null || true
+
+  # One announcement arrives, from the first waiter to finish.
+  read -r winner wstatus <"$fifo"
+  printf '%s\n' "$winner"
+  exit "$wstatus"
+}
+
 verb=${1:-}
-[ -n "$verb" ] || die "usage: ship-app <detect|spawn|model|wait|output|stop|delete|archive|ask-parent> ..."
+[ -n "$verb" ] || die "usage: ship-app <detect|spawn|model|wait|wait-any|output|stop|delete|archive|ask-parent> ..."
 shift
 
 case $verb in
-detect | spawn | model | wait | output | stop | delete | archive | ask-parent) ;;
+detect | spawn | model | wait | wait-any | output | stop | delete | archive | ask-parent) ;;
 *) die "unknown verb '$verb'" ;;
 esac
 
@@ -427,5 +505,6 @@ case $verb in
 spawn) spawn_thread "$@" ;;
 delete) remove_thread delete "$@" ;;
 archive) remove_thread archive "$@" ;;
+wait-any) wait_any "$@" ;;
 *) exec "$adapter" "$verb" "$@" ;;
 esac

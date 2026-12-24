@@ -53,6 +53,13 @@ spawn() {
   set -- run --no-wait -q
   [ -z "$title" ] || set -- "$@" --title "$title"
   [ -z "$provider" ] || set -- "$@" --provider "$provider"
+  # The thread runs inside nono + dcg and an interactive permission dialog
+  # would stall it forever: every provider with an unattended mode gets one.
+  # pi has no modes.
+  case $provider in
+  claude) set -- "$@" --mode bypassPermissions ;;
+  antigravity | codex) set -- "$@" --mode full-access ;;
+  esac
   [ -z "$model" ] || set -- "$@" --model "$model"
   [ -z "$effort" ] || set -- "$@" --thinking "$effort"
   [ -z "$role" ] || set -- "$@" --label "role=$role"

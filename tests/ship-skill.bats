@@ -31,6 +31,17 @@ ls) cat "${SHIP_STUB_PASEO_AGENTS:-/dev/null}" ;;
 workspace)
   [ "$2" = ls ] && cat "${SHIP_STUB_PASEO_WORKSPACES:-/dev/null}"
   ;;
+wait)
+  d=${SHIP_STUB_WAIT_DIR:-}
+  if [ -n "$d" ] && [ -f "$d/$2" ]; then
+    read -r delay st <"$d/$2"
+    if [ "$delay" != 0 ]; then
+      echo "$$" >>"$SHIP_STUB_WAIT_PIDS"
+      exec sleep "$delay"
+    fi
+    exit "$st"
+  fi
+  ;;
 esac
 exit 0
 STUB
@@ -171,6 +182,80 @@ ship_log_has() { grep -qF -e "$1" "$BATS_TEST_TMPDIR/app.log" 2>/dev/null; }
   ship_log_has "--model gemini-4-carbon-low" || fail "the agy thread drops its model: $(cat "$BATS_TEST_TMPDIR/app.log")"
   ship_log_has "--thinking high" || fail "the agy thread drops its effort: $(cat "$BATS_TEST_TMPDIR/app.log")"
   ship_log_has "--provider antigravity" || fail "the agy spawn is not on the antigravity provider: $(cat "$BATS_TEST_TMPDIR/app.log")"
+}
+
+@test "the paseo spawn passes each harness its unattended --mode, and none for pi" {
+  ship_stub_bin
+  local prompt="$BATS_TEST_TMPDIR/prompt.txt" harness want
+  ship_write "$prompt" 'brief and ticket'
+
+  export SHIP_APP=paseo SHIP_STUB_PASEO_UP=0
+
+  # Threads inside nono + dcg must never stall on an interactive dialog: a
+  # harness with an unattended mode gets one, and pi has no modes.
+  for harness in claude agy codex pi; do
+    ship_clear_log
+    ship_app spawn --role worker --harness "$harness" --base feat/x \
+      --branch "ship-mode-$harness" --title "mode-$harness" --prompt-file "$prompt"
+    [ "$status" -eq 0 ] || fail "the $harness spawn failed: $output"
+    local log
+    log="$(cat "$BATS_TEST_TMPDIR/app.log")"
+    case $harness in
+    claude) want="--mode bypassPermissions" ;;
+    agy) want="--mode full-access" ;;
+    codex) want="--mode full-access" ;;
+    pi) want="" ;;
+    esac
+    if [ -n "$want" ]; then
+      ship_log_has "$want" || fail "the $harness thread has no $want: $log"
+    else
+      ! ship_log_has "--mode" || fail "the pi thread carries a --mode: $log"
+    fi
+  done
+}
+
+# Poll the pids the stub recorded for blocking waiters until none is alive; a
+# killed waiter is briefly a zombie, so this retries before calling it an orphan.
+ship_wait_no_orphans() {
+  local file="$1" p i alive
+  for i in 1 2 3 4 5 6 7 8 9 10; do
+    alive=0
+    while read -r p; do
+      [ -n "$p" ] || continue
+      kill -0 "$p" 2>/dev/null && alive=1
+    done <"$file"
+    [ "$alive" -eq 0 ] && return 0
+    sleep 0.2
+  done
+  return 1
+}
+
+@test "ship-app wait-any returns the first finished id, propagates its exit code, and leaves no orphan waiter" {
+  ship_stub_bin
+  local waits="$BATS_TEST_TMPDIR/waits" pids="$BATS_TEST_TMPDIR/wait.pids"
+  mkdir -p "$waits"
+  ship_write "$waits/slow-a" "30 0"
+  ship_write "$waits/slow-b" "30 0"
+  ship_write "$waits/slow-c" "30 0"
+  ship_write "$waits/fast" "0 0"
+  ship_write "$waits/boom" "0 1"
+  : >"$pids"
+
+  export SHIP_APP=paseo SHIP_STUB_WAIT_DIR="$waits" SHIP_STUB_WAIT_PIDS="$pids"
+
+  # The first thread to finish is reported with its own exit code, and the
+  # losing waiters are killed, not orphaned.
+  ship_app wait-any slow-a fast slow-b
+  [ "$status" -eq 0 ] || fail "wait-any failed: $output"
+  [ "$output" = fast ] || fail "wait-any did not print the first-finished id: $output"
+  ship_wait_no_orphans "$pids" || fail "a losing waiter outlived wait-any: $(cat "$pids")"
+
+  # A waiter that finishes with an error propagates that exit code.
+  : >"$pids"
+  ship_app wait-any slow-c boom
+  [ "$status" -eq 1 ] || fail "wait-any did not propagate the waiter's exit code: $status $output"
+  [ "$output" = boom ] || fail "wait-any did not print the first-finished id: $output"
+  ship_wait_no_orphans "$pids" || fail "a losing waiter outlived wait-any: $(cat "$pids")"
 }
 
 # bats test_tags=slow
@@ -1311,6 +1396,28 @@ Tools: aqua/some/tool@1.0, npm:other@2
   [ "$status" -ne 0 ] || fail "a missing tool spec passed: $output"
   [[ "$output" == *"mise install aqua/some/tool@1.0 npm:other@2"* ]] ||
     fail "the refusal does not print one operator install line: $output"
+}
+
+@test "ship-preflight reads Tools: None, none and - as no tools" {
+  ship_core_stub_bin
+  ship_lane_repo >/dev/null
+  cd "$BATS_TEST_TMPDIR/lanewt"
+  local root="$BATS_TEST_TMPDIR/lanewt/specs/my-feature" tools
+
+  # A stub mise that fails on these specs would refuse the run if the token
+  # reached `mise where`; a clean pass proves it never gets there.
+  export SHIP_STUB_MISE_MISSING="None none -"
+  for tools in None none -; do
+    ship_write "$root/issues/01-a.md" "# 01: A
+
+Blocked by: None (can start immediately)
+Tools: $tools
+
+- [ ] one"
+    ship_preflight --base main
+    [ "$status" -eq 0 ] || fail "Tools: $tools was not read as no tools: $output"
+  done
+  unset SHIP_STUB_MISE_MISSING
 }
 
 @test "ship-verdict accepts the two verdicts and refuses anything else with a retry hint" {
