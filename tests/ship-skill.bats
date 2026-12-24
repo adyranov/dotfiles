@@ -29,7 +29,20 @@ logs) cat "${SHIP_STUB_PASEO_LOGS:-/dev/null}" ;;
 inspect) echo '{}' ;;
 ls) cat "${SHIP_STUB_PASEO_AGENTS:-/dev/null}" ;;
 workspace)
-  [ "$2" = ls ] && cat "${SHIP_STUB_PASEO_WORKSPACES:-/dev/null}"
+  case $2 in
+  ls) cat "${SHIP_STUB_PASEO_WORKSPACES:-/dev/null}" ;;
+  archive) mkdir -p "$BATS_TEST_TMPDIR/paseo-stub" && touch "$BATS_TEST_TMPDIR/paseo-stub/$2" ;;
+  esac
+  ;;
+archive)
+  # Live paseo archives a workspace's threads with the workspace, so a later
+  # archive of such a thread fails as already archived.
+  wsid=$(jq -r --arg id "$2" '[.[] | select(.id == $id)][0].workspaceId // empty' \
+    "${SHIP_STUB_PASEO_AGENTS:-/dev/null}" 2>/dev/null) || wsid=""
+  if [ -n "$wsid" ] && [ -f "$BATS_TEST_TMPDIR/paseo-stub/$wsid" ]; then
+    echo "Error: Agent $2 is already archived" >&2
+    exit 1
+  fi
   ;;
 wait)
   d=${SHIP_STUB_WAIT_DIR:-}
@@ -949,8 +962,10 @@ ship_archive_repo() {
   [ "$status" -eq 0 ] || fail "the archive failed: $output"
   ship_log_has "paseo workspace archive wks-9" \
     || fail "the dedicated workspace survived the archive: $(cat "$BATS_TEST_TMPDIR/app.log")"
-  ship_log_has "paseo archive pstub-9" \
-    || fail "the thread was not archived: $(cat "$BATS_TEST_TMPDIR/app.log")"
+  # The workspace archive also archives the threads inside it; a second
+  # archive of the thread would fail as already archived.
+  ! ship_log_has "paseo archive pstub-9" \
+    || fail "the thread was archived twice: $(cat "$BATS_TEST_TMPDIR/app.log")"
 
   ship_clear_log
   ship_app delete pstub-9
@@ -970,6 +985,16 @@ ship_archive_repo() {
     || fail "the caller's Lane was archived: $(cat "$BATS_TEST_TMPDIR/app.log")"
   ship_log_has "paseo archive pstub-9" \
     || fail "the thread was not archived: $(cat "$BATS_TEST_TMPDIR/app.log")"
+
+  # The delete skips the workspace archive for the shared Lane too, and still
+  # deletes the thread.
+  ship_clear_log
+  ship_app delete pstub-9
+  [ "$status" -eq 0 ] || fail "the delete failed: $output"
+  ! ship_log_has "workspace archive" \
+    || fail "the caller's Lane was archived by the delete: $(cat "$BATS_TEST_TMPDIR/app.log")"
+  ship_log_has "paseo delete pstub-9" \
+    || fail "the thread was not deleted: $(cat "$BATS_TEST_TMPDIR/app.log")"
 }
 
 @test "a reviewer spawn with --branch is refused" {

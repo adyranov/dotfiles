@@ -156,6 +156,7 @@ stop() {
 # be archived from under the caller.
 archive_dedicated_workspace() {
   id=$1
+  ws_archived=0
   agent=$("$PASEO_BIN" ls --json 2>/dev/null |
     jq -c --arg id "$id" '[.[] | select(.id == $id)] | .[0] // empty') || agent=""
   [ -n "$agent" ] || return 0
@@ -169,7 +170,7 @@ archive_dedicated_workspace() {
   [ -n "$ws_id" ] || return 0
   [ -n "$cwd" ] || return 0
   [ "$cwd" != "$PWD" ] || return 0
-  "$PASEO_BIN" workspace archive "$ws_id"
+  "$PASEO_BIN" workspace archive "$ws_id" && ws_archived=1
 }
 
 delete() {
@@ -179,7 +180,9 @@ delete() {
 
 archive() {
   archive_dedicated_workspace "$1"
-  "$PASEO_BIN" archive "$1"
+  # A workspace archive also archives the threads inside it, and a second
+  # paseo archive on such a thread fails as already archived.
+  [ "$ws_archived" = 1 ] || "$PASEO_BIN" archive "$1"
 }
 
 ask_parent() {
