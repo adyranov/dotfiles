@@ -60,6 +60,14 @@ jobs:
             PROFILE=minimal ./install.sh --data=false
             zsh -lic 'mise trust && CHECK_DOTFILES_SUITE_TIMEOUT=240 mise run test'
           } 2>&1 | tee "$RUNNER_TEMP/suite.log"
+      # The fast tier skips `slow` cases; these render, sandbox and DCG suites run
+      # whole in seconds and catch template, nono profile and DCG regressions.
+      - name: Run the render, sandbox and DCG suites in full
+        if: github.event_name == 'pull_request'
+        shell: bash
+        run: |
+          set -o pipefail
+          zsh -lic 'CHECK_DOTFILES_SUITE_TIMEOUT=120 mise run test -- tests/render-sandbox.bats tests/render-ai-apps.bats tests/claude-sandbox.bats tests/sandbox.bats tests/dcg-packs.bats tests/dcg-git.bats' 2>&1 | tee -a "$RUNNER_TEMP/suite.log"
       - name: Annotate suite failures
         if: failure()
         shell: bash
