@@ -20,11 +20,10 @@
 
 [ai.sandbox]
 # Shared writable state every harness uses: Engram memory store plus the
-# isolated sandbox caches named in [ai.sandbox.set_vars] (pre-created by the
-# launcher so nono never drops them).
+# isolated agent cache root named in [ai.sandbox.set_vars] (pre-created by the
+# launcher so nono never drops it).
 allow = [
-  "~/.cache/sandbox-npm",
-  "~/.cache/sandbox-prek",
+  "~/.cache/agents",
   "~/.local/share/engram"
 ]
 # Env deny globs removed from every agent environment (nono environment.deny_vars,
@@ -151,7 +150,7 @@ codex = ["~/.config/codex"]
 pi = ["~/.config/pi", "~/.pi"]
 
 # Per-agent overlay: the upstream pack plus read/write paths for the dirs this
-# repo relocates (XDG config dirs, engram, codegraph). A
+# repo relocates (XDG config dirs, engram). A
 # leading `~/` expands to the home directory at render.
 # The dcg read grants keep the guard hook on custom packs and user approvals
 # instead of falling back to the 3 default packs; both upstream config homes
@@ -192,7 +191,6 @@ allow_domain = [
 
 [ai.sandbox.agents.claude]
 allow = [
-  "~/.codegraph",
   "~/.config/ponytail/band",
   # The enabled plugins' in-use markers and store record: without them every start
   # fails to mark the plugin active, while the code stays read-only on purpose.
@@ -211,18 +209,28 @@ read = ["~/.config/claude-powerline", "~/.config/ponytail", "~/.local/share/clau
 # config.toml), so nono is the only sandbox. Its config root, writable, holds
 # auth.json, the session rollouts and the log dir, and CODEX_HOME points there,
 # so nothing else is granted.
+#
+# Accepted pack grants, verified live on 0.177.4 with nono 0.83.0:
+# - The nolabs-ai/codex pack grants r+w $HOME/.agents, which is the symlink to
+# ~/.config/agents, so a codex session can write the shared skills and roles
+# even though agent_base only reads that tree. nono grants are a union, so no
+# narrower entry here subtracts the write back (the same wall pi's profile
+# documents); narrowing needs the hash-verify route pi defers, not a sandbox.toml row.
+# - ab.chatgpt.com is codex's A/B telemetry host. It stays OUT of the allowlist
+# on purpose: nono denies it, inference on chatgpt.com succeeds anyway, and the
+# denial is expected, not a defect to chase.
 [ai.sandbox.agents.codex]
 allow = ["~/.config/codex"]
 pack = "nolabs-ai/codex"
-# The ChatGPT-plan backend the codex CLI talks to (chatgpt.com/backend-api in
-# its source). auth.openai.com rides the shared *.openai.com grant; a host is
-# named exactly because it is one service, not a namespace.
+# The ChatGPT-plan backend the codex CLI talks to (chatgpt.com/backend-api,
+# verified live 0.177.4 over wss under nono). auth.openai.com rides the shared
+# *.openai.com grant; a host is named exactly because it is one service, not a
+# namespace. ab.chatgpt.com (A/B telemetry) is deliberately not here.
 allow_domain = ["chatgpt.com"]
 
 [ai.sandbox.agents.pi]
 allow = [
   "~/.cache/pi",
-  "~/.codegraph",
   "~/.config/ponytail/band",
   "~/.config/rpiv-todo",
   "~/.local/state/pi",
@@ -545,8 +553,9 @@ agents = ["pi"]
 source = "env://HOME_AI_API_KEY"
 
 [ai.sandbox.set_vars]
-# Skip /etc/gitconfig (unreadable under Linux Landlock) and isolate caches under ~/.cache.
+# Skip /etc/gitconfig (unreadable under Linux Landlock) and isolate caches under ~/.cache/agents.
 GIT_CONFIG_NOSYSTEM = "1"
-NPM_CONFIG_CACHE = "~/.cache/sandbox-npm"
-PREK_HOME = "~/.cache/sandbox-prek"
-UV_CACHE_DIR = "~/.cache/sandbox-uv"
+MISE_CACHE_DIR = "~/.cache/agents/mise"
+NPM_CONFIG_CACHE = "~/.cache/agents/npm"
+PREK_HOME = "~/.cache/agents/prek"
+UV_CACHE_DIR = "~/.cache/agents/uv"

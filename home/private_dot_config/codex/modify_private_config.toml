@@ -26,9 +26,11 @@
       MCP catalog, its key arriving only as the nono phantom EXA_API_KEY. Codex
       forwards only an allowlist of names to a stdio server, so exa lists the
       proxy and CA variables nono's sandbox really sets for codex, plus the key
-      itself. Engram is the memory server every harness shares. The merge keeps
-      every mcp_servers entry codex added itself; it copies them by reference so
-      codex's own integer values stay integers. */ -}}
+      itself; `codex doctor` outside nono warns those names are unset, which is
+      expected — nono injects them at sandbox start (0.177.4 verified). Engram is
+      the memory server every harness shares. The merge keeps every mcp_servers
+      entry codex added itself; it copies them by reference so codex's own
+      integer values stay integers. */ -}}
 {{- $srv := index .ai.mcp.servers "exa" -}}
 {{- $exaEnv := list "EXA_API_KEY" "HTTPS_PROXY" "HTTP_PROXY" "NO_PROXY" "NODE_USE_ENV_PROXY" "NODE_EXTRA_CA_CERTS" "SSL_CERT_FILE" -}}
 {{- $exa := dict "args" (get $srv "args" | default list) "command" $srv.command "env_vars" $exaEnv -}}
@@ -49,12 +51,18 @@
 {{- $reader := includeTemplate "ai/role-model" (dict "root" . "harness" "codex" "role" "explorer") | mustFromJson -}}
 {{- $haveAgents := dict -}}
 {{- if kindIs "map" (get $cfg "agents") -}}{{- $haveAgents = get $cfg "agents" -}}{{- end -}}
+{{- /* Engram is the sole memory store, so codex's native memory
+      feature ([features] memories, stable on 0.177.4) is pinned off; every other
+      feature flag codex sets survives the merge. */ -}}
+{{- $wantFeat := dict -}}
+{{- if kindIs "map" (get $cfg "features") -}}{{- range $k, $v := get $cfg "features" -}}{{- $_ := set $wantFeat $k $v -}}{{- end -}}{{- end -}}
+{{- $_ := set $wantFeat "memories" false -}}
 {{- $wantAgents := dict -}}
 {{- range $k, $v := $haveAgents -}}{{- $_ := set $wantAgents $k $v -}}{{- end -}}
 {{- $_ := set $wantAgents "default_subagent_model" (get $reader "model") -}}
 {{- $_ := set $wantAgents "default_subagent_reasoning_effort" (get $reader "effort") -}}
-{{- $want := dict "s" "danger-full-access" "a" "never" "h" (omit $hooks "state") "m" $wantMcp "o" (get $orch "model") "e" (get $orch "effort") "n" $wantAgents -}}
-{{- $have := dict "s" (get $cfg "sandbox_mode") "a" (get $cfg "approval_policy") "h" (omit (get $cfg "hooks" | default dict) "state") "m" $haveMcp "o" (get $cfg "model") "e" (get $cfg "model_reasoning_effort") "n" $haveAgents -}}
+{{- $want := dict "s" "danger-full-access" "a" "never" "h" (omit $hooks "state") "m" $wantMcp "o" (get $orch "model") "e" (get $orch "effort") "n" $wantAgents "f" $wantFeat -}}
+{{- $have := dict "s" (get $cfg "sandbox_mode") "a" (get $cfg "approval_policy") "h" (omit (get $cfg "hooks" | default dict) "state") "m" $haveMcp "o" (get $cfg "model") "e" (get $cfg "model_reasoning_effort") "n" $haveAgents "f" (get $cfg "features" | default dict) -}}
 {{- if and (not (empty $cfg)) (eq (toJson $want) (toJson $have)) -}}
 {{-   .chezmoi.stdin -}}
 {{- else -}}
@@ -65,5 +73,6 @@
 {{-   $_ := set $cfg "model" (get $orch "model") -}}
 {{-   $_ := set $cfg "model_reasoning_effort" (get $orch "effort") -}}
 {{-   $_ := set $cfg "agents" $wantAgents -}}
+{{-   $_ := set $cfg "features" $wantFeat -}}
 {{-   $cfg | toToml -}}
 {{- end -}}

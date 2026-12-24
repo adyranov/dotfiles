@@ -51,7 +51,7 @@ BB_ACP_SCRIPT="$REPO_ROOT/home/.chezmoiscripts/toolchains/ai/run_onchange_after_
     fail "the custom-agent script render failed: $(cat "$out" 2>/dev/null)"
   grep -Fq "bb plugin config provider-acp set customAgents" "$out" ||
     fail "the script does not push the customAgents setting: $(cat "$out")"
-  # A stopped daemon is a warning, never a failed apply (ADR 0002), while a
+  # A stopped daemon is a warning, never a failed apply, while a
   # live daemon rejecting `bb plugin config` fails closed (exit 1) so bb is not
   # silently left on bare unwrapped `agy acp`.
   grep -Fq "bb plugin list --json" "$out" ||
@@ -60,25 +60,30 @@ BB_ACP_SCRIPT="$REPO_ROOT/home/.chezmoiscripts/toolchains/ai/run_onchange_after_
     fail "a stopped bb daemon does not warn and skip: $(cat "$out")"
   grep -Fq "mise run sync-app-plugins" "$out" ||
     fail "a stopped bb daemon does not point to mise run sync-app-plugins: $(cat "$out")"
+  # The shared helper fails closed on a live daemon's rejection, and the call
+  # site turns that into exit 1 so the apply is not silently left on bare
+  # unwrapped `agy acp`.
   local handler
   handler="$(sed -n '/customAgents.*|| {$/,/^}$/p' "$out")"
-  grep -Fqx "  exit 1" <<<"$handler" && ! grep -Fq "exit 0" <<<"$handler" ||
-    fail "a failed bb plugin config on a live daemon must exit 1: $(cat "$out")"
-  # The value is the JSON array bb validates: id antigravity replaces the shipped
-  # bare `agy acp` agent, and the command is the launcher, never the raw binary.
+  grep -Fqx "    return 1" <<<"$handler" && ! grep -Fq "exit 0" <<<"$handler" ||
+    fail "a failed bb plugin config on a live daemon must fail the push: $(cat "$out")"
+  grep -Fq "app_sync_bb_acp" "$out" && grep -Fq "|| exit 1" "$out" ||
+    fail "the custom-agent push does not exit 1 on a live daemon: $(cat "$out")"
+  # The declared base table is the single-quoted argument; the helper adds the
+  # launcher command at run time, so id antigravity replaces the shipped bare
+  # `agy acp` agent and the command is never the raw binary.
   local json
-  json="$(sed -nE "s/.*set customAgents '(.*)' \|\|.*/\1/p" "$out")"
+  json="$(sed -nE "s/.*app_sync_bb_acp '(.*)' \|\| exit 1/\1/p" "$out")"
   [ -n "$json" ] || fail "no single-quoted customAgents JSON found: $(cat "$out")"
-  printf '%s' "$json" | jq -e --arg home "$HOME" '
-    type == "array"
-    and length == 1
-    and .[0].id == "antigravity"
-    and .[0].displayName == "Antigravity"
-    and .[0].command == ($home + "/.local/bin/agent")
-    and .[0].args == ["agy", "acp"]
-    and .[0].dialect == "antigravity"
-    and .[0].supportsManualCompaction == true
-  ' >/dev/null || fail "the customAgents entry is wrong: $json"
+  printf '%s' "$json" | jq -e '
+    .id == "antigravity"
+    and .displayName == "Antigravity"
+    and .args == ["agy", "acp"]
+    and .dialect == "antigravity"
+    and .supportsManualCompaction == true
+  ' >/dev/null || fail "the customAgents base entry is wrong: $json"
+  grep -Fq -- '--arg command "$HOME/.local/bin/agent"' "$out" ||
+    fail "the helper does not build the entry command from the launcher path: $(cat "$out")"
 }
 
 @test "sync-app-plugins reconciles missing plugins, pushes customAgents from apps.toml, and fails closed on live config error" {

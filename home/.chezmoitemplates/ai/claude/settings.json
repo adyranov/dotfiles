@@ -1,42 +1,37 @@
 {{- $home := trimSuffix "/" .chezmoi.homeDir -}}
 {{- $plans := .ai.agents.claude.plans_directory -}}
 {{- if hasPrefix "~/" $plans -}}{{- $plans = printf "%s/%s" $home (trimPrefix "~/" $plans) -}}{{- end -}}
-{{- $plugins := dict "engram@engram" true "ponytail@ponytail" true "pyright-lsp@claude-plugins-official" true "rust-analyzer-lsp@claude-plugins-official" true "typescript-lsp@claude-plugins-official" true -}}
+{{- $plugins := dict "engram@engram" true "ponytail@ponytail" true "pyright-lsp@claude-plugins-official" true "typescript-lsp@claude-plugins-official" true -}}
 {{- if dig "toolchains" "golang" false . -}}{{- $_ := set $plugins "gopls-lsp@claude-plugins-official" true -}}{{- end -}}
+{{- if dig "toolchains" "rust" false . -}}{{- $_ := set $plugins "rust-analyzer-lsp@claude-plugins-official" true -}}{{- end -}}
 {{- /* The ponytail marketplace is the library's own repo entry, so its owner is
   stated once; the plugin and the marketplace are named after the library. */ -}}
 {{- $ponytailRepo := lower (index .ai.libraries.repositories "ponytail" "repo") -}}
 {{- $sandbox := dict "enabled" false -}}
 {{- if eq (dig "host" "distro" "family" "" .) "darwin" -}}
-{{- /* The read-deny floor is derived, never duplicated: every other harness's
-  config root (agent_base.deny_roots, minus claude's own), the shared sandbox
-  deny list, and the claude-only extras in sandbox.toml. */ -}}
+{{- /* The read-deny floor is derived here and the egress list through the
+  shared allow-domains partial, never duplicated: the shared sandbox deny
+  list, every other harness's config root (agent_base.deny_roots minus
+  claude's own), and the claude-only extras in sandbox.toml; the egress floor
+  plus claude's own list and each listed account's endpoint host. */ -}}
+{{-   $sbx := index . "ai" "sandbox" -}}
 {{-   $denyRead := list -}}
-{{-   range $owner, $list := dig "ai" "sandbox" "agent_base" "deny_roots" dict . -}}
+{{-   range $p := index $sbx "deny" | default list -}}
+{{-     $denyRead = append $denyRead (ternary (printf "%s/%s" $home (trimPrefix "~/" $p)) $p (hasPrefix "~/" $p)) -}}
+{{-   end -}}
+{{-   range $owner, $roots := index (index $sbx "agent_base" | default dict) "deny_roots" | default dict -}}
 {{-     if ne $owner "claude" -}}
-{{-       range $p := $list -}}
+{{-       range $p := $roots -}}
 {{-         $denyRead = append $denyRead (ternary (printf "%s/%s" $home (trimPrefix "~/" $p)) $p (hasPrefix "~/" $p)) -}}
 {{-       end -}}
 {{-     end -}}
 {{-   end -}}
-{{-   range $p := dig "ai" "sandbox" "deny" list . -}}
-{{-     $denyRead = append $denyRead (ternary (printf "%s/%s" $home (trimPrefix "~/" $p)) $p (hasPrefix "~/" $p)) -}}
-{{-   end -}}
 {{-   range $p := dig "ai" "sandbox" "claude_builtin" "deny_read" list . -}}
 {{-     $denyRead = append $denyRead (ternary (printf "%s/%s" $home (trimPrefix "~/" $p)) $p (hasPrefix "~/" $p)) -}}
 {{-   end -}}
-{{- /* The egress list is flattened here as base/ai/sandbox/render-profile does it;
-  this file must stay single-level, and tests/render-sandbox.bats holds the two equal. */ -}}
-{{-   $hosts := list -}}
-{{-   range $_, $list := (index .ai.sandbox "allow_domain" | default dict) -}}{{- $hosts = concat $hosts $list -}}{{- end -}}
-{{-   with (dig "agents" "claude" dict .ai.sandbox) -}}{{- $hosts = concat $hosts (index . "allow_domain" | default list) -}}{{- end -}}
-{{-   range $id := dig "host" "ai_accounts" list $ -}}
-{{-     with get (index $.ai.providers $id | default dict) "base_url" -}}
-{{-       $hosts = append $hosts (regexReplaceAll "^(?:[A-Za-z][A-Za-z0-9+.-]*://)?([^/:]+).*$" . "${1}") -}}
-{{-     end -}}
-{{-   end -}}
-{{-   $domains := $hosts | uniq | sortAlpha -}}
-{{-   $sandbox = dict "allowUnsandboxedCommands" true "autoAllowBashIfSandboxed" true "enabled" true "failIfUnavailable" true "filesystem" (dict "denyRead" ($denyRead | uniq | sortAlpha)) "network" (dict "allowedDomains" $domains) -}}
+{{-   $denyRead = uniq ($denyRead | sortAlpha) -}}
+{{-   $domains := includeTemplate "base/ai/sandbox/allow-domains" (dict "root" . "agent" "claude") | mustFromJson -}}
+{{-   $sandbox = dict "allowUnsandboxedCommands" true "autoAllowBashIfSandboxed" true "enabled" true "failIfUnavailable" true "filesystem" (dict "denyRead" $denyRead) "network" (dict "allowedDomains" $domains) -}}
 {{- end -}}
 {{- $autoMode := dict "allow" (list "$defaults") "environment" (list "$defaults") -}}
 {{- if eq (dig "host" "distro" "family" "" .) "darwin" -}}
@@ -124,6 +119,11 @@
   "model": {{ $m.model | toJson }},
 {{- end }}
   "permissions": {
+    "allow": [
+      "mcp__engram__mem_save",
+      "mcp__engram__mem_session_summary",
+      "mcp__engram__mem_update"
+    ],
     "defaultMode": "auto",
     "deny": [
       "Agent(fork)",

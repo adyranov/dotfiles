@@ -2,7 +2,6 @@
 # Language servers consumed by each agent's LSP plugin (present whenever the ai
 # umbrella is on). gopls is not here: it lives in the golang overlay and needs
 # the Go toolchain.
-codegraph = { description = "Code knowledge graph MCP server", manager = "mise", package = "github:colbymchenry/codegraph", url = "https://github.com/colbymchenry/codegraph" }
 engram = { bin = "engram", description = "Agent memory and MCP server", name = "Engram", url = "https://github.com/Gentleman-Programming/engram", manager = "mise", package = "github:Gentleman-Programming/engram", version = "engram version", platforms = { linux-arm64 = { asset_pattern = "engram_*_linux_arm64.tar.gz" }, linux-x64 = { asset_pattern = "engram_*_linux_amd64.tar.gz" }, macos-arm64 = { asset_pattern = "engram_*_darwin_arm64.tar.gz" }, macos-x64 = { asset_pattern = "engram_*_darwin_amd64.tar.gz" } } }
 # The Exa search-and-fetch MCP server every harness's researcher calls; it reads
 # EXA_API_KEY, which only the nono phantom injects. It parses no CLI flags and
@@ -14,12 +13,12 @@ hf = { description = "Model download and repository CLI", manager = "mise", name
 # ships only nightly-tag.txt, so `latest` cannot resolve an asset; the pinned b*
 # build is the newest tag that has one (bump it with a probe pass). prerelease+
 # version_prefix keep mise on the b* series; the patterns select the plain
-# (non-GPU) ubuntu tarball among the release assets.
-llamacpp = { bin = "llama-server", description = "Local GGUF inference server", name = "llama.cpp", url = "https://github.com/ggml-org/llama.cpp", manager = "mise", mise_options = { prerelease = true, version_prefix = "b" }, package = "github:ggml-org/llama.cpp", pin = "b12994", platforms = { linux-arm64 = { asset_pattern = "llama-*-bin-ubuntu-arm64.tar.gz" }, linux-x64 = { asset_pattern = "llama-*-bin-ubuntu-x64.tar.gz" } } }
+# (non-GPU) ubuntu tarball among the release assets. Local GGUF serving is for
+# persistent llama.cpp hosts only: darwin runs oMLX on Apple Silicon and takes
+# llama.cpp from brew elsewhere, and an ephemeral container keeps no models.
+llamacpp = { bin = "llama-server", description = "Local GGUF inference server", name = "llama.cpp", url = "https://github.com/ggml-org/llama.cpp", manager = "mise", mise_options = { prerelease = true, version_prefix = "b" }, package = "github:ggml-org/llama.cpp", pin = "b12994", exclude = { type = ["ephemeral"] }, platforms = { linux-arm64 = { asset_pattern = "llama-*-bin-ubuntu-arm64.tar.gz" }, linux-x64 = { asset_pattern = "llama-*-bin-ubuntu-x64.tar.gz" } } }
 # Serves the official pyright-lsp plugin (the marketplace has no basedpyright-lsp).
 pyright = { description = "Python type checker and language server (agent LSP)", manager = "mise", name = "Pyright", package = "npm:pyright", url = "https://github.com/microsoft/pyright" }
-# aqua release build, not the rustup component: mise installs the server binary directly.
-rust-analyzer = { description = "Rust language server (agent LSP)", manager = "mise", name = "rust-analyzer", package = "aqua:rust-lang/rust-analyzer", url = "https://github.com/rust-lang/rust-analyzer" }
 # uvx_args pins uv's interpreter to 3.13: on Python 3.15 sky's adaptors bind
 # yaml through importlib.util.LazyImport (new in 3.15) and `sky --version`
 # dies with `'LazyImport' object is not callable` (skypilot 0.14.2).

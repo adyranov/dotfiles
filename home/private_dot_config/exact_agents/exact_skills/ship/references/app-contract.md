@@ -24,19 +24,19 @@ its options on the command line, forwarded untouched.
   in the adapter come last, so the adapter runs from the unapplied source tree
   too.
 - `jq` is available wherever a verb needs to read an app's JSON.
-- A harness named `agy` takes its model and effort through: ticket 03's live
+- A harness named `agy` takes its model and effort through: live
   check verified `agy` 1.6.1 `--model` / `--effort`, so no adapter strips them
   any more. Only the provider mapping stays app-specific — Paseo's built-in
   provider for agy is `antigravity`, bb's is `acp-antigravity`.
-- Only `spawn` and `delete` get dispatcher logic; every other verb is
-  forwarded to the adapter untouched.
+- Only `spawn`, `delete` and `archive` get dispatcher logic; every other
+  verb is forwarded to the adapter untouched.
 
 ## Verbs
 
 | Verb | Contract |
 | --- | --- |
 | `detect` | exit 0 when this session runs inside the app or its daemon answers. On failure print, on stderr, the command that starts the daemon — the app's own documented command, never a guessed verb. |
-| `spawn --role R --ticket T --spec S [--harness H --model M --effort E --base B --schema-file F --context-file C] [--repair n]` | parse and normalize the options once, build the prompt, start the thread in a new worktree through the adapter's env handoff, print the thread id as the only stdout line. `checker` and `reviewer` derive no branch: the thread starts at `--base`, or at the ticket's branch — the repair's `<feature>/<NN>-r<n>` with `--repair n` — when no base is given. |
+| `spawn --role R --ticket T --spec S [--harness H --model M --effort E --base B --schema-file F --context-file C] [--repair n]` | parse and normalize the options once, build the prompt, start the thread through the adapter's env handoff, print the thread id as the only stdout line. A writer gets a new worktree; `checker` and `reviewer` get no worktree and no branch: the thread runs in the caller's workspace and reads the diffs against the ref named, its base being `--base` or — when no base is given — the ticket's branch, the repair's `<feature>/<NN>-r<n>` with `--repair n`. |
 | `spawn --role reviewer --spec S --base B [--context-file C ...]` | a reviewer without a ticket: the prompt is the brief, the optional notes and the spec line, titled `reviewer: <feature>`, where `<feature>` is the spec's directory. `--base` is required; `--branch` is refused. |
 | `spawn --role worker --spec S --branch N --context-file C [--base B ...]` | a post-gate repair worker without a ticket: the prompt is the brief, the notes and the spec line, titled `worker: <N>`, on branch `N`. `--branch` and `--context-file` are required. |
 | `spawn --role R --prompt-file F [--title T --branch N --harness H --model M --effort E --base B --schema-file S]` | the escape hatch: the prompt file, title and branch are given, nothing is assembled. |
@@ -45,6 +45,7 @@ its options on the command line, forwarded untouched.
 | `output <id>` | print the thread's final text. |
 | `stop <id>` | cancel a running thread. |
 | `delete <id> [--worktree P] [--branch N] [--base B]` | remove the thread permanently, no prompt, then its worktree `P` with a plain `git worktree remove`. When `P` does not exist, the worktree that has `N` checked out stands in for it; when none does, or `N` is not given, the thread, the branch and everything else are kept and the verb fails with "no worktree at `P` to check" — a caller with no worktree to check omits `--worktree`. Before the adapter is called, the worktree is refused with a non-zero exit when it carries uncommitted changes, is locked — read from git's record, so a locked entry whose directory is gone is refused too — or `git status` or `git worktree list` fails: the thread, the worktree and the branch are all kept. A worktree `git worktree remove` then refuses is kept with its branch and the verb fails naming it. Branch `N` is removed only when merged into `B`, and that judgment requires `B` — no checkout's HEAD stands in for it. A branch `git worktree list --porcelain` shows checked out elsewhere is kept; otherwise `git update-ref -d` deletes the ref against the commit judged, so a branch moved since is kept. Without `B` the branch is kept, and so is any unmerged one. It never runs `git worktree prune`. |
+| `archive <id> [--worktree P] [--branch N] [--base B]` | soft-delete: archive the thread through the adapter — the transcript stays, the active sidebar clears — then remove its worktree `P` and the branch merged into `B` under exactly the rules `delete` follows: the same refusals, the same kept leftovers, the same merged-into-`B` judgment. |
 | `ask-parent --message-file F` | send the message in `F` to this thread's parent, for a thread that needs a decision. Fail non-zero naming the reason when no parent can be found. |
 
 `ship-app spawn` assembles the prompt itself, in this order: the shared Role
@@ -57,10 +58,11 @@ title>`, where `NN` is the leading number of the ticket file's name and the
 title is its H1 with that `NN:` prefix stripped; the branch is
 `<feature>/<NN>`, or `<feature>/<NN>-r<n>` with `--repair n`, where `<feature>`
 is the ticket's grandparent directory — the feature directory that carries
-`issues/`. The read-only roles `checker` and `reviewer` derive no branch: their
-thread starts at `--base` — the gated commit for a reviewer — or at the
-ticket's branch (the repair's branch with `--repair n`) when no base is given,
-and no branch-switch instruction rides the prompt. A spawn without `--ticket`
+`issues/`. The read-only roles `checker` and `reviewer` derive no branch and no
+worktree: their thread runs in the caller's workspace at `--base` — the
+gated commit for a reviewer — or at the ticket's branch (the repair's branch
+with `--repair n`) when no base is given, and no branch-switch instruction
+rides the prompt. A spawn without `--ticket`
 leaves the ticket out of the prompt; only a reviewer with `--base` and a worker
 with `--branch` and `--context-file` may omit it. `ship-app` removes a prompt
 file it assembled once the adapter returns.
@@ -72,8 +74,8 @@ exactly one answering wins, two answering with no marker fails naming both
 (`SHIP_APP` breaks the tie), none answering fails printing each adapter's
 start command.
 
-Optional env: `SHIP_RUN_ID` labels every thread an adapter starts, so a run's
-threads are found for cleanup; apps without labels document the gap.
+Optional env: `SHIP_RUN_ID` labels every thread an adapter starts so the UI can
+filter a run's threads; apps without labels document the gap.
 `SHIP_ROLES_DIR` points `spawn` at another directory of `<role>.md` briefs.
 `PASEO_PARENT_ID` is how the paseo adapter finds the parent `ask-parent`
 messages.
@@ -92,14 +94,10 @@ messages.
   arrives as `refs/heads/<B>`; a `refs/*` base or a hex object id — the gated
   sha — passes through unchanged). Inside a Paseo session the orchestrator's own agent
   id is forwarded as `--env PASEO_PARENT_ID=$PASEO_AGENT_ID`, so the thread's
-  `ask-parent` reaches its parent. Paseo has no detached worktree mode, and
-  `checkout-branch` on the ticket branch collides with the worker's checkout
-  of the same branch, which git refuses: a spawn with a base and no branch — a
-  read-only role — still branches off, `--worktree-mode branch-off --new-branch
-  ship-ro/<role>-<SHIP_RUN_ID or timestamp>-<pid>`, with every character of the run id outside `[A-Za-z0-9._-]` replaced by `-`, a throwaway branch at the
-  base, unique per spawn, whose name the adapter prints on stderr. It is
-  trivially merged into its base, so `delete <id> --worktree <P> --branch
-  <throwaway> --base <its base>` removes it. `-q` prints the id alone. Every option is
+  `ask-parent` reaches its parent. Paseo has no detached worktree mode: a
+  spawn with a base and no branch — a read-only role — takes no worktree and
+  no branch, `--cwd '$PWD'` runs it in the caller's workspace, and no
+  throwaway branch is ever made. `-q` prints the id alone. Every option is
   passed only when given: no harness means no `--provider`, no branch means no
   branch-off flags, no base means paseo's own default.
 - Paseo 0.21.1 rejects `--output-schema` combined with `--no-wait`, and the
@@ -109,8 +107,10 @@ messages.
 - `model`: `paseo inspect --json`, then the `Model` field of the `paseo
   inspect` table — 0.21.1's `--json` may omit `.model` while the table prints
   it — falling back to the last 40 log lines.
-- `wait`/`stop`/`delete` map to `paseo wait/stop/delete`; `output` is the last
-  200 log lines, paseo having no single final-output verb.
+- `wait`/`stop`/`delete`/`archive` map to `paseo wait/stop/delete/archive`;
+  `output` takes the last assistant message's text out of `paseo logs --json
+  --tail 200`, because raw log lines break the callers that parse one JSON
+  object (`ship-verdict`) and bloat orchestrator context.
 - `ask-parent`: `paseo send "$PASEO_PARENT_ID" --prompt-file <file>`; a
   thread whose environment carries no `PASEO_PARENT_ID` has no parent, and
   the verb fails naming that.
@@ -139,11 +139,13 @@ messages.
 - bb has no native output schema: with `--schema-file` the adapter appends the
   schema and "reply with exactly this JSON" to the prompt file's content and
   spawns from the combined file.
-- bb has no thread labels: `SHIP_RUN_ID` cannot ride on the thread there, so
-  cleanup keeps its own record of the ids `spawn` printed.
+- A read-only role (`checker`, `reviewer`) takes no `--new-environment
+  worktree` and no `--base-branch`: it runs in the caller's workspace through
+  `--environment '$PWD'` and reads the diffs with `git diff` / `git show`.
+- bb has no thread labels; its threads cannot be filtered by run.
 - `model`: `.executionOptions.model` of `bb thread show --json`; `output`:
   `.output` of `bb thread output --json`; `delete` passes `--yes` because bb
-  confirms otherwise.
+  confirms otherwise; `archive` maps to `bb thread archive`.
 - `ask-parent`: the parent is `.thread.parentThreadId` of `bb status --json`;
   no parent id means the verb fails naming that, then the message goes as
   `bb thread tell <parent> --message-file <file>`.

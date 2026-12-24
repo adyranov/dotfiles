@@ -1,0 +1,72 @@
+# app-sync — the one Control App sync logic. Plain shell with no template
+# directives, included or sourced verbatim by every consumer, so the apply path
+# and the on-demand path cannot drift.
+#
+# Every function takes its data as arguments and runs no daemon probe of its
+# own: the caller probes once per app (`bb plugin list --json` or
+# `paseo plugin ls --json`) and hands the listing back, so a run costs one RPC
+# per app no matter how many of its parts run.
+
+# app_sync_bb_acp <acp_base_json>
+# Pushes the provider-acp customAgents entry that replaces bb's bare shipped
+# `agy acp` agent with the launcher. The caller has probed the daemon, so a
+# rejection is a real configuration error: fail closed (return 1) rather than
+# leave bb on the unwrapped binary.
+app_sync_bb_acp() {
+  local entry
+  entry="$(jq -cn --argjson base "$1" --arg command "$HOME/.local/bin/agent" \
+    '[$base + {command: $command}]')" || {
+    echo "error: could not build the customAgents entry from the declared table" >&2
+    return 1
+  }
+  bb plugin config provider-acp set customAgents "$entry" || {
+    echo "error: bb plugin config failed while the bb daemon is running; fix and re-run mise run sync-app-plugins" >&2
+    return 1
+  }
+}
+
+# app_sync_bb <declared_plugins> <installed_json> <claude_on> <codex_on>
+# Reconciles the declared bb plugins against the server-DB listing, aligns the
+# server-DB defaults with the declarative invariants, and scopes the harness
+# native-memory toggles. A failure is a warning, never a failed apply: the
+# declared set converges on the next sync-app-plugins run.
+app_sync_bb() {
+  local plugin
+  # The declared ids come from apps.toml and carry no spaces or glob
+  # characters, so word splitting is the iteration.
+  for plugin in $1; do
+    if ! jq -e --arg id "$plugin" '[.plugins[]? | (.id, .pluginId, (.source // "" | sub("^builtin:"; "")))] | index($id) != null' <<<"$2" >/dev/null 2>&1; then
+      bb plugin install "$plugin" --yes ||
+        echo "warning: bb plugin install $plugin failed; re-run mise run sync-app-plugins with the daemon running" >&2
+    fi
+  done
+  # Align bb's server-DB defaults with Paseo's declarative invariants: no
+  # telemetry, no relay tunnel, and Engram as the sole memory store.
+  bb settings general telemetryEnabled false ||
+    echo "warning: bb settings general telemetryEnabled false failed; re-run mise run sync-app-plugins with the daemon running" >&2
+  if jq -e '[.plugins[]? | select((.id // .pluginId) == "connect" and (.enabled == true or .status == "running"))] | length > 0' <<<"$2" >/dev/null 2>&1; then
+    bb plugin disable connect ||
+      echo "warning: bb plugin disable connect failed; re-run mise run sync-app-plugins with the daemon running" >&2
+  fi
+  if [ "$3" = true ]; then
+    bb plugin config provider-claude-code set memoryEnabled false ||
+      echo "warning: bb plugin config provider-claude-code set memoryEnabled false failed; re-run mise run sync-app-plugins with the daemon running" >&2
+  fi
+  if [ "$4" = true ]; then
+    bb plugin config provider-codex set memoryEnabled false ||
+      echo "warning: bb plugin config provider-codex set memoryEnabled false failed; re-run mise run sync-app-plugins with the daemon running" >&2
+  fi
+}
+
+# app_sync_paseo <declared_plugins> <installed_json>
+# Reconciles the declared paseo plugins against the daemon listing; a missing
+# plugin is installed additively and a failure is a warning.
+app_sync_paseo() {
+  local plugin
+  for plugin in $1; do
+    if ! jq -e --arg id "$plugin" '[.[]? | (.id, .pluginId, .installation.identity.registry.id)] | index($id) != null' <<<"$2" >/dev/null 2>&1; then
+      paseo plugin install "$plugin" ||
+        echo "warning: paseo plugin install $plugin failed; re-run mise run sync-app-plugins with the daemon running" >&2
+    fi
+  done
+}

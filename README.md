@@ -131,9 +131,10 @@ Test suites (`mise run test` runs the fast tier; `mise run test --all` the full 
 
 | Suite | Scope |
 | --- | --- |
-| `tests/render-{core,packages,ai,sandbox}.bats` | Template rendering, non-interactive init, AI cross-refs, the OS/arch/account render matrix, rendered nono profiles (shared `tests/render-helper.bash`) |
+| `tests/render-{core,packages,sandbox}.bats` | Template rendering, non-interactive init, the OS/arch/account render matrix, rendered nono profiles (shared `tests/render-helper.bash`) |
+| `tests/render-ai-{routing,harnesses,apps,skills}.bats` | AI-stack renders: role/model/effort routing, harness configs, control apps, the ship skill and skill externals (shared `tests/render-helper.bash`) |
 | `tests/packages.bats` | Applied package state, aggregate CLI smoke, Intel MacPorts vs ARM Homebrew routing |
-| `tests/ai.bats` | DCG guards, the `agent` launcher, rendered nono profiles, live sandbox probes |
+| `tests/ai-{dcg,launcher,sandbox,ssh,agents}.bats` | DCG guards, the `agent` launcher, sandbox grants and live probes, agent-ssh, the shared agent stack (shared `tests/ai-helper.bash`) |
 | `tests/pi-usage.bats` | The pi footer and usage extensions |
 | `tests/lean-preset.bats` | The pi `/preset` extension: session model/thinking switch, subagent routes, persisted choice |
 | `tests/llm.bats` | The `llm` command: engine selection, config, serve/stop/status/logs, pull, bench |
@@ -142,7 +143,7 @@ Test suites (`mise run test` runs the fast tier; `mise run test --all` the full 
 
 - Common phases (`.mise.toml`, `.mise/tasks/`): `mise setup`, `mise check` (read-only), `mise deploy` (human-only: lint → apply → test), `mise update`, `mise purge` (human-only: deep cache purge, refused under `AGENT_SANDBOX`/CI); primitives: `mise lint`, `mise apply`, `mise test`.
 - `mise update` also runs routine cleanup via `topgrade`; removing undeclared packages is manual (`brew bundle cleanup --file=<Brewfile>` lists them; `port unsetrequested <name>`).
-- Run targeted tests: `mise run test -- tests/render-ai.bats` or `mise run test -- --filter-tags suite:ai`.
+- Run targeted tests: `mise run test -- tests/render-ai-routing.bats` or `mise run test -- --filter-tags suite:ai`.
 
 ## 🧰 Toolchains & Tools
 
@@ -220,14 +221,12 @@ Install Manager Legend:
 
 | Tool | Description | Install | macOS | Ubuntu | Fedora | Arch |
 | --- | --- | --- | --- | --- | --- | --- |
-| [codegraph](https://github.com/colbymchenry/codegraph) | Code knowledge graph MCP server | `mise ✅` | ✅ | ✅ | ✅ | ✅ |
 | [Engram](https://github.com/Gentleman-Programming/engram) | Agent memory and MCP server | `mise ✅` | ✅ | ✅ | ✅ | ✅ |
 | [exa-mcp-server](https://npmjs.com/package/exa-mcp-server) | Exa search and fetch MCP server | `mise ✅` | ✅ | ✅ | ✅ | ✅ |
 | [Hugging Face CLI](https://huggingface.co/docs/huggingface_hub) | Model download and repository CLI | `mise ✅` | ✅ | ✅ | ✅ | ✅ |
-| [llama.cpp](https://github.com/ggml-org/llama.cpp) | Local GGUF inference server | `mise ✅` (macOS: `brew`) | ✅ | ✅ | ✅ | ✅ |
+| [llama.cpp](https://github.com/ggml-org/llama.cpp) | Local GGUF inference server | `mise ✅` (macOS Intel: `brew`) | ❌ (arm64) | ✅ | ✅ | ✅ |
 | [oMLX](https://github.com/jundot/omlx) | Local Apple Silicon inference | `system` | ❌ (amd64) | ❌ | ❌ | ❌ |
 | [Pyright](https://github.com/microsoft/pyright) | Python type checker and language server (agent LSP) | `mise ✅` | ✅ | ✅ | ✅ | ✅ |
-| [rust-analyzer](https://github.com/rust-lang/rust-analyzer) | Rust language server (agent LSP) | `mise ✅` | ✅ | ✅ | ✅ | ✅ |
 | [SkyPilot](https://docs.skypilot.co) | Multi-cloud workload launcher | `mise ✅` | ✅ | ✅ | ✅ | ✅ |
 | [typescript-language-server](https://github.com/typescript-language-server/typescript-language-server) | TypeScript and JavaScript language server (agent LSP) | `mise ✅` | ✅ | ✅ | ✅ | ✅ |
 
@@ -347,6 +346,7 @@ Install Manager Legend:
 | Tool | Description | Install | macOS | Ubuntu | Fedora | Arch |
 | --- | --- | --- | --- | --- | --- | --- |
 | [Rust](https://www.rust-lang.org) | Rust toolchain | `mise ✅` | ✅ | ✅ | ✅ | ✅ |
+| [rust-analyzer](https://github.com/rust-lang/rust-analyzer) | Rust language server (agent LSP) | `mise ✅` | ✅ | ✅ | ✅ | ✅ |
 
 ### 🍺 Homebrew Casks
 

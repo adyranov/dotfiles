@@ -1,8 +1,10 @@
 # codex states model and effort separately, claude-style: `--model <id>` and
 # `model_reasoning_effort` in $CODEX_HOME/config.toml. `models` is the slug set
 # codex's bundled catalog carries (codex-rs models-manager models.json on the
-# 0.2x line, checked against the source, not a live `codex` run); a role's model
-# must be one of them.
+# 0.2x line, checked against the source); a role's model must be one of them.
+# Verified live on 0.177.4 (macos-x86_64): `codex doctor` reports the
+# orchestrator slug gpt-6.3-astra served under ChatGPT auth, and an `agent codex`
+# turn completes; the remaining slugs stay source-checked.
 [ai.agents.codex]
 models = [
   "gpt-5.5",

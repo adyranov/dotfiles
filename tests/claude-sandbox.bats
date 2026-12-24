@@ -22,6 +22,13 @@ claude_sandbox_fixture() {
   install -m 755 "$REPO_ROOT/home/private_dot_config/exact_dcg/executable_claude-hook.sh" "$fake_cfg/dcg/claude-hook.sh"
   printf '{"hooks":{"PreToolUse":[{"hooks":[{"command":"%s"}]}]}}\n' \
     "$fake_cfg/dcg/claude-hook.sh" >"$fake_cfg/claude/settings.json"
+  # The managed manifest is the guardrail's drift baseline and the strip list a
+  # caller's --settings merge reads, so its hooks mirror the settings above and
+  # its forbiddenKeys list is non-empty.
+  jq -cn --arg hook "$fake_cfg/dcg/claude-hook.sh" '{
+    hooks: {PreToolUse: [{hooks: [{command: $hook}]}]},
+    forbiddenKeys: ["apiKeyHelper"]
+  }' >"$fake_cfg/dcg/claude-managed.json"
   # The stub nono records the argv claude will be handed under the sandbox, and
   # curl answers the engram probe so no daemon is started.
   printf '#!/bin/sh\nprintf "nono argv %%s\\n" "$*"\n' >"$stub/nono"
@@ -37,7 +44,7 @@ launch_claude() {
   run env -u AGENT_SANDBOX PATH="$BATS_TEST_TMPDIR/bin:$PATH" HOME="$BATS_TEST_TMPDIR/home" \
     XDG_CONFIG_HOME="$BATS_TEST_TMPDIR/xdg" XDG_STATE_HOME="$BATS_TEST_TMPDIR/home/.local/state" \
     XDG_DATA_HOME="$BATS_TEST_TMPDIR/home/.local/share" ENGRAM_PORT=59443 \
-    "$REPO_ROOT/home/private_dot_local/exact_bin/executable_agent" claude "$@"
+    "$(agent_bin)" claude "$@"
 }
 
 # The exact count of --settings flags in claude's argv: repeated flags do not

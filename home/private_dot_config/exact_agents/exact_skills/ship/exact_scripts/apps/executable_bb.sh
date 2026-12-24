@@ -29,6 +29,7 @@ spawn() {
   }
   # The dispatcher parses and normalizes the spawn once and hands the result
   # over as the environment; this adapter never parses options or a base ref.
+  role=${SHIP_ROLE:-}
   harness=${SHIP_HARNESS:-}
   model=${SHIP_MODEL:-}
   effort=${SHIP_EFFORT:-}
@@ -74,20 +75,29 @@ spawn() {
       ;;
     esac
   fi
-  # --base-branch is refused alongside --environment-provider, so the worktree
-  # comes from --new-environment worktree instead. The thread answers with
-  # full permissions, so the worker is not stopped on approvals; the parent
-  # wiring rides only when this session is itself a bb thread, for there is no
-  # parent to reach outside one.
-  set -- thread spawn --json --prompt-file "$prompt" \
-    --new-environment worktree \
-    --permission-mode full \
-    --project "$BB_PROJECT_ID"
+  # The writer answers at full permissions, so it is not stopped on approvals;
+  # bb has no read-only mode (accept-edits|auto|full), so the read-only roles
+  # get auto. The parent wiring rides only when this session is itself a bb
+  # thread, for there is no parent to reach outside one. A writer thread gets
+  # a fresh worktree; a read-only role (checker, reviewer) takes none: it runs
+  # in the caller's workspace and reads the diffs with git diff / git show
+  # against the ref the spawn names. bb's --base-branch is a new-worktree
+  # option, so it rides only the writer.
+  set -- thread spawn --json --prompt-file "$prompt"
+  case $role in
+  checker | reviewer)
+    set -- "$@" --environment "$PWD" --permission-mode auto
+    ;;
+  *)
+    set -- "$@" --new-environment worktree --permission-mode full
+    [ -z "$base_ref" ] || set -- "$@" --base-branch "$base_ref"
+    ;;
+  esac
+  set -- "$@" --project "$BB_PROJECT_ID"
   [ -z "${BB_THREAD_ID:-}" ] ||
     set -- "$@" --parent-self --parent-notifications auto
   [ -z "$title" ] || set -- "$@" --title "$title"
   [ -z "$provider" ] || set -- "$@" --provider "$provider"
-  [ -z "$base_ref" ] || set -- "$@" --base-branch "$base_ref"
   [ -z "$model" ] || set -- "$@" --model "$model"
   [ -z "$effort" ] || set -- "$@" --reasoning-level "$effort"
   "$BB_BIN" "$@" | jq -er '.id'
@@ -135,6 +145,10 @@ delete() {
   "$BB_BIN" thread delete "$1" --yes
 }
 
+archive() {
+  "$BB_BIN" thread archive "$1"
+}
+
 ask_parent() {
   message_file=""
   while [ $# -gt 0 ]; do
@@ -165,7 +179,7 @@ ask_parent() {
 
 verb=${1:-}
 [ -n "$verb" ] || {
-  printf 'usage: bb.sh <detect|spawn|model|wait|output|stop|delete|ask-parent> ...\n' >&2
+  printf 'usage: bb.sh <detect|spawn|model|wait|output|stop|delete|archive|ask-parent> ...\n' >&2
   exit 2
 }
 shift

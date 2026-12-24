@@ -14,7 +14,7 @@ Topic rules live in `docs/agents/`. Read the matching file before touching these
 | Touching | Read |
 |---|---|
 | anything under `home/` (data, templates, scripts, attributes, packages) | `docs/agents/chezmoi.md` |
-| AI agents, nono, DCG, skills, roles, MCPs, `executable_agent` | `docs/agents/ai-stack.md` |
+| AI agents, nono, DCG, skills, roles, MCPs, `executable_agent.tmpl` | `docs/agents/ai-stack.md` |
 | `tests/*.bats` tests, or validating a change | `docs/agents/testing.md` |
 
 ## Editing and applying

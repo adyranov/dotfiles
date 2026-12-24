@@ -30,7 +30,7 @@ load 'render-helper'
     || fail "the DCG manifest is not the read-only copy plus the launcher's keys"
 
   render_with_data "$REPO_ROOT/home/private_dot_config/claude/modify_private_dot_claude.json" "$out/dot-claude.json"
-  jq -e '.mcpServers.codegraph.command == "codegraph" and .mcpServers.engram.command == "engram"
+  jq -e '.mcpServers.engram.command == "engram" and .mcpServers.exa.command == "exa-mcp-server"
     and (.mcpServers | has("delegate") | not)' "$out/dot-claude.json" >/dev/null \
     || fail "the .claude.json overlay lost an MCP server"
   # A project key is a filesystem path, so it reaches the document as an escaped JSON
@@ -97,8 +97,13 @@ JSON
     and ((.environment.deny_vars // []) | index("*_TOKEN") != null)
     and .environment.case_insensitive_vars == true
     and (.environment.set_vars.GIT_CONFIG_NOSYSTEM == "1")
-    and (.environment.set_vars.NPM_CONFIG_CACHE | contains("/.cache/sandbox-npm"))
-    and (.environment.set_vars.UV_CACHE_DIR | contains("/.cache/sandbox-uv"))
+    and (.environment.set_vars.NPM_CONFIG_CACHE | contains("/.cache/agents/npm"))
+    and (.environment.set_vars.PREK_HOME | contains("/.cache/agents/prek"))
+    and (.environment.set_vars.UV_CACHE_DIR | contains("/.cache/agents/uv"))
+    and (.environment.set_vars.MISE_CACHE_DIR | contains("/.cache/agents/mise"))
+    # The shared agent cache root the launcher pre-creates before nono starts is
+    # granted, so nono never drops it.
+    and ((.filesystem.allow // []) | map(endswith("/.cache/agents")) | any)
     # The shared floor carries no harness delta: the deny wall between harnesses
     # renders per harness, never here.
     and ((.filesystem.deny // []) | map(endswith("/.config/gemini") or endswith("/.config/codex")
@@ -206,8 +211,11 @@ JSON
     || fail "the agy profile cannot write its own config root"
   jq -e '(.filesystem.allow // []) | map(endswith("/.config/codex")) | any' "$BATS_TEST_TMPDIR/nono-codex.json" >/dev/null \
     || fail "the codex profile cannot write its own config root"
-  jq -e '(.network.allow_domain // []) | index("chatgpt.com") != null' "$BATS_TEST_TMPDIR/nono-codex.json" >/dev/null \
-    || fail "the codex profile lacks the ChatGPT backend host"
+  # chatgpt.com is codex's verified inference egress; ab.chatgpt.com is A/B
+  # telemetry nono denies on purpose, so it must never join the allowlist.
+  jq -e '((.network.allow_domain // []) | index("chatgpt.com")) != null
+    and ((.network.allow_domain // []) | map(select(test("(^|\\.)ab\\.chatgpt\\.com$"))) | length == 0)' "$BATS_TEST_TMPDIR/nono-codex.json" >/dev/null \
+    || fail "the codex profile egress is wrong: chatgpt.com present and ab.chatgpt.com denied expected"
 
   # Every agent carries a pack now, so the pull loop names all four.
   local packscript="$BATS_TEST_TMPDIR/pack-pull.sh"

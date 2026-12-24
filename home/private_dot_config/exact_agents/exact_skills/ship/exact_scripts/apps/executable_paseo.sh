@@ -33,7 +33,7 @@ spawn() {
   schema_file=${SHIP_SCHEMA_FILE:-}
 
   # Paseo's provider ids differ from the harness names only for agy, which is
-  # the built-in antigravity provider (ticket 01's override of it).
+  # the built-in antigravity provider.
   provider=$harness
   [ "$harness" != agy ] || provider=antigravity
 
@@ -62,27 +62,27 @@ spawn() {
   [ -z "${PASEO_AGENT_ID:-}" ] || set -- "$@" --env "PASEO_PARENT_ID=$PASEO_AGENT_ID"
   [ -z "${SHIP_RUN_ID:-}" ] || set -- "$@" --label "ship-run=$SHIP_RUN_ID"
   if [ -n "$branch" ]; then
+    # A writer thread gets its own worktree off the base.
     set -- "$@" --new-workspace worktree --worktree-mode branch-off \
       --new-branch "$branch"
-  elif [ -n "$base_ref" ]; then
-    # A read-only role takes no branch of its own. Paseo has no detached mode,
-    # and checkout-branch on the ticket branch collides with the worker's
-    # checkout of it, which git refuses: branch off the base onto a throwaway,
-    # unique per spawn so two readers of one base never collide. Its name goes
-    # to stderr: `ship-app delete --branch <it> --base <base>` removes it.
-    [ -n "$role" ] || {
-      printf 'paseo: spawn with a base and no branch needs --role to name it\n' >&2
-      return 2
-    }
-    # The run id reaches a ref name: anything git refuses becomes "-", and
-    # runs of dots squeeze to one, since ".." is no valid ref either.
-    run_id=$(printf '%s' "${SHIP_RUN_ID:-$(date +%Y%m%d%H%M%S)}" | tr -c 'A-Za-z0-9._-' '-' | tr -s .)
-    throwaway="ship-ro/$role-$run_id-$$"
-    printf 'paseo: read-only throwaway branch %s at %s\n' "$throwaway" "$base_ref" >&2
-    set -- "$@" --new-workspace worktree --worktree-mode branch-off \
-      --new-branch "$throwaway"
+    [ -z "$base_ref" ] || set -- "$@" --base "$base_ref"
+  else
+    case $role in
+    checker | reviewer)
+      # A read-only role takes no worktree and no branch of its own: it runs
+      # in the caller's workspace — --cwd pins it even when no base ref is
+      # named — and reads the diffs with git diff / git show, so no
+      # throwaway branch is ever made.
+      set -- "$@" --cwd "$PWD"
+      ;;
+    *)
+      if [ -n "$base_ref" ]; then
+        printf 'paseo: spawn with a base and no branch needs --role checker or reviewer\n' >&2
+        return 2
+      fi
+      ;;
+    esac
   fi
-  [ -z "$base_ref" ] || set -- "$@" --base "$base_ref"
   set -- "$@" "$(cat "$prompt")"
   "$PASEO_BIN" "$@"
 }
@@ -128,7 +128,15 @@ wait() {
 }
 
 output() {
-  "$PASEO_BIN" logs "$1" --tail 200
+  # The final assistant text alone: raw log lines break the callers that parse
+  # one JSON object out of this (ship-verdict) and bloat orchestrator context.
+  out=$("$PASEO_BIN" logs "$1" --json --tail 200 2>/dev/null |
+    jq -r '[.items[]? | select(.type == "assistant_message") | .text] | last // empty') || out=""
+  [ -n "$out" ] || {
+    printf 'paseo: thread %s has no final assistant message yet\n' "$1" >&2
+    return 1
+  }
+  printf '%s\n' "$out"
 }
 
 stop() {
@@ -137,6 +145,10 @@ stop() {
 
 delete() {
   "$PASEO_BIN" delete "$1"
+}
+
+archive() {
+  "$PASEO_BIN" archive "$1"
 }
 
 ask_parent() {
@@ -168,7 +180,7 @@ ask_parent() {
 
 verb=${1:-}
 [ -n "$verb" ] || {
-  printf 'usage: paseo.sh <detect|spawn|model|wait|output|stop|delete|ask-parent> ...\n' >&2
+  printf 'usage: paseo.sh <detect|spawn|model|wait|output|stop|delete|archive|ask-parent> ...\n' >&2
   exit 2
 }
 shift

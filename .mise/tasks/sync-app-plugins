@@ -2,6 +2,10 @@
 #MISE description="Reconcile declared Control App plugins (bb, paseo) when their daemons run"
 set -euo pipefail
 
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+# shellcheck source=/dev/null
+. "$root/home/.chezmoitemplates/base/ai/app-sync"
+
 data="$(chezmoi data --format json)"
 
 sync_bb() {
@@ -11,43 +15,13 @@ sync_bb() {
     echo "warning: bb daemon is stopped; skipping (start bb, then re-run mise run sync-app-plugins)" >&2
     return 0
   fi
-  local plugin
-  for plugin in $(jq -r '.ai.apps.bb.plugins[]?' <<<"$data"); do
-    if ! jq -e --arg id "$plugin" '[.plugins[]? | (.id, .pluginId, (.source // "" | sub("^builtin:"; "")))] | index($id) != null' <<<"$installed" >/dev/null 2>&1; then
-      bb plugin install "$plugin" --yes ||
-        echo "warning: bb plugin install $plugin failed" >&2
-    fi
-  done
-  # Align bb's server-DB defaults with Paseo's declarative invariants: no
-  # telemetry, no relay tunnel, and Engram as the sole memory store.
-  bb settings general telemetryEnabled false ||
-    echo "warning: bb settings general telemetryEnabled false failed" >&2
-  if jq -e '[.plugins[]? | select((.id // .pluginId) == "connect" and (.enabled == true or .status == "running"))] | length > 0' <<<"$installed" >/dev/null 2>&1; then
-    bb plugin disable connect ||
-      echo "warning: bb plugin disable connect failed" >&2
-  fi
-  if jq -e '.toolchains.claude' <<<"$data" >/dev/null 2>&1; then
-    bb plugin config provider-claude-code set memoryEnabled false ||
-      echo "warning: bb plugin config provider-claude-code set memoryEnabled false failed" >&2
-  fi
-  if jq -e '.toolchains.codex' <<<"$data" >/dev/null 2>&1; then
-    bb plugin config provider-codex set memoryEnabled false ||
-      echo "warning: bb plugin config provider-codex set memoryEnabled false failed" >&2
-  fi
-  # Derived from the same [ai.apps.bb.acp_antigravity] table as
-  # run_onchange_after_85_bb-acp-custom-agent so the entry cannot drift.
+  app_sync_bb "$(jq -r '(.ai.apps.bb.plugins // []) | join(" ")' <<<"$data")" "$installed" \
+    "$(jq -r '.toolchains.claude // false' <<<"$data")" "$(jq -r '.toolchains.codex // false' <<<"$data")"
+  # Derived from the shared [ai.apps.bb.acp_antigravity] table so the entry
+  # cannot drift.
   if jq -e '.toolchains.agy' <<<"$data" >/dev/null 2>&1; then
-    sync_bb_acp_agent
+    app_sync_bb_acp "$(jq -c '.ai.apps.bb.acp_antigravity' <<<"$data")" || exit 1
   fi
-}
-
-sync_bb_acp_agent() {
-  local entry
-  entry="$(jq -cn --argjson base "$(jq '.ai.apps.bb.acp_antigravity' <<<"$data")" --arg command "$HOME/.local/bin/agent" '[$base + {command: $command}]')"
-  bb plugin config provider-acp set customAgents "$entry" || {
-    echo "error: bb plugin config provider-acp set customAgents failed while bb daemon is running" >&2
-    return 1
-  }
 }
 
 sync_paseo() {
@@ -57,13 +31,7 @@ sync_paseo() {
     echo "warning: paseo daemon is stopped; skipping (start paseo, then re-run mise run sync-app-plugins)" >&2
     return 0
   fi
-  local plugin
-  for plugin in $(jq -r '.ai.apps.paseo.plugins[]?' <<<"$data"); do
-    if ! jq -e --arg id "$plugin" '[.[]? | (.id, .pluginId, .installation.identity.registry.id)] | index($id) != null' <<<"$installed" >/dev/null 2>&1; then
-      paseo plugin install "$plugin" ||
-        echo "warning: paseo plugin install $plugin failed" >&2
-    fi
-  done
+  app_sync_paseo "$(jq -r '(.ai.apps.paseo.plugins // []) | join(" ")' <<<"$data")" "$installed"
 }
 
 if jq -e '.toolchains.bb' <<<"$data" >/dev/null 2>&1; then

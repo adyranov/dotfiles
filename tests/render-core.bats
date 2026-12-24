@@ -111,6 +111,48 @@ load 'render-helper'
   [ "$type" != "desktop" ] || fail "WSL facts rendered a desktop host"
 }
 
+@test "the shared container-detect source classifies container and WSL facts" {
+  # The one source both consumers render: the config template runs it through
+  # sh -c and the launcher includes it, so its verdicts are asserted here once.
+  local detect="$REPO_ROOT/home/.chezmoitemplates/base/helpers/container-detect"
+  local root report
+
+  # A dockerenv root is a container even under WSL facts.
+  root="$BATS_TEST_TMPDIR/docker"
+  mkdir -p "$root"
+  touch "$root/.dockerenv"
+  report="$(env AGENT_HOST_ROOT="$root" WSL_DISTRO_NAME=Ubuntu sh -c '. "$1"; agent_container_report' _ "$detect")"
+  printf '%s\n' "$report" | grep -Fqx 'AGENT_CONTAINER=true' || fail "a dockerenv root was not a container: $report"
+  printf '%s\n' "$report" | grep -Fqx 'AGENT_WSL=true' || fail "WSL facts were not reported: $report"
+
+  # Stub uname so non-WSL assertions stay isolated on WSL hosts (where uname -r
+  # carries Microsoft).
+  local stub_bin="$BATS_TEST_TMPDIR/bin"
+  mkdir -p "$stub_bin"
+  printf '#!/usr/bin/env sh\ncase "${1:-}" in\n  -s) printf "Linux\\n" ;;\n  -r) printf "6.8.0-generic\\n" ;;\n  *) printf "Linux\\n" ;;\nesac\n' >"$stub_bin/uname"
+  chmod +x "$stub_bin/uname"
+
+  # A clean root is neither.
+  root="$BATS_TEST_TMPDIR/clean"
+  mkdir -p "$root"
+  report="$(env -u WSL_DISTRO_NAME -u WSL_INTEROP PATH="$stub_bin:$PATH" AGENT_HOST_ROOT="$root" sh -c '. "$1"; agent_container_report' _ "$detect")"
+  printf '%s\n' "$report" | grep -Fqx 'AGENT_CONTAINER=false' || fail "a clean root was a container: $report"
+  printf '%s\n' "$report" | grep -Fqx 'AGENT_WSL=false' || fail "a clean root was WSL: $report"
+
+  # Container-ish cgroup markers plus WSL facts cancel: WSL persists, only an
+  # explicit marker still marks a container.
+  root="$BATS_TEST_TMPDIR/wsl"
+  mkdir -p "$root/proc/1"
+  printf '0::/docker\n' >"$root/proc/1/cgroup"
+  report="$(env AGENT_HOST_ROOT="$root" WSL_DISTRO_NAME=Ubuntu sh -c '. "$1"; agent_container_report' _ "$detect")"
+  printf '%s\n' "$report" | grep -Fqx 'AGENT_CONTAINER=false' || fail "WSL did not cancel the cgroup match: $report"
+  printf '%s\n' "$report" | grep -Fqx 'AGENT_WSL=true' || fail "WSL facts were not reported: $report"
+
+  # The same markers without WSL facts are a container.
+  report="$(env -u WSL_DISTRO_NAME -u WSL_INTEROP PATH="$stub_bin:$PATH" AGENT_HOST_ROOT="$root" sh -c '. "$1"; agent_container_report' _ "$detect")"
+  printf '%s\n' "$report" | grep -Fqx 'AGENT_CONTAINER=true' || fail "a cgroup match without WSL was not a container: $report"
+}
+
 @test "host key is a stable 16-hex hash of the machine id" {
   local first second other none
   first="$(DOTFILES_MACHINE_ID="fixture-machine" host_key)"

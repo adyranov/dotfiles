@@ -39,20 +39,22 @@ while [ $# -gt 0 ]; do
 done
 [ -n "$sha" ] || die "usage: ship-gate <sha> [--gate <command> [--base <branch>]]"
 
-repo=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) ||
+# Every git command runs from the caller's worktree, never with -C pointing
+# at the primary checkout: a sandbox (nono) denies the primary working tree
+# inside a linked worktree Lane while granting the common git dir.
+git rev-parse --show-toplevel >/dev/null 2>&1 ||
   die "not inside a git repository"
-repo=${repo%/.git}
-sha=$(git -C "$repo" rev-parse --verify --quiet "$sha^{commit}") ||
+sha=$(git rev-parse --verify --quiet "$sha^{commit}") ||
   die "no commit at the sha"
 
 gate=$opt_gate
 if [ -z "$gate" ]; then
   base=$opt_base
   if [ -z "$base" ]; then
-    base=$(git -C "$repo" symbolic-ref --short -q refs/remotes/origin/HEAD 2>/dev/null | sed 's|^origin/||') || base=""
+    base=$(git symbolic-ref --short -q refs/remotes/origin/HEAD 2>/dev/null | sed 's|^origin/||') || base=""
     [ -n "$base" ] || die "cannot determine the default branch; name the gate with --gate or the base with --base"
   fi
-  gate=$(git -C "$repo" show "$base:AGENTS.md" 2>/dev/null | awk '/^Gate: /{sub(/^Gate: /, ""); print; exit}')
+  gate=$(git show "$base:AGENTS.md" 2>/dev/null | awk '/^Gate: /{sub(/^Gate: /, ""); print; exit}')
   [ -n "$gate" ] || die "the base's AGENTS.md carries no 'Gate: <command>' line"
 fi
 
@@ -62,7 +64,7 @@ worktree_added=0
 # shellcheck disable=SC2329 # invoked by the EXIT trap below
 cleanup() {
   if [ "$worktree_added" -eq 1 ]; then
-    if git -C "$repo" worktree remove --force "$worktree" >/dev/null 2>&1; then
+    if git worktree remove --force "$worktree" >/dev/null 2>&1; then
       rm -rf -- "$scratch"
     else
       printf 'ship-gate: kept the gate worktree %s\n' "$worktree" >&2
@@ -74,7 +76,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-git -C "$repo" worktree add --detach --quiet "$worktree" "$sha" >/dev/null 2>&1 ||
+git worktree add --detach --quiet "$worktree" "$sha" >/dev/null 2>&1 ||
   die "cannot create a detached worktree at the sha"
 worktree_added=1
 checked=$(git -C "$worktree" rev-parse HEAD) || die "cannot read the worktree's HEAD"
@@ -83,11 +85,14 @@ checked=$(git -C "$worktree" rev-parse HEAD) || die "cannot read the worktree's 
 out_file=$scratch/gate-output.log
 # Capture combined stdout and stderr into the bounded summary while keeping
 # stdout of ship-gate itself strictly reserved for the JSON summary object.
-# The command runs from a file, never an inline shell string.
+# The command runs from a file, never an inline shell string. The worktree is
+# the verified SHA's own checkout, so MISE_TRUSTED_CONFIG_PATHS lets a paranoid
+# mise trust its .mise.toml without a `mise trust` round-trip; the worktree is
+# appended, so paths the caller already trusted keep their trust.
 gate_script=$scratch/run-gate.sh
 printf '%s\n' "$gate" >"$gate_script"
 set +e
-(cd "$worktree" && sh "$gate_script") >"$out_file" 2>&1
+(cd "$worktree" && MISE_TRUSTED_CONFIG_PATHS="${MISE_TRUSTED_CONFIG_PATHS:+$MISE_TRUSTED_CONFIG_PATHS:}$worktree" sh "$gate_script") >"$out_file" 2>&1
 gate_exit=$?
 set -eu
 

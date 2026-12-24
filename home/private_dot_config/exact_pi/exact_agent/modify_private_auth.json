@@ -1,22 +1,12 @@
 {{- /* chezmoi:modify-template */ -}}
 {{- /* pi auth.json: every listed account with an api_key_env points at that
   environment variable, so a stored literal key is replaced, and a claude_only
-  OAuth lane never survives. Patched in place so unmanaged provider entries stay
-  byte-identical, and each unset is guarded because a JSONC remove on an absent path
-  errors. */ -}}
+  OAuth lane never survives. */ -}}
 {{- $root := . -}}
-{{- /* hujson keeps the original whitespace, so a fresh document starts from a
-  multi-line skeleton and ends through toPrettyJson: hujson's own formatter indents
-  with tabs and pads values into columns, which is not what a fresh file should look
-  like. An existing file is emitted untouched. */ -}}
-{{- $fresh := true -}}
-{{- $doc := "{\n}\n" -}}
-{{- if and (hasKey .chezmoi "stdin") (not (empty (trim .chezmoi.stdin))) -}}{{- $doc = .chezmoi.stdin -}}{{- $fresh = false -}}{{- end -}}
-{{- $jsonc := parseJsonc $doc -}}
-{{- $plain := fromJsonc $doc | default dict -}}
+{{- $ops := list -}}
 {{- range $provider, $spec := .ai.providers -}}
-{{-   if and (get $spec "claude_only" | default false) (hasKey $plain $provider) -}}
-{{-     $jsonc = removeValueAtPathJsonc (printf "/%s" ($provider | replace "~" "~0" | replace "/" "~1")) $jsonc -}}
+{{-   if get $spec "claude_only" | default false -}}
+{{-     $ops = append $ops (dict "op" "removeIfPresent" "key" $provider) -}}
 {{-   end -}}
 {{- end -}}
 {{- range $id := dig "host" "ai_accounts" list $root -}}
@@ -24,8 +14,8 @@
 {{-   with get $spec "api_key_env" -}}
 {{-     $env := . -}}
 {{-     range $key := get $spec "auth_keys" | default list -}}
-{{-       $jsonc = addValueAtPathJsonc (printf "/%s" ($key | replace "~" "~0" | replace "/" "~1")) (dict "type" "api_key" "key" (printf "$%s" $env)) $jsonc -}}
+{{-       $ops = append $ops (dict "op" "set" "key" $key "value" (dict "type" "api_key" "key" (printf "$%s" $env))) -}}
 {{-     end -}}
 {{-   end -}}
 {{- end -}}
-{{- if $fresh -}}{{- fromJsonc (printf "%v" $jsonc) | toPrettyJson -}}{{- else -}}{{- $jsonc -}}{{- end -}}
+{{- includeTemplate "base/jsonc/patch" (dict "root" $root "ops" $ops) -}}

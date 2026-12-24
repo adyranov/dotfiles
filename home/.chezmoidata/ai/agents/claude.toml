@@ -15,7 +15,7 @@ forbidden_keys = [
   "proxyAuthHelper",
   "subagentStatusLine"
 ]
-mcp_servers = ["codegraph", "engram", "exa"]
+mcp_servers = ["engram", "exa"]
 # Tilde expanded where the managed settings render plansDirectory.
 plans_directory = "~/.local/state/claude/plans"
 
