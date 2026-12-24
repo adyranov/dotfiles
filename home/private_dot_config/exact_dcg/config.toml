@@ -1,5 +1,16 @@
 # Managed by chezmoi; edit the source, never this file. Custom rows live in packs/*.yaml.
 
+# rm -rf of macOS $TMPDIR (/var/folders/../T) and project build dirs, which the
+# built-in /tmp exemption does not cover. One whole-command regex: every path
+# segment starts with a non-dot character from a plain-character class (no `..`,
+# `~`, globs, `$` other than a leading $TMPDIR, quotes, or `;|&`), so `rm -rf /`,
+# `~`, `$HOME`, `..` and compound commands never match. A build dir is a
+# relative path ending in build, dist, node_modules, target or .next.
+[overrides]
+allow = [
+  '^rm\s+(?:-[rRf]+\s+)+(?:--\s+)?(?:"?(?:(?:/private)?/var/folders/[A-Za-z0-9_]{2}/[A-Za-z0-9_]+/T|\$TMPDIR|\$\{TMPDIR\})(?:/[A-Za-z0-9_@+=,-][A-Za-z0-9._@+=,-]*)+"?|(?:\./)?(?:[A-Za-z0-9_@+=,-][A-Za-z0-9._@+=,-]*/)*(?:build|dist|node_modules|target|\.next)/?)(?:\s+(?:"?(?:(?:/private)?/var/folders/[A-Za-z0-9_]{2}/[A-Za-z0-9_]+/T|\$TMPDIR|\$\{TMPDIR\})(?:/[A-Za-z0-9_@+=,-][A-Za-z0-9._@+=,-]*)+"?|(?:\./)?(?:[A-Za-z0-9_@+=,-][A-Za-z0-9._@+=,-]*/)*(?:build|dist|node_modules|target|\.next)/?))*\s*$'
+]
+
 [packs]
 enabled = [
   "containers.compose",

@@ -36,6 +36,49 @@ check_dcg_cases() {
   check_dcg_cases "$REPO_ROOT/tests/fixtures/dcg-pack-cases.txt"
 }
 
+@test "rm -rf of macOS TMPDIR and project build dirs is allowed; catastrophic rm -rf, git and .git writes stay denied" {
+  require_cmd dcg
+  local cases="$BATS_TEST_TMPDIR/rm-cases.txt"
+  cat >"$cases" <<'EOF'
+allow rm -rf /var/folders/ab/cd1234/T/foo
+allow rm -rf /private/var/folders/ab/cd1234/T/foo/bar
+allow rm -rf "$TMPDIR/foo"
+allow rm -rf ${TMPDIR}/foo
+allow rm -rf build
+allow rm -rf dist
+allow rm -rf node_modules
+allow rm -rf target
+allow rm -rf .next
+allow rm -rf ./build/
+allow rm -rf packages/app/dist
+allow rm -fr build dist
+allow rm -r -f build
+deny rm -rf /
+deny rm -rf ~
+deny rm -rf "$HOME"
+deny rm -rf $HOME
+deny rm -rf ..
+deny rm -rf ../build
+deny rm -rf $TMPDIR
+deny rm -rf $TMPDIR/../..
+deny rm -rf $TMPDIR/*
+deny rm -rf /var/folders
+deny rm -rf /var/folders/ab/cd1234/T/../../..
+deny rm -rf $FOO
+deny rm -rf build /
+deny rm -rf build $HOME
+deny rm -rf build; rm -rf /
+deny rm -rf .git/build
+deny git reset --hard
+deny git clean -fdx
+deny git push --force
+deny echo x > .git/config
+deny echo x > .git/hooks/pre-commit
+deny tee .git/HEAD
+EOF
+  check_dcg_cases "$cases"
+}
+
 # The packs source tree is exact_, so chezmoi manages ~/.config/dcg/packs
 # exactly: a pack that only exists in the destination is scheduled for removal.
 # A whole-tree chezmoi status: a per-tree subprocess scan that exceeds the fast
