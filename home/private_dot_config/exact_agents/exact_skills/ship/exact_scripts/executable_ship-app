@@ -258,6 +258,7 @@ spawn_thread() {
           printf 'Target ref: %s\n' "$base"
           # shellcheck disable=SC2016 # the backticks are literal prompt text, not shell substitution
           printf 'The working tree is not this ref; read files with `git show <ref>:<path>`.\n'
+          printf 'Never edit, switch, or check out in this workspace.\n'
         }
         ;;
       esac

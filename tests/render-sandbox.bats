@@ -97,13 +97,13 @@ JSON
     and ((.environment.deny_vars // []) | index("*_TOKEN") != null)
     and .environment.case_insensitive_vars == true
     and (.environment.set_vars.GIT_CONFIG_NOSYSTEM == "1")
-    and (.environment.set_vars.NPM_CONFIG_CACHE | contains("/.cache/sandbox-npm"))
-    and (.environment.set_vars.UV_CACHE_DIR | contains("/.cache/sandbox-uv"))
-    and (.environment.set_vars.MISE_CACHE_DIR | contains("/.cache/sandbox-mise"))
-    # The cache directories the launcher pre-creates before nono starts are
-    # granted, so nono never drops them.
-    and (((.filesystem.allow // []) | map(endswith("/.cache/sandbox-mise")) | any)
-      and ((.filesystem.allow // []) | map(endswith("/.cache/sandbox-uv")) | any))
+    and (.environment.set_vars.NPM_CONFIG_CACHE | contains("/.cache/agents/npm"))
+    and (.environment.set_vars.PREK_HOME | contains("/.cache/agents/prek"))
+    and (.environment.set_vars.UV_CACHE_DIR | contains("/.cache/agents/uv"))
+    and (.environment.set_vars.MISE_CACHE_DIR | contains("/.cache/agents/mise"))
+    # The shared agent cache root the launcher pre-creates before nono starts is
+    # granted, so nono never drops it.
+    and ((.filesystem.allow // []) | map(endswith("/.cache/agents")) | any)
     # The shared floor carries no harness delta: the deny wall between harnesses
     # renders per harness, never here.
     and ((.filesystem.deny // []) | map(endswith("/.config/gemini") or endswith("/.config/codex")

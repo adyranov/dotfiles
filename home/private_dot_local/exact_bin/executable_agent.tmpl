@@ -581,10 +581,8 @@ sandbox_exec() {
   SANDBOX_ARGV=()
   "${harness_sandbox_fn}"
   # nono silently drops an allow entry whose path does not exist yet,
-  # so every cache directory the profiles grant is created here, before
-  # nono starts.
-  mkdir -p "$HOME/.cache/sandbox-npm" "$HOME/.cache/sandbox-prek" \
-    "$HOME/.cache/sandbox-mise" "$HOME/.cache/sandbox-uv"
+  # so the shared agent cache root is created here, before nono starts.
+  mkdir -p "$HOME/.cache/agents"
   local -a grants=()
   # bb's pi bridge hands the agent a unix socket to report back on, and the session
   # has to be granted exactly that path or the bridge cannot connect.

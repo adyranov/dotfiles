@@ -70,14 +70,11 @@ load 'ai-helper'
   printf '%s\n' "$output" | grep -Fqx 'export PI_CURSOR_EXPOSE_BUILTIN_TOOLS="1"' || fail "PI_CURSOR_EXPOSE_BUILTIN_TOOLS missing: $output"
   printf '%s\n' "$output" | grep -Fqx 'export PI_CURSOR_SETTING_SOURCES="none"' || fail "PI_CURSOR_SETTING_SOURCES missing: $output"
 
-  # The nono path creates every cache directory the profiles grant before
-  # nono starts, so nono never drops the grants.
+  # The nono path creates the shared agent cache root before nono starts, so
+  # nono never drops the grant.
   launch_unsandboxed pi -- hello
   [ "$status" -eq 0 ] || fail "the sandboxed launch failed: $output"
-  local cache
-  for cache in sandbox-npm sandbox-prek sandbox-mise sandbox-uv; do
-    [ -d "$BATS_TEST_TMPDIR/home/.cache/$cache" ] || fail "~/.cache/$cache was not pre-created before nono: $output"
-  done
+  [ -d "$BATS_TEST_TMPDIR/home/.cache/agents" ] || fail "~/.cache/agents was not pre-created before nono: $output"
 }
 
 # bats test_tags=slow

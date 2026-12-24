@@ -125,10 +125,17 @@ load 'render-helper'
   printf '%s\n' "$report" | grep -Fqx 'AGENT_CONTAINER=true' || fail "a dockerenv root was not a container: $report"
   printf '%s\n' "$report" | grep -Fqx 'AGENT_WSL=true' || fail "WSL facts were not reported: $report"
 
+  # Stub uname so non-WSL assertions stay isolated on WSL hosts (where uname -r
+  # carries Microsoft).
+  local stub_bin="$BATS_TEST_TMPDIR/bin"
+  mkdir -p "$stub_bin"
+  printf '#!/usr/bin/env sh\ncase "${1:-}" in\n  -s) printf "Linux\\n" ;;\n  -r) printf "6.8.0-generic\\n" ;;\n  *) printf "Linux\\n" ;;\nesac\n' >"$stub_bin/uname"
+  chmod +x "$stub_bin/uname"
+
   # A clean root is neither.
   root="$BATS_TEST_TMPDIR/clean"
   mkdir -p "$root"
-  report="$(env AGENT_HOST_ROOT="$root" sh -c '. "$1"; agent_container_report' _ "$detect")"
+  report="$(env -u WSL_DISTRO_NAME -u WSL_INTEROP PATH="$stub_bin:$PATH" AGENT_HOST_ROOT="$root" sh -c '. "$1"; agent_container_report' _ "$detect")"
   printf '%s\n' "$report" | grep -Fqx 'AGENT_CONTAINER=false' || fail "a clean root was a container: $report"
   printf '%s\n' "$report" | grep -Fqx 'AGENT_WSL=false' || fail "a clean root was WSL: $report"
 
@@ -142,7 +149,7 @@ load 'render-helper'
   printf '%s\n' "$report" | grep -Fqx 'AGENT_WSL=true' || fail "WSL facts were not reported: $report"
 
   # The same markers without WSL facts are a container.
-  report="$(env AGENT_HOST_ROOT="$root" sh -c '. "$1"; agent_container_report' _ "$detect")"
+  report="$(env -u WSL_DISTRO_NAME -u WSL_INTEROP PATH="$stub_bin:$PATH" AGENT_HOST_ROOT="$root" sh -c '. "$1"; agent_container_report' _ "$detect")"
   printf '%s\n' "$report" | grep -Fqx 'AGENT_CONTAINER=true' || fail "a cgroup match without WSL was not a container: $report"
 }
 

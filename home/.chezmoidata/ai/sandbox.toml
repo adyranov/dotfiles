@@ -20,13 +20,10 @@
 
 [ai.sandbox]
 # Shared writable state every harness uses: Engram memory store plus the
-# isolated sandbox caches named in [ai.sandbox.set_vars] (pre-created by the
-# launcher so nono never drops them).
+# isolated agent cache root named in [ai.sandbox.set_vars] (pre-created by the
+# launcher so nono never drops it).
 allow = [
-  "~/.cache/sandbox-mise",
-  "~/.cache/sandbox-npm",
-  "~/.cache/sandbox-prek",
-  "~/.cache/sandbox-uv",
+  "~/.cache/agents",
   "~/.local/share/engram"
 ]
 # Env deny globs removed from every agent environment (nono environment.deny_vars,
@@ -556,9 +553,9 @@ agents = ["pi"]
 source = "env://HOME_AI_API_KEY"
 
 [ai.sandbox.set_vars]
-# Skip /etc/gitconfig (unreadable under Linux Landlock) and isolate caches under ~/.cache.
+# Skip /etc/gitconfig (unreadable under Linux Landlock) and isolate caches under ~/.cache/agents.
 GIT_CONFIG_NOSYSTEM = "1"
-MISE_CACHE_DIR = "~/.cache/sandbox-mise"
-NPM_CONFIG_CACHE = "~/.cache/sandbox-npm"
-PREK_HOME = "~/.cache/sandbox-prek"
-UV_CACHE_DIR = "~/.cache/sandbox-uv"
+MISE_CACHE_DIR = "~/.cache/agents/mise"
+NPM_CONFIG_CACHE = "~/.cache/agents/npm"
+PREK_HOME = "~/.cache/agents/prek"
+UV_CACHE_DIR = "~/.cache/agents/uv"
