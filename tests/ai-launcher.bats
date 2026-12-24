@@ -70,11 +70,48 @@ load 'ai-helper'
   printf '%s\n' "$output" | grep -Fqx 'export PI_CURSOR_EXPOSE_BUILTIN_TOOLS="1"' || fail "PI_CURSOR_EXPOSE_BUILTIN_TOOLS missing: $output"
   printf '%s\n' "$output" | grep -Fqx 'export PI_CURSOR_SETTING_SOURCES="none"' || fail "PI_CURSOR_SETTING_SOURCES missing: $output"
 
-  # The nono path creates the shared agent cache root before nono starts, so
-  # nono never drops the grant.
+  # The nono path pre-creates every granted agent directory and every dev cache
+  # the set_vars redirect names before nono starts, so nono never drops a grant
+  # for a missing path.
   launch_unsandboxed pi -- hello
   [ "$status" -eq 0 ] || fail "the sandboxed launch failed: $output"
-  [ -d "$BATS_TEST_TMPDIR/home/.cache/agents" ] || fail "~/.cache/agents was not pre-created before nono: $output"
+  local d
+  for d in \
+    .cache/agents .cache/agents/cargo .cache/agents/go/build .cache/agents/go/pkg/mod \
+    .cache/agents/mise/state .cache/agents/npm .cache/agents/pip .cache/agents/pnpm \
+    .cache/agents/pre-commit .cache/agents/prek .cache/agents/uv \
+    .cache/pi .config/ponytail/band .config/rpiv-todo \
+    .local/share/claude/plugins/data .local/share/claude/plugins/store \
+    .local/share/pi-lens .local/state/claude; do
+    [ -d "$BATS_TEST_TMPDIR/home/$d" ] || fail "$d was not pre-created before nono: $output"
+  done
+}
+
+@test "agent maps HOME_AI_API_KEY into the pi sandbox only when the launching shell exported it" {
+  launcher_fixture
+  mkdir -p "$BATS_TEST_TMPDIR/plain"
+  cd "$BATS_TEST_TMPDIR/plain"
+  local env_opts=(env -u AGENT_SANDBOX -u HOME_AI_API_KEY)
+  local env_vals=(PATH="$BATS_TEST_TMPDIR/bin:$PATH" HOME="$BATS_TEST_TMPDIR/home"
+    XDG_CONFIG_HOME="$BATS_TEST_TMPDIR/xdg" XDG_STATE_HOME="$BATS_TEST_TMPDIR/home/.local/state"
+    XDG_DATA_HOME="$BATS_TEST_TMPDIR/home/.local/share" ENGRAM_PORT=59437)
+
+  # Unset in the launching shell: pi launches without a credential map, so nono
+  # never meets an unset source and accounts other than home-ai start cleanly.
+  run "${env_opts[@]}" "${env_vals[@]}" "$(agent_bin)" pi -- hello
+  [ "$status" -eq 0 ] || fail "the pi launch failed: $output"
+  [[ "$output" != *"--env-credential-map"* ]] || fail "an unset HOME_AI_API_KEY still mapped a credential: $output"
+
+  # Exported: the key maps into the pi sandbox as a per-launch credential.
+  run "${env_opts[@]}" "${env_vals[@]}" HOME_AI_API_KEY=sandbox-key "$(agent_bin)" pi -- hello
+  [ "$status" -eq 0 ] || fail "the pi launch with the key failed: $output"
+  [[ "$output" == *"--env-credential-map env://HOME_AI_API_KEY HOME_AI_API_KEY"* ]] \
+    || fail "an exported HOME_AI_API_KEY did not map into the sandbox: $output"
+
+  # Only pi's profile uses the key: another harness never maps it.
+  run "${env_opts[@]}" "${env_vals[@]}" HOME_AI_API_KEY=sandbox-key "$(agent_bin)" claude -- hello
+  [ "$status" -eq 0 ] || fail "the claude launch failed: $output"
+  [[ "$output" != *"HOME_AI_API_KEY"* ]] || fail "claude mapped the home-ai key: $output"
 }
 
 # bats test_tags=slow

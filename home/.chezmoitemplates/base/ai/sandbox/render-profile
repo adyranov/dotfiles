@@ -53,6 +53,14 @@
       account-scoped endpoint hosts ride there too, because an account's host
       follows the account and reaches every profile the account is listed on. */ -}}
 {{- $hosts := index $a "allow_domain" | default list -}}
+{{- /* Account-scoped egress (account_domain): a group's domains ride only on
+      the hosts whose `ai_accounts` list names the account, the way an account's
+      endpoint host follows the account on the shared floor. */ -}}
+{{- range $account, $domains := index $a "account_domain" | default dict -}}
+{{-   if has $account (dig "host" "ai_accounts" list $root) -}}
+{{-     $hosts = concat $hosts $domains -}}
+{{-   end -}}
+{{- end -}}
 
 {{- $credDefaults := index $s "credential_defaults" | default dict -}}
 {{- $names := list -}}
@@ -85,20 +93,9 @@
 {{- if index $a "deny_vars" -}}
 {{-   $_ := set $envCfg "deny_vars" ((index $a "deny_vars") | uniq | sortAlpha) -}}
 {{- end -}}
-{{- /* Env exemption (nono env_credentials): deny_vars beats allow_vars, so a
-      variable the agent must hold is injected after that filtering. `account`
-      scopes an entry to the hosts that list it; no entry means no map at all. */ -}}
-{{- $envCreds := dict -}}
-{{- range $name, $c := (index $s "env_credentials" | default dict) -}}
-{{-   $account := index $c "account" -}}
-{{-   if and (has $agent (index $c "agents" | default list)) (or (not $account) (has $account (dig "host" "ai_accounts" list $root))) -}}
-{{-     $_ := set $envCreds (index $c "source") $name -}}
-{{-   end -}}
-{{- end -}}
 
 {{- $profile := dict "meta" (dict "name" $agent) "extends" $extends -}}
 {{- if $fs -}}{{- $_ := set $profile "filesystem" $fs -}}{{- end -}}
 {{- if $network -}}{{- $_ := set $profile "network" $network -}}{{- end -}}
 {{- if $envCfg -}}{{- $_ := set $profile "environment" $envCfg -}}{{- end -}}
-{{- if $envCreds -}}{{- $_ := set $profile "env_credentials" $envCreds -}}{{- end -}}
 {{- $profile | toPrettyJson -}}

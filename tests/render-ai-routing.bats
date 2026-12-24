@@ -15,7 +15,7 @@ load 'render-helper'
     # APPEND_SYSTEM.md), so each tree's sources say which targets must exist: a
     # nested .chezmoiignore re-including the roster by name may not drop one.
     for src in \
-      "home/private_dot_config/claude/exact_agents/$role.md.tmpl:.config/claude/agents/$role.md" \
+      "home/private_dot_config/private_claude/exact_agents/$role.md.tmpl:.config/claude/agents/$role.md" \
       "home/private_dot_config/exact_pi/exact_agent/exact_agents/$role.md.tmpl:.config/pi/agent/agents/$role.md"; do
       [ -f "$REPO_ROOT/${src%%:*}" ] || continue
       target="${src##*:}"
@@ -49,7 +49,7 @@ print(json.dumps(tomllib.load(open(sys.argv[1], "rb"))["ai"]["account_order"]))'
   # orchestrator file: the main session is the orchestrator.
   for role in $roles; do
     file="$out/claude-$role.md"
-    render_with_data "$REPO_ROOT/home/private_dot_config/claude/exact_agents/${role}.md.tmpl" "$file" "$data"
+    render_with_data "$REPO_ROOT/home/private_dot_config/private_claude/exact_agents/${role}.md.tmpl" "$file" "$data"
     printf 'claude\t%s\t%s\n' "$role" "$file" >>"$manifest"
     if [ "$role" = orchestrator ]; then continue; fi
     file="$out/pi-$role.md"
@@ -76,7 +76,7 @@ WRITE = {"edit", "write", "Edit", "Write", "Bash", "bash", "Shell", "NotebookEdi
 # Only the writer role touches files or runs commands; every other child is read-only.
 WRITERS = {"worker"}
 ROLE_FILES = {
-    "claude": "home/private_dot_config/claude/exact_agents/{role}.md.tmpl",
+    "claude": "home/private_dot_config/private_claude/exact_agents/{role}.md.tmpl",
     "pi": "home/private_dot_config/exact_pi/exact_agent/exact_agents/{role}.md.tmpl",
 }
 problems = []
@@ -440,7 +440,7 @@ PY
     || fail "the pi worker is not the default mapping's lane: $(grep '^model:' "$out/cedar/worker.md")"
   grep -Fqx 'thinking: "medium"' "$out/cedar/worker.md" || fail "the pi worker lost its effort"
 
-  render_with_data "$REPO_ROOT/home/private_dot_config/claude/exact_agents/orchestrator.md.tmpl" "$out/cedar/orchestrator.md" "$accounts_data"
+  render_with_data "$REPO_ROOT/home/private_dot_config/private_claude/exact_agents/orchestrator.md.tmpl" "$out/cedar/orchestrator.md" "$accounts_data"
   grep -Fqx 'model: claude-opus-5-5' "$out/cedar/orchestrator.md" \
     || fail "the claude orchestrator is not its claude key: $(grep '^model:' "$out/cedar/orchestrator.md")"
   grep -Fqx 'effort: medium' "$out/cedar/orchestrator.md" || fail "the claude orchestrator lost its effort"
@@ -454,7 +454,7 @@ PY
     data="${entry#*|}"
     mkdir -p "$out/$case_name"
     if [ "$case_name" = minimal ]; then
-      for f in "$REPO_ROOT/home/private_dot_config/claude/exact_agents"/*.md.tmpl \
+      for f in "$REPO_ROOT/home/private_dot_config/private_claude/exact_agents"/*.md.tmpl \
         "$REPO_ROOT/home/private_dot_config/exact_pi/exact_agent/exact_agents"/*.md.tmpl; do
         name="$out/$case_name/$(basename "$(dirname "$f")")-$(basename "$f")"
         render_with_data "$f" "$name" "$data" || fail "a minimal host failed to render $(basename "$f")"
@@ -468,14 +468,14 @@ PY
         render_with_data "$f" "$name" "$data"
         ! grep -qE '^(model|thinking):' "$name" || fail "a pi file names a model on a host with no accounts: $(basename "$f")"
       done
-      render_with_data "$REPO_ROOT/home/private_dot_config/claude/exact_agents/orchestrator.md.tmpl" "$out/$case_name/orchestrator.md" \
+      render_with_data "$REPO_ROOT/home/private_dot_config/private_claude/exact_agents/orchestrator.md.tmpl" "$out/$case_name/orchestrator.md" \
         '{"host":{"ai_accounts":[]},"toolchains":{"pi":true,"claude":true,"agy":false}}'
       grep -Fq -- '- **worker** (claude)' "$out/$case_name/orchestrator.md" \
         || fail "the orchestrator roster did not fall back to claude when pi has no accounts: $(grep '\*\*worker\*\*' "$out/$case_name/orchestrator.md")"
     fi
 
     for settings in "$REPO_ROOT/home/private_dot_config/exact_pi/exact_agent/modify_settings.json" \
-      "$REPO_ROOT/home/private_dot_config/claude/modify_settings.json"; do
+      "$REPO_ROOT/home/private_dot_config/private_claude/modify_settings.json"; do
       if [ "$case_name" = minimal ] || [[ "$settings" == *exact_pi/exact_agent* ]]; then
         name="$out/$case_name/$(basename "$(dirname "$settings")")-settings.json"
         render_modify_with_stdin "$settings" '' "$name" "$data" || fail "a host with no accounts failed to render $(basename "$settings")"

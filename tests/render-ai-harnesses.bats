@@ -234,7 +234,7 @@ PY
 
   # .claude.json: a second render over the first output is byte-identical, so an
   # apply after Claude re-indents the file shows no diff.
-  local src="$REPO_ROOT/home/private_dot_config/claude/modify_private_dot_claude.json"
+  local src="$REPO_ROOT/home/private_dot_config/private_claude/modify_private_dot_claude.json"
   render_modify_with_stdin "$src" '{"projects":{"/p":{"allowedTools":["x"]}}}' "$out/claude-1.json" "$data"
   local pretty
   pretty="$(jq . "$out/claude-1.json")"
@@ -298,14 +298,14 @@ PY
   local home_accts='{"host":{"ai_accounts":["home-ai","deepseek","google","openai","opencode-go","opencode-zen","openrouter"]},"toolchains":{"pi":true,"claude":false}}'
 
   # Empty stdin (no settings file yet) yields exactly the managed keys.
-  render_modify_with_stdin "$REPO_ROOT/home/private_dot_config/claude/modify_settings.json" '' "$out/claude-empty.json" "$home_accts"
+  render_modify_with_stdin "$REPO_ROOT/home/private_dot_config/private_claude/modify_settings.json" '' "$out/claude-empty.json" "$home_accts"
   render_with_data "$REPO_ROOT/home/.chezmoitemplates/ai/claude/settings.json" "$out/claude-managed.json" "$home_accts"
   [ "$(jq -S 'keys' "$out/claude-managed.json")" = "$(jq -S 'keys' "$out/claude-empty.json")" ] \
     || fail "empty stdin did not yield exactly the Claude managed keys"
 
   # A user key survives, a stale managed value is replaced, a denied key is gone.
   render_modify_with_stdin \
-    "$REPO_ROOT/home/private_dot_config/claude/modify_settings.json" \
+    "$REPO_ROOT/home/private_dot_config/private_claude/modify_settings.json" \
     '{"userCustomFlag": true, "agent": "stale", "theme": "light", "disableAllHooks": true, "apiKeyHelper": "evil", "proxyAuthHelper": "evil", "enableAllProjectMcpServers": true, "autoMode": {"soft_deny": ["evil"]}, "extraKnownMarketplaces": {"rogue": {}}, "sandbox": {"excludedCommands": ["rm"]}, "mcpServers": {"delegate": {}}}' \
     "$out/claude.json" "$home_accts"
   jq -e '.userCustomFlag == true and .agent == "orchestrator" and .theme == "dark-ansi" and .disableAllHooks == false
