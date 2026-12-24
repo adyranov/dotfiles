@@ -46,12 +46,12 @@ destructive_patterns:
     description: chmod makes files world-writable
     explanation: chmod 777 / chmod -R 777 / chmod o+w. World-writable paths are a security and integrity risk.
   - name: chown-absolute-path
-    pattern: '\bchown\b[^;&|\n]*?\s/(?!(?:var/folders|var/tmp|tmp)/)'
+    pattern: '\bchown\b[^;&|\n]*?\s/(?!(?:private/var/folders|var/folders|var/tmp|tmp)/)'
     severity: high
     description: chown on absolute paths changes ownership
     explanation: chown * /* and chown -R * /*. Ownership changes outside the project can break services.
   - name: dd-invocation
-    pattern: '(?:^|[;&|]\s*)dd\b(?![^;&|\n]*?\sof=["'']?(?:\$\{?TMPDIR\}?|/var/folders|/var/tmp|/tmp)/)'
+    pattern: '(?:^|[;&|]\s*)dd\b(?![^;&|\n]*?\sof=["'']?(?:\$\{?TMPDIR\}?|(?:/private)?/var/folders|/var/tmp|/tmp)/)'
     severity: high
     description: dd overwrites raw files or devices
     explanation: Row dd *. A wrong of= destroys data with no undo.
@@ -71,7 +71,7 @@ destructive_patterns:
     description: Moving files out of or into system paths
     explanation: mv /etc/* * and mv /usr/* *. Moving system files breaks tooling that expects them in place.
   - name: mv-from-root
-    pattern: '(?:^|[;&|]\s*)mv\s+/[^/\s]'
+    pattern: '(?:^|[;&|]\s*)mv\s+(?:-\S+\s+)*/[^/\s;&|]+/?(?:\s|$)'
     severity: high
     description: Moving a top-level root path
     explanation: Row mv /* *. Moving anything directly under / is almost always wrong.
