@@ -15,7 +15,7 @@ load 'render-helper'
   [ "$bb" = '["browser-automation","tasks","docs","github","workflows"]' ] \
     || fail "ai/apps.toml declares the wrong bb plugins: $bb"
   # Audited getpaseo/plugins entries only (review.score >= 3).
-  [ "$paseo" = '["roundreddot/better-paseo","moyf/sidechat","aborakati/usage-monitor","tomgrin10/follow-up","nightwatcher314/tree-sidebar","babo-jeonguk/usage-auto-resume","omercnet/shared-browser","maya8237/workflows","devbrother2024/coordinator-board"]' ] \
+  [ "$paseo" = '["roundreddot/better-paseo","moyf/sidechat","aborakati/usage-monitor","tomgrin10/follow-up","nightwatcher314/tree-sidebar","babo-jeonguk/usage-auto-resume","maya8237/workflows"]' ] \
     || fail "ai/apps.toml declares the wrong paseo plugins: $paseo"
   ! grep -qi memory <<<"$bb$paseo" || fail "a memory plugin is declared: bb=$bb paseo=$paseo"
 }
@@ -38,7 +38,7 @@ load 'render-helper'
     || fail "bb claude native memory is not disabled: $(cat "$out")"
   grep -Fq "bb plugin config provider-codex set memoryEnabled false" "$out" \
     || fail "bb codex native memory is not disabled: $(cat "$out")"
-  grep -Fq "app_sync_paseo 'roundreddot/better-paseo moyf/sidechat aborakati/usage-monitor tomgrin10/follow-up nightwatcher314/tree-sidebar babo-jeonguk/usage-auto-resume omercnet/shared-browser maya8237/workflows devbrother2024/coordinator-board'" "$out" \
+  grep -Fq "app_sync_paseo 'roundreddot/better-paseo moyf/sidechat aborakati/usage-monitor tomgrin10/follow-up nightwatcher314/tree-sidebar babo-jeonguk/usage-auto-resume maya8237/workflows'" "$out" \
     || fail "the paseo plugin reconciliation is not the declared list: $(cat "$out")"
   # A stopped daemon is a warning, never a failed apply.
   grep -Fq "warning: bb daemon is stopped" "$out" || fail "a stopped bb daemon does not warn: $(cat "$out")"
