@@ -35,7 +35,5 @@ plugins = [
   "tomgrin10/follow-up",
   "nightwatcher314/tree-sidebar",
   "babo-jeonguk/usage-auto-resume",
-  "omercnet/shared-browser",
-  "maya8237/workflows",
-  "devbrother2024/coordinator-board"
+  "maya8237/workflows"
 ]

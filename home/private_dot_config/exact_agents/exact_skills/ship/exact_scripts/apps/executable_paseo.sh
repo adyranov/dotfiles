@@ -143,11 +143,35 @@ stop() {
   "$PASEO_BIN" stop "$1"
 }
 
+# Archive the thread's workspace when it is a dedicated worktree: a finished
+# worker would otherwise leave an empty worktree workspace in the sidebar. A
+# read-only thread shares the caller's workspace ($PWD), whose Lane must never
+# be archived from under the caller.
+archive_dedicated_workspace() {
+  id=$1
+  agent=$("$PASEO_BIN" ls --json 2>/dev/null |
+    jq -c --arg id "$id" '[.[] | select(.id == $id)] | .[0] // empty') || agent=""
+  [ -n "$agent" ] || return 0
+  ws_id=$(printf '%s\n' "$agent" | jq -r '.workspaceId // empty') || ws_id=""
+  cwd=$(printf '%s\n' "$agent" | jq -r '.cwd // empty') || cwd=""
+  # A cwd the CLI reports under ~ is the caller's home-relative Lane, not a
+  # dedicated worktree.
+  case $cwd in
+  \~/*) cwd=$HOME/${cwd#\~/} ;;
+  esac
+  [ -n "$ws_id" ] || return 0
+  [ -n "$cwd" ] || return 0
+  [ "$cwd" != "$PWD" ] || return 0
+  "$PASEO_BIN" workspace archive "$ws_id"
+}
+
 delete() {
+  archive_dedicated_workspace "$1"
   "$PASEO_BIN" delete "$1"
 }
 
 archive() {
+  archive_dedicated_workspace "$1"
   "$PASEO_BIN" archive "$1"
 }
 
