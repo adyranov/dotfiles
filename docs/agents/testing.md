@@ -11,6 +11,7 @@ Test only behavior something else depends on (rendered tool configs, guard/sandb
 | Template rendering, init, profiles/keys, AI cross-refs, OS/arch/distro render matrix | `tests/render-{core,packages,sandbox}.bats`, `tests/render-ai-{routing,harnesses,apps,skills}.bats` |
 | Applied packages, CLI smoke, Intel MacPorts vs ARM Homebrew routing | `tests/packages.bats` |
 | DCG guards, `agent` launcher, nono profiles, harness parity, live sandbox probes | `tests/ai-{dcg,launcher,sandbox,ssh,agents}.bats` |
+| DCG pack and git rules (precision-first: each anchored row has a block case and a false-positive case) | `tests/dcg-{packs,git}.bats` |
 | Pi footer and `/usage` extensions | `tests/pi-usage.bats` |
 | Pi `/preset` extension | `tests/lean-preset.bats` |
 | `llm` CLI (engine, config, serve/stop/status/logs, pull, bench) | `tests/llm.bats` |
@@ -45,6 +46,6 @@ Changes touching install/OS scripts, package tables, sandbox/launcher, shell sta
 2. Re-run only failed cells on the fixing commit (`mise run ci docker-archlinux`).
 3. Finish with one green `mise run ci` across all cells on that commit.
 
-CI (`.github/workflows/ci.yaml`) runs `mise run lint` + fast tier (`PROFILE=minimal`) on PRs, and full regression (`mise run test --all`) across host, container, and WSL cells on `push` to `main`, weekly, and dispatch. Only the host cell installs `PROFILE=full`; the container and WSL cells install `PROFILE=minimal`. Failed steps emit check-run annotations via `.github/scripts/annotate-suite-failures.sh` over `$RUNNER_TEMP/suite.log`.
+CI (`.github/workflows/ci.yaml`) runs `mise run lint` + fast tier (`PROFILE=minimal`) on PRs, plus a PR-only step that runs `render-sandbox`, `render-ai-apps`, `claude-sandbox`, `sandbox`, `dcg-packs` and `dcg-git` whole, `slow` cases included (a few seconds), so template, nono profile and DCG regressions fail before merge. Full regression (`mise run test --all`) runs across host, container, and WSL cells on `push` to `main`, weekly, and dispatch. Only the host cell installs `PROFILE=full`; the container and WSL cells install `PROFILE=minimal`. Failed steps emit check-run annotations via `.github/scripts/annotate-suite-failures.sh` over `$RUNNER_TEMP/suite.log`.
 
 Validate locally in the user's terminal: `chezmoi doctor`, `chezmoi diff` / `chezmoi apply --dry-run`, `chezmoi verify`; source-only render: `chezmoi --source . execute-template -f <source>`.
