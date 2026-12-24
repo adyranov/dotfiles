@@ -1125,7 +1125,7 @@ for target, entry in data.items():
 PY
 }
 
-@test "mise's paranoid trust covers the checkout and the bb agent worktrees root, nothing wider" {
+@test "mise's paranoid trust covers the checkout and the agent worktrees roots, nothing wider" {
   local out="$BATS_TEST_TMPDIR/mise-trust"
   mkdir -p "$out"
   render_with_data "$REPO_ROOT/home/private_dot_config/exact_mise/mise.toml.tmpl" "$out/mise.toml" '{"host":{"arch":"arm64","distro":{"family":"darwin","id":"darwin"},"home":"/home/testuser","interactive":true,"restricted":false,"source":"/home/testuser/dotfiles/home","type":"desktop"},"toolchains":{"ai":false,"kubernetes":false}}'
@@ -1137,6 +1137,8 @@ assert s["paranoid"] is True, s
 assert s["trusted_config_paths"] == [
     "/home/testuser/dotfiles",
     "/home/testuser/.local/share/bb/plugins/environment-git-worktree/host-data/worktrees",
+    "/home/testuser/.local/share/chezmoi.wt",
+    "/home/testuser/.local/share/paseo/worktrees",
 ], s
 ' "$out/mise.toml"
 }

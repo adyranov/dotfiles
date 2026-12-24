@@ -9,10 +9,13 @@ gpg_verify = true
 # reaches no host before the window closes.
 minimum_release_age = "{{ .supply_chain.release_cooldown_days }}d"
 paranoid = true
-# The source dir above is the checkout's own root; a bb agent worktree lives
-# under ~/.local/share/bb, a sibling of the checkout, so paranoid mode needs
-# the worktrees root named for `mise run` to load .mise.toml inside one.
+# The source dir above is the checkout's own root; agent worktrees live in
+# sibling roots (~/.local/share/bb for bb agents, <repo>.wt for lanes,
+# ~/.local/share/paseo/worktrees for Paseo), so paranoid mode needs each root
+# named for `mise run` to load .mise.toml inside one without `mise trust`.
 trusted_config_paths = [
   "{{ .host.source | dir }}",
   "{{ joinPath .host.home ".local/share/bb/plugins/environment-git-worktree/host-data/worktrees" }}",
+  "{{ joinPath .host.home ".local/share/chezmoi.wt" }}",
+  "{{ joinPath .host.home ".local/share/paseo/worktrees" }}",
 ]

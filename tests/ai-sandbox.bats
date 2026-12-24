@@ -101,6 +101,9 @@ load 'ai-helper'
 # bats test_tags=slow
 @test "agent pi grants bb's bridge socket to the sandbox" {
   launcher_fixture
+  # An operator shell exporting the home-ai key must not leak a credential map
+  # into the argv this test asserts carries none.
+  unset HOME_AI_API_KEY
   local dir="$BATS_TEST_TMPDIR/bridge" sock
   mkdir -p "$dir"
   sock="$dir/channel.sock"
@@ -326,7 +329,9 @@ PYEOF
   [ -f "$HOME/.ssh/config" ] || skip "~/.ssh/config absent; cannot verify SSH read denial"
   local runtime_dir="$BATS_TEST_TMPDIR/runtime"
   mkdir -p "$runtime_dir"
-  run "$tout" 20 env HOME_AI_API_KEY=sandbox-probe XDG_RUNTIME_DIR="$runtime_dir" NONO_NO_SAVE_PROMPT=1 nono run --profile pi --allow-cwd -- \
+  # No HOME_AI_API_KEY here on purpose: the pi profile carries no env credential,
+  # so the sandbox must start cleanly without the key exported.
+  run "$tout" 20 env XDG_RUNTIME_DIR="$runtime_dir" NONO_NO_SAVE_PROMPT=1 nono run --profile pi --allow-cwd -- \
     sh -c '
       echo nono-canary
       cat "$HOME/.ssh/config" >/dev/null 2>&1 && echo ssh-readable
@@ -360,7 +365,7 @@ PYEOF
     [ -f "$HOME/.config/nono/profiles/${agent}.json" ] || continue
     [ -d "$HOME/.config/nono/packages/nolabs-ai/${agent}" ] || continue
     ran=1
-    run bash -c 'cd "$1" && "$2" 30 env HOME_AI_API_KEY=sandbox-probe XDG_RUNTIME_DIR="$3" NONO_NO_SAVE_PROMPT=1 nono run -s --profile "$4" --allow-cwd -- \
+    run bash -c 'cd "$1" && "$2" 30 env XDG_RUNTIME_DIR="$3" NONO_NO_SAVE_PROMPT=1 nono run -s --profile "$4" --allow-cwd -- \
       sh -c "git status --short && git config --list >/dev/null && node --version >/dev/null && echo smoke-ok"' \
       _ "$repo" "$tout" "$runtime_dir" "$agent"
     [[ "$output" == *"smoke-ok"* ]] || fail "$agent sandbox: the git/node smoke failed: $output"
@@ -400,6 +405,16 @@ PYEOF
     [.filesystem.allow // [], .filesystem.read // [], .filesystem.read_file // []]
     | flatten | map(select(. == $p or startswith($p + "/"))) | length == 0
   ' "$HOME/.config/nono/profiles/pi.json" >/dev/null || fail "the rendered pi profile grants the retired claude-bridge path"
+
+  # ~/.pi-lens is a symlink, so the grant must name its target tree beside the
+  # link, and the home-ai key must never ride the profile: nono fails closed on
+  # an env_credentials source the launching shell did not export.
+  jq -e --arg p "$HOME/.local/share/pi-lens" '(.filesystem.allow // []) | index($p) != null' \
+    "$HOME/.config/nono/profiles/pi.json" >/dev/null || fail "the applied pi profile does not grant $HOME/.local/share/pi-lens"
+  jq -e --arg p "$HOME/.local/share/paseo/config.json" '(.filesystem.read_file // []) | index($p) != null' \
+    "$HOME/.config/nono/profiles/pi.json" >/dev/null || fail "the applied pi profile cannot read paseo config.json"
+  jq -e '(. | has("env_credentials")) | not' "$HOME/.config/nono/profiles/pi.json" >/dev/null \
+    || fail "the applied pi profile renders an env credential"
 }
 
 # bats test_tags=slow

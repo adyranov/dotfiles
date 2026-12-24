@@ -87,6 +87,7 @@ JSON
     and ((.filesystem.read // []) | map(endswith("/.config/git/hooks-template")) | any)
     and ((.filesystem.read // []) | index("/opt/local") != null)
     and ((.filesystem.read_file // []) | map(endswith("/.config/worktrunk/config.toml")) | any)
+    and ((.filesystem.read_file // []) | map(endswith("/.local/share/paseo/config.json")) | any)
     and ((.filesystem.unix_socket_dir // []) | map(endswith("/.local/share/ssh/agent-join")) | any)
     and ((.filesystem.deny // []) | (map(endswith("/Library/Application Support/Bitwarden CLI")) | any))
     and ((.environment.deny_vars // []) | index("*_KEY") != null and index("*SECRET*") != null
@@ -101,6 +102,14 @@ JSON
     and (.environment.set_vars.PREK_HOME | contains("/.cache/agents/prek"))
     and (.environment.set_vars.UV_CACHE_DIR | contains("/.cache/agents/uv"))
     and (.environment.set_vars.MISE_CACHE_DIR | contains("/.cache/agents/mise"))
+    and (.environment.set_vars.MISE_STATE_DIR | contains("/.cache/agents/mise/state"))
+    and (.environment.set_vars.CARGO_HOME | contains("/.cache/agents/cargo"))
+    and (.environment.set_vars.GOPATH | contains("/.cache/agents/go"))
+    and (.environment.set_vars.GOMODCACHE | contains("/.cache/agents/go/pkg/mod"))
+    and (.environment.set_vars.GOCACHE | contains("/.cache/agents/go/build"))
+    and (.environment.set_vars.PRE_COMMIT_HOME | contains("/.cache/agents/pre-commit"))
+    and (.environment.set_vars.PNPM_HOME | contains("/.cache/agents/pnpm"))
+    and (.environment.set_vars.PIP_CACHE_DIR | contains("/.cache/agents/pip"))
     # The shared agent cache root the launcher pre-creates before nono starts is
     # granted, so nono never drops it.
     and ((.filesystem.allow // []) | map(endswith("/.cache/agents")) | any)
@@ -115,6 +124,8 @@ JSON
   jq -e '
     .meta.name == "agent-network"
     and ((.network.allow_domain // []) | index("api.github.com") != null)
+    and ((.network.allow_domain // []) | index("bun.sh") != null)
+    and ((.network.allow_domain // []) | index("bun.com") != null)
     # The home-ai endpoint host reaches the floor because this host
     # lists the account.
     and ((.network.allow_domain // []) | index("infer01") != null)
@@ -149,21 +160,17 @@ JSON
   # The endpoint authenticates over plain http, and nono refuses a non-loopback
   # upstream that is not HTTPS, so home-ai ships no credential route at all — not
   # even on the host that lists it. pi's auth.json names $HOME_AI_API_KEY and the
-  # real value reaches pi through env_credentials below, not through a route,
-  # until infer01 serves TLS.
+  # real value reaches pi through the launcher's per-launch credential map below,
+  # not through a route, until infer01 serves TLS.
   jq -e '((.network.credentials // []) | index("home-ai") == null)
     and ((.network.custom_credentials // {}) | has("home-ai") | not)' "$BATS_TEST_TMPDIR/nono-pi.json" >/dev/null \
     || fail "the pi profile carries a home-ai credential route nono cannot serve"
-  # nono cannot exempt one variable from deny_vars, so the key pi needs inside the
-  # sandbox arrives as an env_credentials grant: the listing account's own key, on
-  # the pi profile only.
-  jq -e '.env_credentials == {"env://HOME_AI_API_KEY":"HOME_AI_API_KEY"}' "$BATS_TEST_TMPDIR/nono-pi.json" >/dev/null \
-    || fail "the pi profile did not render the home-ai env credential: $(jq -c '.env_credentials' "$BATS_TEST_TMPDIR/nono-pi.json")"
-  # Every entry names a variable, never a value: the key is the env:// source and
-  # the value the name nono reads, so no secret can land in a rendered profile.
-  jq -e '.env_credentials | to_entries
-    | all((.key | startswith("env://")) and (.value | test("^[A-Z][A-Z0-9_]*$")))' "$BATS_TEST_TMPDIR/nono-pi.json" >/dev/null \
-    || fail "an env_credentials entry is not an environment reference: $(jq -c '.env_credentials' "$BATS_TEST_TMPDIR/nono-pi.json")"
+  # No profile renders env_credentials at all: nono fails closed on a credential
+  # source that is unset, so a rendered HOME_AI_API_KEY entry would break every
+  # pi launch that does not export it. The launcher maps the key as a per-launch
+  # --env-credential-map instead, only when the launching shell exported it.
+  jq -e '(. | has("env_credentials")) | not' "$BATS_TEST_TMPDIR/nono-pi.json" >/dev/null \
+    || fail "the pi profile rendered an env credential: $(jq -c '.env_credentials' "$BATS_TEST_TMPDIR/nono-pi.json")"
   jq -e '(. | has("env_credentials")) | not' "$BATS_TEST_TMPDIR/nono-claude.json" >/dev/null \
     || fail "the claude profile rendered an env credential"
   jq -e '.network.custom_credentials | (.deepseek.credential_key == "env://DEEPSEEK_API_KEY")
@@ -188,6 +195,23 @@ JSON
     || fail "the employer pi profile rendered a home-ai key"
   jq -e --arg p "$HOME/.local/state/pi" '(.filesystem.allow // []) | index($p) != null' "$BATS_TEST_TMPDIR/nono-employer.json" >/dev/null \
     || fail "the rendered pi profile filesystem.allow lacks $HOME/.local/state/pi"
+  # ~/.pi-lens is a symlink, and Seatbelt matches the path as written, so the
+  # grant names the target tree beside the link.
+  jq -e --arg p "$HOME/.local/share/pi-lens" '(.filesystem.allow // []) | index($p) != null' "$BATS_TEST_TMPDIR/nono-pi.json" >/dev/null \
+    || fail "the rendered pi profile filesystem.allow lacks $HOME/.local/share/pi-lens"
+
+  # The cursor egress hosts follow the cursor account: they reach the pi profile
+  # on the host that lists the account, and no host, harness or floor that does
+  # not (the main fixture above lists no cursor account).
+  for f in nono-pi.json nono-claude.json nono-agent-network.json; do
+    jq -e '((.network.allow_domain // []) | map(select(test("cursor"))) | length == 0)' "$BATS_TEST_TMPDIR/$f" >/dev/null \
+      || fail "$f granted cursor egress without the cursor account: $(jq -c '.network.allow_domain' "$BATS_TEST_TMPDIR/$f")"
+  done
+  jq -e '((.network.allow_domain // []) | index("*.cursor.sh")) != null
+    and ((.network.allow_domain // []) | index("api.cursor.com")) != null' "$BATS_TEST_TMPDIR/nono-employer.json" >/dev/null \
+    || fail "the employer pi profile lost the cursor egress hosts: $(jq -c '.network.allow_domain' "$BATS_TEST_TMPDIR/nono-employer.json")"
+  jq -e '((.network.allow_domain // []) | map(select(test("cursor"))) | length == 0)' "$BATS_TEST_TMPDIR/nono-network-employer.json" >/dev/null \
+    || fail "the shared floor carried the cursor account's egress hosts"
 }
 
 @test "every harness profile composes its pack with mise-dev and the shared profiles" {
