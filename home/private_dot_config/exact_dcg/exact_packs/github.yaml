@@ -45,11 +45,12 @@ destructive_patterns:
     severity: high
     description: gh api sends a mutating method
     explanation: Raw API writes mutate arbitrary remote resources.
+  # Explicit GET and read-only `gh api graphql` fields stay allowed; a GraphQL mutation or --input payload still matches.
   - name: gh-api-field-write
-    pattern: '\bgh\b[^;&|\n]*?\bapi\b[^;&|\n]*?(?:-f\b|-F\b|--field\b|--raw-field\b|--input\b)'
+    pattern: '\bgh\s+api\b(?![^;&|\n]*?(?:-X\s*GET\b|--method[ =]GET\b))(?:(?!\s+graphql\b)[^;&|\n]*?\s(?:-f|-F|--field|--raw-field|--input)\b|\s+graphql\b[^;&|\n]*?(?:--input\b|\bmutation\b))'
     severity: high
     description: gh api sends a payload (implicit POST)
-    explanation: Field flags make gh api POST by default.
+    explanation: Field flags make gh api POST by default; read-only GraphQL queries and explicit GET are exempt.
   # The stack extension can merge multiple PRs at once.
   - name: gh-pr-merge
     pattern: '\bgh\b[^;&|\n]*?\b(?:pr|stack)\b[^;&|\n]*?\bmerge\b'
@@ -79,15 +80,16 @@ destructive_patterns:
     description: git push deletes a remote branch or tag
     explanation: Remote refs are gone for everyone; ordinary pushes never carry --delete/-d or a leading-colon refspec.
   - name: git-rebase
-    pattern: '\bgit\s+(?:-[Cc]\s+\S+\s+|--git-dir(?:=|\s+)\S+\s+|--work-tree(?:=|\s+)\S+\s+)*rebase\b'
+    pattern: '\bgit\s+(?:-[Cc]\s+\S+\s+|--git-dir(?:=|\s+)\S+\s+|--work-tree(?:=|\s+)\S+\s+)*rebase\b(?!\s+--(?:continue|abort)\b)'
     severity: high
     description: git rebase rewrites commit history
-    explanation: Conflicts and rewritten SHAs can strand commits.
+    explanation: Conflicts and rewritten SHAs can strand commits; --continue/--abort finish or undo a rebase already in flight.
+  # pop stays allowed: a conflicted pop keeps the entry, and the work is in the working tree.
   - name: git-stash-drop-pop
-    pattern: '\bgit\s+(?:-[Cc]\s+\S+\s+)*stash\s+(?:drop|pop)\b'
+    pattern: '\bgit\s+(?:-[Cc]\s+\S+\s+)*stash\s+(?:drop|clear)\b'
     severity: high
-    description: git stash drop/pop consumes the stash entry
-    explanation: A conflicted pop drops the entry, losing the stashed work.
+    description: git stash drop/clear discards stash entries
+    explanation: A dropped or cleared stash entry is only recoverable by fsck.
   - name: git-tag-delete
     pattern: '\bgit\s+(?:-[Cc]\s+\S+\s+)*tag\b[^;&|\n]*?(?:\s-d\b|--delete\b)'
     severity: medium
@@ -114,7 +116,7 @@ destructive_patterns:
   # Redirection bypass: `>>`/`tee` onto a git config path carries no git argv, so only a text row sees it; core.filesystem matches first.
   # Limits: a copy-in, a `..` alias and a `GIT_DIR=` redirect stay unseen, and the tool axis covers only Claude's file tools.
   - name: git-config-redirect
-    pattern: '>>?\s*["'']?[^\s;&|"'']*(?i:\.git/)(?:(?i:modules|worktrees)/[^;&|\n]+/)*(?i:config)|\btee\b[^;&|\n]*?(?:\s-[ai]+\b)*[^;&|\n]*?["'']?[^\s;&|"'']*(?i:\.git/)(?:(?i:modules|worktrees)/[^;&|\n]+/)*(?i:config)'
+    pattern: '>>?\s*["'']?[^\s;&|"'']*(?i:\.git/)(?:(?i:modules|worktrees)/[^;&|\n]+/)*(?i:config(?:\.worktree)?)(?![\w.\-])|\btee\b[^;&|\n]*?(?:\s-[ai]+\b)*[^;&|\n]*?["'']?[^\s;&|"'']*(?i:\.git/)(?:(?i:modules|worktrees)/[^;&|\n]+/)*(?i:config(?:\.worktree)?)(?![\w.\-])'
     severity: critical
     description: shell redirection (or tee) writes a git config path directly
     explanation: Appending exec-pointing keys straight into a config or config.worktree (project, submodule, linked worktree, bare-repo spelling) bypasses the git-config-danger argv match and the .git/hooks write-deny; git reads it on the next command.
