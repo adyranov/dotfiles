@@ -33,7 +33,7 @@ spawn() {
   schema_file=${SHIP_SCHEMA_FILE:-}
 
   # Paseo's provider ids differ from the harness names only for agy, which is
-  # the built-in antigravity provider (ticket 01's override of it).
+  # the built-in antigravity provider.
   provider=$harness
   [ "$harness" != agy ] || provider=antigravity
 

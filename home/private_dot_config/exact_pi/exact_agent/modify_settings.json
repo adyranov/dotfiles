@@ -2,8 +2,7 @@
 {{- /* pi settings.json: every managed key replaces the runtime's. The shared base
   holds what every host sets; the rest is derived from the host's accounts, and a
   key no account declares is unset first so a stale value cannot survive an
-  apply. The patch partial owns the hujson mechanics; each unset is guarded
-  because a JSONC remove on an absent path errors. */ -}}
+  apply. */ -}}
 {{- $root := . -}}
 {{- $ops := list -}}
 {{- range $key := list "bashMode" "cacheWarming" "compaction" "defaultModel" "defaultProvider" "defaultThinkingLevel" "enableInstallTelemetry" "enabledModels" "notices" "packages" "powerline" "theme" "warnings" -}}

@@ -11,10 +11,10 @@ load 'render-helper'
   bb="$(chezmoi_data -c '.ai.apps.bb.plugins')"
   paseo="$(chezmoi_data -c '.ai.apps.paseo.plugins')"
   # The exact bb-official set, memory excluded so Engram stays the one memory
-  # store (ADR 0002).
+  # store.
   [ "$bb" = '["browser-automation","tasks","docs","github","workflows"]' ] \
     || fail "ai/apps.toml declares the wrong bb plugins: $bb"
-  # Audited getpaseo/plugins entries only (review.score >= 3, ADR 0002).
+  # Audited getpaseo/plugins entries only (review.score >= 3).
   [ "$paseo" = '["roundreddot/better-paseo","moyf/sidechat","aborakati/usage-monitor","tomgrin10/follow-up","nightwatcher314/tree-sidebar","babo-jeonguk/usage-auto-resume","omercnet/shared-browser","maya8237/workflows","devbrother2024/coordinator-board"]' ] \
     || fail "ai/apps.toml declares the wrong paseo plugins: $paseo"
   ! grep -qi memory <<<"$bb$paseo" || fail "a memory plugin is declared: bb=$bb paseo=$paseo"
@@ -40,7 +40,7 @@ load 'render-helper'
     || fail "bb codex native memory is not disabled: $(cat "$out")"
   grep -Fq "app_sync_paseo 'roundreddot/better-paseo moyf/sidechat aborakati/usage-monitor tomgrin10/follow-up nightwatcher314/tree-sidebar babo-jeonguk/usage-auto-resume omercnet/shared-browser maya8237/workflows devbrother2024/coordinator-board'" "$out" \
     || fail "the paseo plugin reconciliation is not the declared list: $(cat "$out")"
-  # A stopped daemon is a warning, never a failed apply (ADR 0002).
+  # A stopped daemon is a warning, never a failed apply.
   grep -Fq "warning: bb daemon is stopped" "$out" || fail "a stopped bb daemon does not warn: $(cat "$out")"
   grep -Fq "warning: paseo daemon is stopped" "$out" || fail "a stopped paseo daemon does not warn: $(cat "$out")"
   ! grep -Fq "exit 1" "$out" || fail "the plugin script fails the apply instead of warning: $(cat "$out")"

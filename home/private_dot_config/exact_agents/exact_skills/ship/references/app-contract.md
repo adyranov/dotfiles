@@ -24,7 +24,7 @@ its options on the command line, forwarded untouched.
   in the adapter come last, so the adapter runs from the unapplied source tree
   too.
 - `jq` is available wherever a verb needs to read an app's JSON.
-- A harness named `agy` takes its model and effort through: ticket 03's live
+- A harness named `agy` takes its model and effort through: live
   check verified `agy` 1.6.1 `--model` / `--effort`, so no adapter strips them
   any more. Only the provider mapping stays app-specific — Paseo's built-in
   provider for agy is `antigravity`, bb's is `acp-antigravity`.

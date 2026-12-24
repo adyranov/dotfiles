@@ -4,8 +4,7 @@
 {{- $root := . -}}
 {{- /* The host each listed account's base_url names, with the scheme, port and
   path stripped (http://infer01:8080/v1 grants infer01): the grant follows the
-  account and reaches only the hosts that list it. The flatten lives in the
-  shared sandbox partial so the Claude settings derive the same list. */ -}}
+  account and reaches only the hosts that list it. */ -}}
 {{- $hosts := includeTemplate "base/ai/sandbox/allow-domains" (dict "root" $root) | mustFromJson -}}
 {{- /* The control-app ports come from ai/apps.toml and the local model gateway
   from ai/models.toml, so a port moved there moves here with it; the engram port

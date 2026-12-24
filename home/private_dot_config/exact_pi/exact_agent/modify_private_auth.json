@@ -1,8 +1,7 @@
 {{- /* chezmoi:modify-template */ -}}
 {{- /* pi auth.json: every listed account with an api_key_env points at that
   environment variable, so a stored literal key is replaced, and a claude_only
-  OAuth lane never survives. The patch partial owns the hujson mechanics; each
-  unset is guarded because a JSONC remove on an absent path errors. */ -}}
+  OAuth lane never survives. */ -}}
 {{- $root := . -}}
 {{- $ops := list -}}
 {{- range $provider, $spec := .ai.providers -}}

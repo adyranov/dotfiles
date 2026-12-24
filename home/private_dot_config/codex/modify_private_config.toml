@@ -51,7 +51,7 @@
 {{- $reader := includeTemplate "ai/role-model" (dict "root" . "harness" "codex" "role" "explorer") | mustFromJson -}}
 {{- $haveAgents := dict -}}
 {{- if kindIs "map" (get $cfg "agents") -}}{{- $haveAgents = get $cfg "agents" -}}{{- end -}}
-{{- /* ADR 0002: Engram is the sole memory store, so codex's native memory
+{{- /* Engram is the sole memory store, so codex's native memory
       feature ([features] memories, stable on 0.177.4) is pinned off; every other
       feature flag codex sets survives the merge. */ -}}
 {{- $wantFeat := dict -}}

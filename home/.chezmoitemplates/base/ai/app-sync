@@ -1,9 +1,6 @@
-# app-sync — the one Control App sync logic, shared by three entry points:
-# run_onchange_after_85_bb-acp-custom-agent, run_onchange_after_86_control-app-plugins,
-# and mise run sync-app-plugins. Plain shell with no template directives: the
-# chezmoi scripts include it through includeTemplate and the mise task sources
-# it verbatim from the source tree, so the apply path and the on-demand path
-# cannot drift.
+# app-sync — the one Control App sync logic. Plain shell with no template
+# directives, included or sourced verbatim by every consumer, so the apply path
+# and the on-demand path cannot drift.
 #
 # Every function takes its data as arguments and runs no daemon probe of its
 # own: the caller probes once per app (`bb plugin list --json` or

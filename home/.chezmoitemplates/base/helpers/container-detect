@@ -1,8 +1,5 @@
-# container-detect — the one source of container and WSL host facts, shared by
-# home/.chezmoi.yaml.tmpl (which classifies the host through `sh -c`) and the
-# agent launcher (which decides whether the container, rather than nono, is the
-# sandbox boundary). Both consume it through includeTemplate, so it carries no
-# template directives and stays valid POSIX shell verbatim.
+# container-detect — the one source of container and WSL host facts. It
+# carries no template directives and stays valid POSIX shell verbatim.
 #
 # agent_container_report prints one fact per line:
 #
@@ -10,8 +7,7 @@
 #   AGENT_WSL=true|false           WSL facts are present
 #   AGENT_CONTAINER_REASON <text>  one line per detection hit (zero or more)
 #
-# AGENT_HOST_ROOT (empty on real hosts) prefixes every probed path; it is the
-# launcher tests' seam for a fake container root.
+# AGENT_HOST_ROOT (empty on real hosts) prefixes every probed path.
 agent_container_report() {
   root="${AGENT_HOST_ROOT:-}"
   container=false

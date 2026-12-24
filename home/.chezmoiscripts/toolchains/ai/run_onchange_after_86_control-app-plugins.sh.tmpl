@@ -1,7 +1,6 @@
-{{- /* Declared Control App plugins (ADR 0002) are reconciled additively: a stopped
+{{- /* Declared Control App plugins are reconciled additively: a stopped
   daemon is a warning, never a failed apply, and a plugin the UI installed stays
-  installed — only declared-but-missing plugins are added. The reconciliation
-  lives once in base/ai/app-sync. */ -}}
+  installed — only declared-but-missing plugins are added. */ -}}
 {{- $apps := index .ai "apps" | default dict -}}
 {{- $bbEnabled := and (get .toolchains "bb" | default false) (index $apps "bb" | default dict | dig "plugins" list) -}}
 {{- $paseoEnabled := and (get .toolchains "paseo" | default false) (index $apps "paseo" | default dict | dig "plugins" list) -}}

@@ -3,7 +3,7 @@
   is what puts nono and the DCG guard in front. bb persists plugin settings in
   its server database, not a file, so the entry is pushed with `bb plugin config`,
   which needs the server running: a stopped daemon is a warning, never a failed
-  apply (ADR 0002). The push itself lives once in base/ai/app-sync. */ -}}
+  apply. */ -}}
 {{- if and (get .toolchains "bb" | default false) (get .toolchains "agy" | default false) -}}
 {{- includeTemplate "base/headers/script" (dict "root" .) -}}
 {{- includeTemplate "base/ai/app-sync" -}}
