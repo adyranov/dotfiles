@@ -9,7 +9,7 @@ load 'render-helper'
 @test "the managed Claude settings and the read-only DCG copy hold the same keys" {
   local out="$BATS_TEST_TMPDIR/claude-managed"
   mkdir -p "$out"
-  render_with_data "$REPO_ROOT/home/private_dot_config/claude/modify_settings.json" "$out/settings.json"
+  render_with_data "$REPO_ROOT/home/private_dot_config/private_claude/modify_settings.json" "$out/settings.json"
   render_with_data "$REPO_ROOT/home/private_dot_config/exact_dcg/claude-settings.json.tmpl" "$out/dcg-settings.json"
   render_with_data "$REPO_ROOT/home/private_dot_config/exact_dcg/claude-managed.json.tmpl" "$out/dcg-managed.json"
 
@@ -29,14 +29,14 @@ load 'render-helper'
     "$out/dcg-managed.json" >/dev/null \
     || fail "the DCG manifest is not the read-only copy plus the launcher's keys"
 
-  render_with_data "$REPO_ROOT/home/private_dot_config/claude/modify_private_dot_claude.json" "$out/dot-claude.json"
+  render_with_data "$REPO_ROOT/home/private_dot_config/private_claude/modify_private_dot_claude.json" "$out/dot-claude.json"
   jq -e '.mcpServers.engram.command == "engram" and .mcpServers.exa.command == "exa-mcp-server"
     and (.mcpServers | has("delegate") | not)' "$out/dot-claude.json" >/dev/null \
     || fail "the .claude.json overlay lost an MCP server"
   # A project key is a filesystem path, so it reaches the document as an escaped JSON
   # pointer (~1 for each `/`, ~0 for each `~`): its grants are still cleared, its other
   # keys and the OAuth account survive.
-  render_modify_with_stdin "$REPO_ROOT/home/private_dot_config/claude/modify_private_dot_claude.json" \
+  render_modify_with_stdin "$REPO_ROOT/home/private_dot_config/private_claude/modify_private_dot_claude.json" \
     '{"oauthAccount": {"emailAddress": "a@b"}, "projects": {"/w/~/repo": {"allowedTools": ["Bash(rm:*)"], "spinnerTipsEnabled": false}}}' \
     "$out/dot-claude-project.json"
   jq -e '.oauthAccount.emailAddress == "a@b"
@@ -431,7 +431,7 @@ with open(sys.argv[2], "w") as f:
 
 # bats test_tags=slow
 @test "the Claude desktop sandbox renders on darwin and stays off on linux" {
-  render_with_data "$REPO_ROOT/home/private_dot_config/claude/modify_settings.json" "$BATS_TEST_TMPDIR/claude-darwin.json" '{"host":{"arch":"arm64","distro":{"family":"darwin","id":"darwin"}}}'
+  render_with_data "$REPO_ROOT/home/private_dot_config/private_claude/modify_settings.json" "$BATS_TEST_TMPDIR/claude-darwin.json" '{"host":{"arch":"arm64","distro":{"family":"darwin","id":"darwin"}}}'
   jq -e '.sandbox.enabled == true and .sandbox.failIfUnavailable == true and .sandbox.autoAllowBashIfSandboxed == true
     and (.sandbox.filesystem.denyRead | map(endswith("/.ssh")) | any)
     and (.sandbox.filesystem.denyRead | map(endswith("/.config/age")) | any)
@@ -443,7 +443,7 @@ with open(sys.argv[2], "w") as f:
     and (.autoMode.environment | join(" ") | contains("nono") | not)' "$BATS_TEST_TMPDIR/claude-darwin.json" >/dev/null \
     || fail "the darwin Claude sandbox block is wrong: $(jq -c .sandbox "$BATS_TEST_TMPDIR/claude-darwin.json")"
 
-  render_with_data "$REPO_ROOT/home/private_dot_config/claude/modify_settings.json" "$BATS_TEST_TMPDIR/claude-linux.json" '{"host":{"arch":"amd64","distro":{"family":"linux","id":"ubuntu"}}}'
+  render_with_data "$REPO_ROOT/home/private_dot_config/private_claude/modify_settings.json" "$BATS_TEST_TMPDIR/claude-linux.json" '{"host":{"arch":"amd64","distro":{"family":"linux","id":"ubuntu"}}}'
   jq -e '.sandbox.enabled == false and .autoMode.environment == ["$defaults"]' "$BATS_TEST_TMPDIR/claude-linux.json" >/dev/null \
     || fail "the linux Claude settings enabled the built-in sandbox"
 }

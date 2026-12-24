@@ -795,8 +795,8 @@ PY
     "$REPO_ROOT/home/private_Library/private_Application Support/private_Code/private_User/modify_settings.json"
     "$REPO_ROOT/home/private_dot_config/Cursor/User/modify_settings.json"
     "$REPO_ROOT/home/private_Library/private_Application Support/private_Cursor/private_User/modify_settings.json"
-    "$REPO_ROOT/home/private_dot_config/claude/modify_settings.json"
-    "$REPO_ROOT/home/private_dot_config/claude/modify_private_dot_claude.json"
+    "$REPO_ROOT/home/private_dot_config/private_claude/modify_settings.json"
+    "$REPO_ROOT/home/private_dot_config/private_claude/modify_private_dot_claude.json"
     "$REPO_ROOT/home/private_dot_config/exact_pi/exact_agent/modify_settings.json"
     "$REPO_ROOT/home/private_dot_config/exact_pi/exact_agent/modify_private_auth.json"
     "$REPO_ROOT/home/private_dot_config/exact_pi/exact_agent/extensions/exact_subagent/modify_config.json"
@@ -857,7 +857,7 @@ PY
   # holding none of the denied keys must render exactly the empty-stdin managed result.
   mkdir -p "$out/guards"
   local -a guarded=(
-    "$REPO_ROOT/home/private_dot_config/claude/modify_settings.json"
+    "$REPO_ROOT/home/private_dot_config/private_claude/modify_settings.json"
     "$REPO_ROOT/home/private_dot_config/exact_pi/exact_agent/modify_settings.json"
     "$REPO_ROOT/home/private_dot_config/exact_pi/exact_agent/modify_private_auth.json"
   )
