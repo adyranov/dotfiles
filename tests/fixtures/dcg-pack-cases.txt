@@ -15,6 +15,12 @@ allow docker compose run --rm app test
 allow yq -i '.a = 1' f.yaml
 allow chown -R me:staff /var/folders/ab/cd/T/x
 allow chown me /tmp/x
+allow chown me /private/var/folders/ab/cd/T/x
+allow mv "$TMPDIR/a" ./b
+allow mv "${TMPDIR}/a" ./b
+allow mv /var/folders/xx/yyyy/T/a ./b
+allow mv /private/var/folders/xx/yyyy/T/a ./b
+allow mv /var/tmp/a ./b
 allow aws s3 ls --query 'Contents[?contains(Key, `delete`)]'
 allow aws ec2 describe-instances --filters Name=tag:Name,Values=update
 allow az vm list --query "[?name=='create']"
@@ -47,6 +53,18 @@ deny mv ./x /etc/hosts
 deny mv /usr/local/bin/x ./y
 deny mv ./x /var/log/y
 deny mv ./x /Library/y
+deny mv /etc/hosts x
+deny mv /usr/bin/x y
+deny mv /foo x
+deny mv -f /foo/ x
+deny mv ~ x
+deny mv "$HOME" x
+deny mv "$TMPDIR" x
+deny mv $TMPDIR/.. x
+deny mv "$TMPDIR/.." x
+deny mv $TMPDIR/a /etc/hosts
+deny mv $TMPDIR/a ./b; mv /etc x
+deny chown me /private/etc/x
 deny chown root /etc/passwd
 deny chown me /tmp/a /etc/y
 deny dd if=/dev/zero of=/dev/sda
