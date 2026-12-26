@@ -94,28 +94,28 @@ repos:
       - id: gitleaks
         name: Detect Hardcoded Secrets
   - repo: https://github.com/editorconfig-checker/editorconfig-checker
-    rev: v4.0.2
+    rev: v4.1.0
     hooks:
       - id: editorconfig-checker
         name: Check EditorConfig
         exclude: \.(plist|tmpl|pub|age)$
   - repo: https://github.com/renovatebot/pre-commit-hooks
-    rev: 45.4.0
+    rev: 45.43.8
     hooks:
       - id: renovate-config-validator
         name: Validate Renovate Config
   - repo: https://github.com/crate-ci/typos
-    rev: v1.52.2
+    rev: v1.53.0
     hooks:
       - id: typos
         name: Check Spelling
   - repo: https://github.com/DavidAnson/markdownlint-cli2
-    rev: v0.24.2
+    rev: v0.25.0
     hooks:
       - id: markdownlint-cli2
         name: Lint Markdown
   - repo: https://github.com/hadolint/hadolint
-    rev: v2.15.1
+    rev: v2.17.0
     hooks:
       - id: hadolint
   - repo: https://github.com/compilerla/conventional-pre-commit
